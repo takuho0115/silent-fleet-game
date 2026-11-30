@@ -102,6 +102,7 @@ React・TailwindCSS・Next.js・React Router は採らない（ユーザー確�
 | 言語 | TypeScript 7（`strict` を前提とする） |
 | HUD | 素の DOM と Canvas 2D（`web/hud/`） |
 | 音 | Web Audio と spessasynth_lib（`^4.4.11`。SoundFont と MIDI からオーケストラを合成） |
+| 検証 | valibot 1.5.0（境界を越えるメッセージの実行時検証。library-selection で確定） |
 | wasm 最適化 | binaryen（`^132.0.0`、wasm-opt） |
 | テスト | vitest（`^5.1.2`） |
 
@@ -135,10 +136,10 @@ wasm ビルドを待たずに確かめられる範囲に絞る。
 
 | 項目 | 内容 |
 |---|---|
-| 型定義ディレクトリ | `src/units.rs` |
-| コマンド | `python3 ~/.claude/skills/typing-policy/scripts/primitive_check.py --allow src/units.rs --changed-since HEAD src web` |
+| 型定義ディレクトリ | `src/units.rs` `web/logic/` |
+| コマンド | `python3 ~/.claude/skills/typing-policy/scripts/primitive_check.py --allow src/units.rs --allow web/logic/ --changed-since HEAD src web` |
 
-ESLint は入っていないため既定の検査スクリプトを使う。TypeScript 側の型定義の置き場所を決めたら、型定義ディレクトリに追加する。
+ESLint は入っていないため既定の検査スクリプトを使う。TypeScript 側の型定義（ブランド型・valibot のスキーマ）は `web/logic/` に置くため、検査の対象外にする（web-shell.md U-WS-09）。
 
 ## 変異テストツール
 
@@ -178,11 +179,11 @@ DAST は書かない（サーバーが無く、静的ファイルだけのため
 
 ## 実装エンジン
 
-未設定（既定の `implement` / `test-cycle` を使う）。
+claude（Codex CLI は使わない。既定の `implement` / `test-cycle` を使う）。
 
 ## テスト戦略
 
-未定（既定の `test-first`）。
+test-first
 
 ## 未解決事項（技術面）
 

@@ -1,133 +1,152 @@
-//! 目標への到達判定。Bevy に依存しない。
+//! 目標への到達判定（OS-EV-05）。Bevy に依存しない。
+//!
+//! 下令のたびに「待ち」に入れ、到達の範囲に入った最初の判定で 1 回だけ報告する。
+//! 静粛航行の切り替えだけでは待ちに入れない（U-OS-03）。出典: `docs/detailed-design/ownship.md` 2.3、3.3。
 
-use crate::submarine::control::{heading_error_deg, Orders};
-use crate::units::{Degrees, Knots, Meters};
+use crate::submarine::control::{SpeedOrder, TargetItem, TargetValue, TurnRate};
+use crate::units::{Depth, Heading, Speed};
 
-/// 針路偏差がこの値未満で、旋回が収まっていれば到達とみなす。
-pub const HEADING_ARRIVAL_TOLERANCE_DEG: Degrees = 1.0;
-pub const HEADING_ARRIVAL_MAX_RATE_DEG_S: f32 = 0.3;
-pub const DEPTH_ARRIVAL_TOLERANCE_M: Meters = 2.0;
-pub const SPEED_ARRIVAL_TOLERANCE_KT: Knots = 0.4;
+/// 針路の偏差がこの値（度）未満で、旋回が収まっていれば到達とみなす。
+const HEADING_TOLERANCE_DEG: f32 = 1.0; // primitive-ok: 型定義に 到達の範囲 の型が無い
+/// 針路の到達に要る旋回率の上限（度/秒）。
+const HEADING_MAX_RATE_DEG_S: f32 = 0.3; // primitive-ok: 型定義に 到達の範囲 の型が無い
+/// 深度の偏差がこの値（m）未満で到達とみなす。
+const DEPTH_TOLERANCE_M: f32 = 2.0; // primitive-ok: 型定義に 到達の範囲 の型が無い
+/// 速力の偏差がこの値（kt）未満で到達とみなす。
+const SPEED_TOLERANCE_KT: f32 = 0.4; // primitive-ok: 型定義に 到達の範囲 の型が無い
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Arrival {
-    Heading(Degrees),
-    Depth(Meters),
-    Speed(Knots),
+/// 下令に対する到達の待ち。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Wait {
+    #[default]
+    Idle,
+    Pending,
 }
 
-/// 新しい命令を受けてから、まだ到達を報告していない軸。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// 項目ごとの到達の待ち。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ArrivalTracker {
-    heading_pending: bool,
-    depth_pending: bool,
-    speed_pending: bool,
+    heading: Wait,
+    depth: Wait,
+    speed: Wait,
 }
 
 /// 到達判定に使う現在値。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Observed {
-    pub heading_deg: Degrees,
-    pub heading_rate_deg_s: f32,
-    pub depth_m: Meters,
-    pub speed_kt: Knots,
+    pub heading: Heading,
+    pub heading_rate: TurnRate,
+    pub depth: Depth,
+    pub speed: Speed,
+}
+
+/// 到達判定が比べる目標。速力は静粛航行の抑えを掛けた後の値。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Goals {
+    pub heading: Heading,
+    pub depth: Depth,
+    pub speed: Speed,
 }
 
 impl ArrivalTracker {
-    pub fn arm_heading(&mut self) {
-        self.heading_pending = true;
+    /// 新しい下令の到達を待つ。前の下令の待ちは置き換わる（前の下令への到達は報告しない）。
+    pub fn arm(&mut self, item: TargetItem) {
+        match item {
+            TargetItem::Heading => self.heading = Wait::Pending,
+            TargetItem::Depth => self.depth = Wait::Pending,
+            TargetItem::Speed => self.speed = Wait::Pending,
+        }
     }
 
-    pub fn arm_depth(&mut self) {
-        self.depth_pending = true;
+    pub fn pending_count(&self) -> usize { // primitive-ok: 試験と片付けの確認に使う件数
+        [self.heading, self.depth, self.speed].iter().filter(|w| **w == Wait::Pending).count()
     }
 
-    pub fn arm_speed(&mut self) {
-        self.speed_pending = true;
-    }
+    /// 到達した項目を、待ちから外して 1 回だけ返す。
+    pub fn poll(&mut self, observed: &Observed, goals: &Goals) -> Vec<TargetValue> {
+        let mut arrived: Vec<TargetValue> = Vec::new();
 
-    /// 到達した軸を一度だけ返す。
-    pub fn poll(&mut self, orders: &Orders, observed: &Observed) -> Vec<Arrival> {
-        let mut arrivals: Vec<Arrival> = Vec::new();
-
-        let heading_error: Degrees = heading_error_deg(orders.heading_deg, observed.heading_deg);
-        if self.heading_pending
-            && heading_error.abs() < HEADING_ARRIVAL_TOLERANCE_DEG
-            && observed.heading_rate_deg_s.abs() < HEADING_ARRIVAL_MAX_RATE_DEG_S
+        let heading_error = observed.heading.delta_to(goals.heading).get().abs();
+        if self.heading == Wait::Pending
+            && heading_error < HEADING_TOLERANCE_DEG
+            && observed.heading_rate.get().abs() < HEADING_MAX_RATE_DEG_S
         {
-            self.heading_pending = false;
-            arrivals.push(Arrival::Heading(orders.heading_deg));
+            self.heading = Wait::Idle;
+            arrived.push(TargetValue::Heading(goals.heading));
         }
 
-        if self.depth_pending && (orders.depth_m - observed.depth_m).abs() < DEPTH_ARRIVAL_TOLERANCE_M {
-            self.depth_pending = false;
-            arrivals.push(Arrival::Depth(orders.depth_m));
+        if self.depth == Wait::Pending && (goals.depth.get() - observed.depth.get()).abs() < DEPTH_TOLERANCE_M {
+            self.depth = Wait::Idle;
+            arrived.push(TargetValue::Depth(goals.depth));
         }
 
-        let target_speed: Knots = orders.effective_speed_kt();
-        if self.speed_pending && (target_speed - observed.speed_kt).abs() < SPEED_ARRIVAL_TOLERANCE_KT {
-            self.speed_pending = false;
-            arrivals.push(Arrival::Speed(target_speed));
+        if self.speed == Wait::Pending && (goals.speed.get() - observed.speed.get()).abs() < SPEED_TOLERANCE_KT {
+            self.speed = Wait::Idle;
+            let order: SpeedOrder = crate::submarine::control::speed_as_order(goals.speed);
+            arrived.push(TargetValue::Speed(order));
         }
 
-        arrivals
+        arrived
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::submarine::control::{OrderRanges, finite_or_zero};
 
-    fn orders() -> Orders {
-        Orders { heading_deg: 130.0, depth_m: 100.0, speed_kt: 10.0, silent: false }
+    fn heading(deg: f32) -> Heading { // primitive-ok: 試験用の値
+        OrderRanges::heading(finite_or_zero(deg))
     }
 
-    fn observed(heading_deg: Degrees, depth_m: Meters, speed_kt: Knots) -> Observed {
-        Observed { heading_deg, heading_rate_deg_s: 0.0, depth_m, speed_kt }
+    fn depth(m: f32) -> Depth { // primitive-ok: 試験用の値
+        Depth::new(finite_or_zero(m)).unwrap_or_else(|_| unreachable!())
+    }
+
+    fn speed(kt: f32) -> Speed { // primitive-ok: 試験用の値
+        Speed::new(finite_or_zero(kt))
+    }
+
+    fn goals() -> Goals {
+        Goals { heading: heading(130.0), depth: depth(100.0), speed: speed(10.0) }
+    }
+
+    fn observed(h: f32, d: f32, s: f32) -> Observed { // primitive-ok: 試験用の値
+        Observed { heading: heading(h), heading_rate: TurnRate::default(), depth: depth(d), speed: speed(s) }
     }
 
     #[test]
     fn nothing_is_reported_while_far_from_target() {
         let mut tracker: ArrivalTracker = ArrivalTracker::default();
-        tracker.arm_heading();
-        tracker.arm_depth();
-        tracker.arm_speed();
-        assert!(tracker.poll(&orders(), &observed(0.0, 50.0, 0.0)).is_empty());
+        tracker.arm(TargetItem::Heading);
+        tracker.arm(TargetItem::Depth);
+        tracker.arm(TargetItem::Speed);
+        assert!(tracker.poll(&observed(0.0, 50.0, 0.0), &goals()).is_empty());
     }
 
     #[test]
     fn arrival_is_reported_exactly_once() {
         let mut tracker: ArrivalTracker = ArrivalTracker::default();
-        tracker.arm_depth();
-        let first: Vec<Arrival> = tracker.poll(&orders(), &observed(0.0, 99.0, 0.0));
-        let second: Vec<Arrival> = tracker.poll(&orders(), &observed(0.0, 100.0, 0.0));
-        assert_eq!(first, vec![Arrival::Depth(100.0)]);
-        assert!(second.is_empty());
+        tracker.arm(TargetItem::Depth);
+        assert_eq!(tracker.poll(&observed(0.0, 99.0, 0.0), &goals()), vec![TargetValue::Depth(depth(100.0))]);
+        assert!(tracker.poll(&observed(0.0, 100.0, 0.0), &goals()).is_empty());
     }
 
     #[test]
-    fn unarmed_axes_stay_silent() {
+    fn unarmed_items_stay_silent() {
         let mut tracker: ArrivalTracker = ArrivalTracker::default();
-        assert!(tracker.poll(&orders(), &observed(130.0, 100.0, 10.0)).is_empty());
+        assert!(tracker.poll(&observed(130.0, 100.0, 10.0), &goals()).is_empty());
     }
 
     #[test]
     fn heading_waits_for_the_turn_to_settle() {
         let mut tracker: ArrivalTracker = ArrivalTracker::default();
-        tracker.arm_heading();
-        let turning: Observed = Observed { heading_rate_deg_s: 2.0, ..observed(130.0, 100.0, 0.0) };
-        assert!(tracker.poll(&orders(), &turning).is_empty());
-        assert_eq!(
-            tracker.poll(&orders(), &observed(130.5, 100.0, 0.0)),
-            vec![Arrival::Heading(130.0)]
-        );
-    }
-
-    #[test]
-    fn silent_cap_is_the_speed_that_counts_as_arrival() {
-        let mut tracker: ArrivalTracker = ArrivalTracker::default();
-        tracker.arm_speed();
-        let silent: Orders = Orders { silent: true, speed_kt: 20.0, ..orders() };
-        assert_eq!(tracker.poll(&silent, &observed(0.0, 0.0, 5.0)), vec![Arrival::Speed(5.0)]);
+        tracker.arm(TargetItem::Heading);
+        let turning: Observed = Observed {
+            heading_rate: TurnRate::saturating(finite_or_zero(2.0)),
+            ..observed(130.0, 100.0, 0.0)
+        };
+        assert!(tracker.poll(&turning, &goals()).is_empty());
+        assert_eq!(tracker.poll(&observed(130.5, 100.0, 0.0), &goals()).len(), 1);
     }
 }

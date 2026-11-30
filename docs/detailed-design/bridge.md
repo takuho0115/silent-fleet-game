@@ -61,7 +61,7 @@ HTTP の API は無い。2 章がブラウザ側 → コア、3 章がコア →
 | CMD-04 | `adjust` | `item`: `heading` / `depth` / `speed`。`direction`: `increase` / `decrease` | C-05 へ「決まった幅の増減」。`increase` は、針路で時計回り、深度で深く、速力で速く。幅は C-05 の定義（AC-015 は針路 10°、深度 25 m、速力 5 kt） |
 | CMD-05 | `silent` | `enabled`: 真偽値 | C-05 へ「静粛航行の開始・解除」。すでにその状態なら何もしない |
 | CMD-06 | `ping` | なし | C-07 へ「アクティブソナーの発信」 |
-| CMD-07 | `designate_target` | `targetId`: 0 以上の整数 | C-08 へ「魚雷の目標の指定」。探知中かどうかは C-08 が判定する（DE-07） |
+| CMD-07 | `designate_target` | `targetId`: 1 以上の整数（0・`null`・整数でない値は `not_finite` として拒否する。「目標なし」を ID の 0 で表さない。RL-05） | C-08 へ「魚雷の目標の指定」。探知中かどうかは C-08 が判定する（DE-07） |
 | CMD-08 | `fire_torpedo` | なし | C-08 へ「自艦の魚雷の発射」 |
 | CMD-09 | `deploy_decoy` | なし | C-08 へ「デコイの展開」 |
 | CMD-10 | `start_broadcast` | なし | C-09 へ「放送の開始」 |
@@ -175,7 +175,7 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 
 `tacticsUsed`（NTF-08）の要素は次の 7 つのどれかで、重複せず、次の順に並べる: `silent_running`、`thermocline`、`baffle`、`acoustic_camouflage`、`decoy`、`backside_illumination`、`uqc_broadcast`。数える条件は C-10 が決める（要件 9.2 の 22）。
 
-`classification`（NTF-06）の値は、C-07 の種別の列挙値を C-14 が snake_case の名前にしたものである。種別が特定できていないものは `unidentified`。値の一覧は `acoustics-sonar` が決める（7 章 U-B2）。
+`classification`（NTF-06）の値は、C-07 の種別の列挙値を C-14 が snake_case の名前にしたものである。種別が特定できていないものは `unidentified`。値は `unidentified` / `submarine` / `surface_ship` / `merchant_ship` / `iceberg` の 5 つで、`acoustics-sonar` 2.2.5.1 の `TargetKind` を snake_case にしたものである（`web/logic/events.ts` の `TargetClassification` と綴りが一致することを確かめた）。
 
 例:
 
@@ -189,11 +189,12 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
   "position": { "eastM": -350, "northM": 640 } }
 { "type": "crew", "role": "helm", "kind": "ack_heading", "text": "面舵、針路 130 ヨーソロー", "elapsedSeconds": 95.4 }
 { "type": "tactical", "contacts": [
-  { "id": 12, "bearing": 45.0, "classification": "merchant",
+  { "id": 12, "bearing": 45.0, "classification": "merchant_ship",
     "estimate": { "position": { "eastM": 800, "northM": 1200 }, "course": null, "speed": null },
     "designated": false } ],
   "torpedoStock": 4, "decoyStock": 3 }
-{ "type": "mission_result", "outcome": "failure", "elapsedSeconds": 412.5, "tacticsUsed": ["silent_running", "decoy"] }
+{ "type": "mission_result", "outcome": "failure", "elapsedSeconds": 412.5, "tacticsUsed": ["silent_running", "decoy"], "failureCause": "enemy_torpedo" }
+{ "type": "mission_result", "outcome": "success", "elapsedSeconds": 380.0, "tacticsUsed": ["silent_running"], "failureCause": null }
 ```
 
 ### 3.3 間隔と出し方の規則
@@ -273,7 +274,7 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 | `Heading`（目標針路） | C-01 | 0 以上 360 未満。生成時に折り返す | C-05 の定義（AC-011、AC-017） |
 | `DepthOrder`（目標深度） | C-01 | 0〜600 m | 同上 |
 | `SpeedOrder`（目標速力） | C-01 | −5〜30 kt | 同上 |
-| `TargetId` | C-01 | 0 以上の整数。音源の識別子とは別の値で、再探知で同じ目標に戻る（conceptual-model E-09、INV-34） | conceptual-model |
+| `TargetId` | C-01 | 1 以上の整数（`src/units.rs` と概念モデルに合わせる。「なし」は `Option` の `None`、JSON では `null`）。音源の識別子とは別の値で、再探知で同じ目標に戻る（conceptual-model E-09、INV-34） | conceptual-model |
 | `AreaId` | C-01（値の一覧は C-02） | `tokyo-sagami`、`okinawa`、`arctic-bering` の 3 値。外から来る文字列は一致したときだけ生成できる | ocean-scenario、2.3 CMD-11 |
 | `UncheckedNumber` | C-12 | 有限とは限らない数値、または「なし」。`finite()` で有限の `f64` を取り出す | 2.2 |
 | `RawCommand` | C-12 | 解釈前の下令 1 件（`kind` と各フィールドの `UncheckedNumber` や文字列） | 2.2 |

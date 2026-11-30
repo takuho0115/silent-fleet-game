@@ -1,289 +1,281 @@
-//! 潜水艦の物理・制御・コマンド処理。
+//! C-05 自艦。下令の受付、自動操艦、到達判定、静粛航行、位置と速度の進め方、接触の出来事を持つ。
+//!
+//! 位置・速度を積分するのは C-05 で、物理エンジンは接触の検出だけに使う。時間は `MissionClock` から受け取り、
+//! 止まっている間は何も進めない（C-05 は C-11 を知らない）。出典: `docs/detailed-design/ownship.md`。
+//! 見た目の艦体（`model.rs`）は描画側の担当で、ここでは宣言しない。
 
 pub mod arrival;
 pub mod control;
-mod model;
+pub mod model;
+mod state;
+#[cfg(feature = "test-support")]
+pub mod testing;
 
+use bevy::log::error;
 use bevy::prelude::*;
-use bevy_rapier3d::prelude::*;
+use bevy_rapier3d::prelude::{ActiveCollisionTypes, ActiveEvents, Collider, CollisionEvent, RigidBody};
 
-use crate::bridge::commands::{drain_commands, parse_command, push_command, Command, RawCommand};
-use crate::bridge::events::{BridgeEvent, NavMode};
-use crate::bridge::{crew, emit};
-use crate::units::{Degrees, Knots, Meters, KNOT_TO_MPS};
-use arrival::{ArrivalTracker, Observed};
+use crate::acoustics::{Listener, ListenerPreset, SoundSource, SourceKind};
+use crate::ocean::OceanEnvironment;
+use crate::scenario::{Current, OwnStart};
+use crate::units::{Depth, HorizontalPosition, MissionClock, Speed};
 use control::{
-    compute_control, limit_speed, pitch_for_descent_deg, wrap_heading_deg, ControlOutput,
-    MotionState, Orders, SILENT_SPEED_LIMIT_KT,
+    ContactSpeed, CrossingDirection, DepthOrder, HoldCause, NavigationMode, SilentSwitch, SpeedOrder, StepDirection,
+    TargetItem, TargetValue,
 };
-use model::{Propeller, SubVisual, HULL_LENGTH_M, HULL_RADIUS_M};
+pub use state::OwnShipState;
 
-pub const START_DEPTH_M: Meters = 100.0;
-/// 排水量 7,000t 級。
-const SUBMARINE_MASS_KG: f32 = 7.0e6;
-/// 一様な円柱とみなしたときの鉛直軸まわりの慣性モーメント。
-const YAW_INERTIA_KG_M2: f32 = SUBMARINE_MASS_KG * (HULL_LENGTH_M * HULL_LENGTH_M / 12.0 + HULL_RADIUS_M * HULL_RADIUS_M / 4.0);
-/// 見た目のピッチが目標に追いつく速さ（1/s）。
-const PITCH_RESPONSE_PER_S: f32 = 0.8;
-/// スクリューの回転速度（rad/s）を艦の前進速度（m/s）に換算する係数。
-const PROPELLER_RAD_PER_MPS: f32 = 1.6;
+/// 艦体の全長（m）。接触の衝突形状に使う。
+const HULL_LENGTH_M: f32 = 110.0; // primitive-ok: 型定義に 艦体の寸法 の型が無い
+/// 艦体の半径（m）。
+const HULL_RADIUS_M: f32 = 5.0; // primitive-ok: 型定義に 艦体の寸法 の型が無い
 
-const HEADING_STEP_DEG: Degrees = 10.0;
-const SPEED_STEP_KT: Knots = 5.0;
-const DEPTH_STEP_M: Meters = 25.0;
+/// 「自艦である」印。C-10 や C-14 などが自艦を見分ける。
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnShip;
 
-#[derive(Component)]
-pub struct Submarine;
-
-/// 艦の現在の状態。毎フレーム、物理の結果から更新する。
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct SubStatus {
-    pub heading_deg: Degrees,
-    pub depth_m: Meters,
-    pub speed_kt: Knots,
-    /// 艦首上げが正。
-    pub pitch_deg: Degrees,
-    pub motion: MotionState,
+/// 受け付ける要求（OS-REQ-01〜05）。送るのは C-12 だけで、値は C-12 が丸めた後のもの。
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub enum OwnShipOrder {
+    Heading(crate::units::Heading),
+    Depth(DepthOrder),
+    Speed(SpeedOrder),
+    Step { item: TargetItem, direction: StepDirection },
+    Silent(SilentSwitch),
 }
 
-impl Default for SubStatus {
-    fn default() -> Self {
-        Self {
-            heading_deg: 0.0,
-            depth_m: START_DEPTH_M,
-            speed_kt: 0.0,
-            pitch_deg: 0.0,
-            motion: MotionState {
-                heading_deg: 0.0,
-                forward_speed_mps: 0.0,
-                lateral_speed_mps: 0.0,
-                descent_rate_mps: 0.0,
-                heading_rate_deg_s: 0.0,
-            },
+/// 出す出来事（OS-EV-01〜07）。文言は C-13 が作る。
+#[derive(Message, Debug, Clone, Copy, PartialEq)]
+pub enum OwnShipEvent {
+    TargetUpdated { item: TargetItem, new_target: TargetValue, current: TargetValue },
+    SilentSpeedLimited { requested: SpeedOrder, limit: Speed },
+    DepthTargetHeld { requested: DepthOrder, held: Depth, cause: HoldCause },
+    ModeChanged(NavigationMode),
+    Arrived { item: TargetItem, value: TargetValue },
+    ThermoclineCrossed { direction: CrossingDirection },
+    Contacted { other: Entity, speed: ContactSpeed },
+}
+
+/// C-03 から位置で引いた値。引けない値は `None`（SE-11: その作用を飛ばして続ける）。
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SeaSample {
+    pub seabed: Option<Depth>,
+    pub ice_underside: Option<Depth>,
+    pub current: Option<Current>,
+    pub thermocline: Option<Depth>,
+}
+
+/// 海洋環境から位置の値を引く。
+pub fn sample_ocean(ocean: &OceanEnvironment, at: HorizontalPosition) -> SeaSample {
+    SeaSample {
+        seabed: Some(ocean.seabed_depth(at)),
+        ice_underside: ocean.ice_underside(at),
+        current: ocean.current(at),
+        thermocline: Some(ocean.thermocline().depth()),
+    }
+}
+
+/// 物理エンジンが検出した、まだ出来事にしていない接触の相手。時計が `Running` のフレームだけ出来事にする。
+#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+pub struct PendingContacts(Vec<Entity>);
+
+impl PendingContacts {
+    pub fn push(&mut self, other: Entity) {
+        self.0.push(other);
+    }
+
+    pub fn len(&self) -> usize { // primitive-ok: 試験用の件数
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool { // primitive-ok: 真偽の判定結果
+        self.0.is_empty()
+    }
+
+    fn take(&mut self) -> Vec<Entity> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+/// 準備が中止された理由（SE-11）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrepareFault {
+    MissingStart,
+}
+
+/// メッセージの登録と、物理の接触の取り込み。F3 の進行は `run_frame` を呼ぶ側（C-11・C-19）が決める。
+pub struct OwnShipPlugin;
+
+impl Plugin for OwnShipPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_message::<OwnShipOrder>()
+            .add_message::<OwnShipEvent>()
+            .init_resource::<PendingContacts>()
+            .add_systems(Update, collect_contacts_system);
+    }
+}
+
+/// 自艦に関わる接触の開始を、出来事の待ちに積む。自艦が持つのは接触の検出だけで、積分はしない。
+pub fn collect_contacts_system(
+    mut collisions: MessageReader<CollisionEvent>,
+    ships: Query<(), With<OwnShip>>,
+    pending: Option<ResMut<PendingContacts>>,
+) {
+    let Some(mut pending) = pending else {
+        return;
+    };
+    for collision in collisions.read() {
+        if let CollisionEvent::Started(a, b, _) = *collision {
+            if ships.contains(a) {
+                pending.push(b);
+            } else if ships.contains(b) {
+                pending.push(a);
+            }
         }
     }
 }
 
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct CurrentOrders(pub Orders);
-
-impl Default for CurrentOrders {
-    fn default() -> Self {
-        Self(Orders { heading_deg: 0.0, depth_m: START_DEPTH_M, speed_kt: 0.0, silent: false })
-    }
+/// エンジンの座標（x = 東、y = −深度、z = −北）に置いた艦の姿勢。トリムは見た目の側が読む。
+fn transform_of(state: &OwnShipState) -> Transform {
+    let position: crate::units::Position = state.position();
+    Transform::from_xyz(
+        position.horizontal().east().get(),
+        -position.depth().get(),
+        -position.horizontal().north().get(),
+    )
+    .with_rotation(Quat::from_rotation_y(-state.heading().get().to_radians()))
 }
 
-#[derive(Resource, Default)]
-struct PendingArrivals(ArrivalTracker);
-
-pub struct SubmarinePlugin;
-
-impl Plugin for SubmarinePlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<CurrentOrders>()
-            .init_resource::<SubStatus>()
-            .init_resource::<PendingArrivals>()
-            .add_systems(Startup, spawn_submarine)
-            .add_systems(
-                Update,
-                (
-                    debug_keyboard,
-                    intake_commands,
-                    measure_status,
-                    apply_control,
-                    keep_below_surface,
-                    animate_model,
-                    report_arrivals,
-                )
-                    .chain(),
-            );
-    }
-}
-
-fn spawn_submarine(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let half_segment: f32 = (HULL_LENGTH_M - 2.0 * HULL_RADIUS_M) / 2.0;
-    let root: Entity = commands
+/// 準備（3.5）。開始が無ければ自艦を作らずに中止する。前の自艦が残っていれば先に片付ける。
+pub fn prepare(world: &mut World, start: Option<OwnStart>) -> Result<Entity, PrepareFault> {
+    teardown(world);
+    let Some(start) = start else {
+        error!("own ship prepare aborted: no start in the area definition");
+        return Err(PrepareFault::MissingStart);
+    };
+    let state: OwnShipState = OwnShipState::new(start);
+    let transform: Transform = transform_of(&state);
+    let source: SoundSource = SoundSource::new(SourceKind::Submarine, state.position(), state.noise());
+    let listener: Listener = Listener::new(ListenerPreset::OwnSonar, state.position(), state.heading(), None);
+    let half_segment: f32 = (HULL_LENGTH_M - 2.0 * HULL_RADIUS_M) / 2.0; // primitive-ok: 計算の途中値
+    world.insert_resource(PendingContacts::default());
+    let entity: Entity = world
         .spawn((
-            Submarine,
-            Transform::from_xyz(0.0, -START_DEPTH_M, 0.0),
-            Visibility::default(),
-            RigidBody::Dynamic,
+            OwnShip,
+            state,
+            transform,
+            source,
+            listener,
+            // 剛体は接触の検出だけに使う。位置は C-05 が進める。
+            RigidBody::KinematicPositionBased,
             Collider::capsule_z(half_segment, HULL_RADIUS_M),
-            ColliderMassProperties::MassProperties(MassProperties {
-                local_center_of_mass: Vec3::ZERO,
-                mass: SUBMARINE_MASS_KG,
-                principal_inertia_local_frame: Quat::IDENTITY,
-                principal_inertia: Vec3::new(YAW_INERTIA_KG_M2, YAW_INERTIA_KG_M2, YAW_INERTIA_KG_M2 * 0.1),
-            }),
-            // 浮力と重力は釣り合っているものとして、鉛直方向の動きは制御だけで表す。
-            GravityScale(0.0),
-            // 艦が転がったり縦に回ったりしないよう、ヨーだけ物理に任せる。
-            LockedAxes::ROTATION_LOCKED_X | LockedAxes::ROTATION_LOCKED_Z,
-            Velocity::zero(),
-            ExternalForce::default(),
-            Sleeping::disabled(),
+            ActiveEvents::COLLISION_EVENTS,
+            ActiveCollisionTypes::default() | ActiveCollisionTypes::KINEMATIC_STATIC,
         ))
         .id();
-    model::spawn_model(&mut commands, root, &mut meshes, &mut materials);
+    Ok(entity)
 }
 
-fn debug_keyboard(keys: Res<ButtonInput<KeyCode>>, orders: Res<CurrentOrders>) {
-    let orders: &Orders = &orders.0;
-    if keys.just_pressed(KeyCode::KeyA) {
-        push_command("heading", f64::from(orders.heading_deg - HEADING_STEP_DEG));
+/// 片付け（3.5）。自艦の実体と、到達の待ち・保持した速力・通過の検出・接触の待ちをすべて消す。
+pub fn teardown(world: &mut World) {
+    let ships: Vec<Entity> = world.query_filtered::<Entity, With<OwnShip>>().iter(world).collect();
+    for ship in ships {
+        world.despawn(ship);
     }
-    if keys.just_pressed(KeyCode::KeyD) {
-        push_command("heading", f64::from(orders.heading_deg + HEADING_STEP_DEG));
-    }
-    if keys.just_pressed(KeyCode::KeyW) {
-        push_command("speed", f64::from(orders.speed_kt + SPEED_STEP_KT));
-    }
-    if keys.just_pressed(KeyCode::KeyS) {
-        push_command("speed", f64::from(orders.speed_kt - SPEED_STEP_KT));
-    }
-    if keys.just_pressed(KeyCode::KeyQ) {
-        push_command("depth", f64::from(orders.depth_m - DEPTH_STEP_M));
-    }
-    if keys.just_pressed(KeyCode::KeyE) {
-        push_command("depth", f64::from(orders.depth_m + DEPTH_STEP_M));
-    }
-    if keys.just_pressed(KeyCode::Space) {
-        push_command("ping", 0.0);
-    }
-    if keys.just_pressed(KeyCode::KeyC) {
-        push_command("silent", if orders.silent { 0.0 } else { 1.0 });
-    }
+    world.remove_resource::<PendingContacts>();
 }
 
-fn intake_commands(
-    mut orders: ResMut<CurrentOrders>,
-    mut pending: ResMut<PendingArrivals>,
-    status: Res<SubStatus>,
-) {
-    for RawCommand { kind, value } in drain_commands() {
-        match parse_command(&kind, value) {
-            Err(error) => emit(&crew::reject(error)),
-            Ok(command) => {
-                emit(&crew::acknowledge(command, status.heading_deg, status.depth_m));
-                apply_command(command, &mut orders.0, &mut pending.0);
-            }
-        }
-    }
+fn ship_entity(world: &mut World) -> Option<Entity> {
+    world.query_filtered::<Entity, With<OwnShip>>().iter(world).next()
 }
 
-fn apply_command(command: Command, orders: &mut Orders, pending: &mut ArrivalTracker) {
-    match command {
-        Command::Heading(heading) => {
-            orders.heading_deg = heading;
-            pending.arm_heading();
-        }
-        Command::Depth(depth) => {
-            orders.depth_m = depth;
-            pending.arm_depth();
-        }
-        Command::Speed(speed) => {
-            orders.speed_kt = speed;
-            pending.arm_speed();
-            if orders.silent && speed > SILENT_SPEED_LIMIT_KT {
-                emit(&crew::speed_capped());
-            }
-        }
-        Command::Silent(silent) => {
-            if orders.silent == silent {
-                return;
-            }
-            orders.silent = silent;
-            emit(&BridgeEvent::Mode { mode: if silent { NavMode::Silent } else { NavMode::Normal } });
-            pending.arm_speed();
-            if silent && limit_speed(orders.speed_kt, true) < orders.speed_kt {
-                emit(&crew::speed_capped());
-            }
-        }
-        Command::Ping => emit(&BridgeEvent::Ping),
-    }
-}
-
-fn measure_status(
-    submarine: Single<(&Transform, &Velocity), With<Submarine>>,
-    mut status: ResMut<SubStatus>,
-) {
-    let (transform, velocity): (&Transform, &Velocity) = *submarine;
-    let forward: Vec3 = transform.forward().as_vec3();
-    let right: Vec3 = transform.right().as_vec3();
-    let heading_deg: Degrees = wrap_heading_deg(forward.x.atan2(-forward.z).to_degrees());
-
-    status.heading_deg = heading_deg;
-    status.depth_m = -transform.translation.y;
-    status.motion = MotionState {
-        heading_deg,
-        forward_speed_mps: velocity.linear.dot(forward),
-        lateral_speed_mps: velocity.linear.dot(right),
-        descent_rate_mps: -velocity.linear.y,
-        // rapier の Y 軸まわりは反時計回りが正。針路は時計回りが正。
-        heading_rate_deg_s: -velocity.angular.y.to_degrees(),
+/// 状態から Transform と放射雑音を実体に反映する。
+fn refresh(world: &mut World, entity: Entity) {
+    let Some(state) = world.get::<OwnShipState>(entity).cloned() else {
+        return;
     };
-    status.speed_kt = status.motion.forward_speed_mps / KNOT_TO_MPS;
-}
-
-fn apply_control(
-    orders: Res<CurrentOrders>,
-    status: Res<SubStatus>,
-    mut submarine: Single<(&Transform, &mut ExternalForce), With<Submarine>>,
-) {
-    let output: ControlOutput = compute_control(&orders.0, status.depth_m, &status.motion);
-    let (transform, force): &mut (&Transform, Mut<ExternalForce>) = &mut submarine;
-    let forward: Vec3 = transform.forward().as_vec3();
-    let right: Vec3 = transform.right().as_vec3();
-    force.force = (forward * output.forward_accel_mps2
-        + right * output.lateral_accel_mps2
-        + Vec3::NEG_Y * output.descent_accel_mps2)
-        * SUBMARINE_MASS_KG;
-    force.torque = Vec3::NEG_Y * output.heading_accel_deg_s2.to_radians() * YAW_INERTIA_KG_M2;
-}
-
-/// 深度 0 より上には出さない。
-fn keep_below_surface(mut submarine: Single<(&mut Transform, &mut Velocity), With<Submarine>>) {
-    let (transform, velocity): &mut (Mut<Transform>, Mut<Velocity>) = &mut submarine;
-    if transform.translation.y > 0.0 {
-        transform.translation.y = 0.0;
-        velocity.linear.y = velocity.linear.y.min(0.0);
+    let transform: Transform = transform_of(&state);
+    if let Some(mut target) = world.get_mut::<Transform>(entity) {
+        *target = transform;
+    }
+    if let Some(mut source) = world.get_mut::<SoundSource>(entity) {
+        source.set_noise(state.noise());
     }
 }
 
-fn animate_model(
-    time: Res<Time>,
-    mut status: ResMut<SubStatus>,
-    mut visual: Single<&mut Transform, (With<SubVisual>, Without<Propeller>)>,
-    mut propellers: Query<&mut Transform, (With<Propeller>, Without<SubVisual>)>,
-) {
-    let dt: f32 = time.delta_secs();
-    let target_pitch: Degrees =
-        pitch_for_descent_deg(status.motion.descent_rate_mps, status.motion.forward_speed_mps);
-    let blend: f32 = (PITCH_RESPONSE_PER_S * dt).clamp(0.0, 1.0);
-    status.pitch_deg += (target_pitch - status.pitch_deg) * blend;
-    visual.rotation = Quat::from_rotation_x(status.pitch_deg.to_radians());
-
-    for mut transform in &mut propellers {
-        transform.rotate_local_z(status.motion.forward_speed_mps * PROPELLER_RAD_PER_MPS * dt);
+fn publish(world: &mut World, events: &[OwnShipEvent]) {
+    if let Some(mut messages) = world.get_resource_mut::<Messages<OwnShipEvent>>() {
+        messages.write_batch(events.iter().copied());
     }
 }
 
-fn report_arrivals(
-    orders: Res<CurrentOrders>,
-    status: Res<SubStatus>,
-    mut pending: ResMut<PendingArrivals>,
-) {
-    let observed: Observed = Observed {
-        heading_deg: status.heading_deg,
-        heading_rate_deg_s: status.motion.heading_rate_deg_s,
-        depth_m: status.depth_m,
-        speed_kt: status.speed_kt,
+/// 要求を処理する。時計が止まっていても処理する。`sea` は位置から C-03 の値を引く関数。
+pub fn run_orders(
+    world: &mut World,
+    orders: Vec<OwnShipOrder>,
+    sea: &dyn Fn(HorizontalPosition) -> SeaSample,
+) -> Vec<OwnShipEvent> {
+    let Some(entity) = ship_entity(world) else {
+        return Vec::new();
     };
-    for arrival in pending.0.poll(&orders.0, &observed) {
-        emit(&crew::arrived(arrival));
+    let Some(at) = world.get::<OwnShipState>(entity).map(|s| s.position) else {
+        return Vec::new();
+    };
+    let sample: SeaSample = sea(at);
+    let mut events: Vec<OwnShipEvent> = Vec::new();
+    if let Some(mut state) = world.get_mut::<OwnShipState>(entity) {
+        for order in orders {
+            events.extend(state.apply_order(order, &sample));
+        }
+    }
+    refresh(world, entity);
+    publish(world, &events);
+    events
+}
+
+/// 位置と速度を 1 フレーム進める（F3）。止まっているフレームは何も変えず、接触の待ちも残す。
+pub fn run_advance(
+    world: &mut World,
+    clock: MissionClock,
+    sea: &dyn Fn(HorizontalPosition) -> SeaSample,
+) -> Vec<OwnShipEvent> {
+    let Some(entity) = ship_entity(world) else {
+        return Vec::new();
+    };
+    let Some(at) = world.get::<OwnShipState>(entity).map(|s| s.position) else {
+        return Vec::new();
+    };
+    let sample: SeaSample = sea(at);
+    let contacts: Vec<Entity> = match clock {
+        MissionClock::Running(_) => world.get_resource_mut::<PendingContacts>().map(|mut p| p.take()).unwrap_or_default(),
+        MissionClock::Stopped => Vec::new(),
+    };
+    let events: Vec<OwnShipEvent> = match world.get_mut::<OwnShipState>(entity) {
+        Some(mut state) => state.advance(clock, &sample, contacts),
+        None => Vec::new(),
+    };
+    refresh(world, entity);
+    publish(world, &events);
+    events
+}
+
+/// 1 フレーム分。届いた要求を処理してから進める。海洋環境が無いときは、その値に頼る作用を飛ばす（SE-11）。
+pub fn run_frame(world: &mut World, clock: MissionClock) -> Vec<OwnShipEvent> {
+    let orders: Vec<OwnShipOrder> = world
+        .get_resource_mut::<Messages<OwnShipOrder>>()
+        .map(|mut messages| messages.drain().collect())
+        .unwrap_or_default();
+    if world.contains_resource::<OceanEnvironment>() {
+        world.resource_scope(|world: &mut World, ocean: Mut<OceanEnvironment>| {
+            let sea = |at: HorizontalPosition| sample_ocean(&ocean, at);
+            let mut events: Vec<OwnShipEvent> = run_orders(world, orders, &sea);
+            events.extend(run_advance(world, clock, &sea));
+            events
+        })
+    } else {
+        let sea = |_: HorizontalPosition| SeaSample::default();
+        let mut events: Vec<OwnShipEvent> = run_orders(world, orders, &sea);
+        events.extend(run_advance(world, clock, &sea));
+        events
     }
 }

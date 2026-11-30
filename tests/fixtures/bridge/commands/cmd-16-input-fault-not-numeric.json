@@ -1,0 +1,8 @@
+{
+  "kind": "input_fault",
+  "fault": "not_numeric",
+  "items": [
+    "heading",
+    "speed"
+  ]
+}

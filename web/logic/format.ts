@@ -1,4 +1,5 @@
 import type { CrewRole } from "./events";
+import type { DepthM, ElapsedSeconds, Heading, NoiseLevel, SpeedKt, Trim } from "./values";
 
 export const ROLE_LABELS: Readonly<Record<CrewRole, string>> = {
   helm: "操舵",
@@ -14,7 +15,7 @@ export function normalizeAngle(deg: number): number {
 }
 
 /** 針路を 3 桁ゼロ詰めの度表記にする。例: 5 → "005°"、359.6 → "000°" */
-export function formatHeading(deg: number): string {
+export function formatHeading(deg: Heading): string {
   const r: number = Math.round(normalizeAngle(deg)) % 360;
   return `${String(r).padStart(3, "0")}°`;
 }
@@ -25,23 +26,41 @@ export function headingDelta(from: number, to: number): number {
   return d > 180 ? d - 360 : d;
 }
 
-export function formatDepth(m: number): string {
+export function formatDepth(m: DepthM): string {
   return `${m.toFixed(0)} m`;
 }
 
-export function formatSpeed(kt: number): string {
+export function formatSpeed(kt: SpeedKt): string {
   return `${kt.toFixed(1)} kt`;
 }
 
-export function formatPitch(deg: number): string {
+export function formatPitch(deg: Trim): string {
   const sign: string = deg > 0.05 ? "+" : "";
   return `${sign}${deg.toFixed(1)}°`;
 }
 
-/** HH:MM:SS（ローカル時刻） */
-export function formatClock(d: Date): string {
-  const p = (n: number): string => String(n).padStart(2, "0");
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+/** 放射雑音。小数 2 桁。 */
+export function formatNoise(noise: NoiseLevel): string {
+  return noise.toFixed(2);
+}
+
+/** 検証をすり抜けた負・NaN・無限大でも例外を投げないよう、0 秒に寄せる（WH-07）。 */
+function wholeSeconds(t: ElapsedSeconds): number {
+  return Number.isFinite(t) && t > 0 ? Math.floor(t) : 0;
+}
+
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+/** 無線ログの時刻。任務の時計（端末の時刻は使わない。U-CM-03）。時:分:秒、切り捨て。 */
+export function formatMissionClock(t: ElapsedSeconds): string {
+  const s: number = wholeSeconds(t);
+  return `${pad2(Math.floor(s / 3600))}:${pad2(Math.floor(s / 60) % 60)}:${pad2(s % 60)}`;
+}
+
+/** 結果画面の所要時間。mm:ss（分は 2 桁以上）、切り捨て。 */
+export function formatDuration(t: ElapsedSeconds): string {
+  const s: number = wholeSeconds(t);
+  return `${pad2(Math.floor(s / 60))}:${pad2(s % 60)}`;
 }
 
 const CARDINALS: Readonly<Record<number, string>> = { 0: "N", 90: "E", 180: "S", 270: "W" };

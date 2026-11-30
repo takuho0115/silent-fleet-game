@@ -1,70 +1,35 @@
-//! Rust ⇔ JS ブリッジ。契約は docs/bridge-protocol.md。
+//! Rust ⇔ JS ブリッジ（C-12 下令の受付、C-13 クルー報告、C-14 状況の送出、C-15 wasm 境界）。
+//!
+//! 契約は `docs/detailed-design/bridge.md`。1 フレームの順序は C-19（core-assembly）が組み立てる。ここが受け持つのは
+//! 下令を渡す前半（`dispatch`）、出来事から通知を作る `Publisher`、通知を渡す `deliver`、wasm の入口（`wasm`）。
 
 pub mod commands;
 pub mod crew;
+pub mod deliver;
+pub mod dispatch;
 pub mod events;
+pub mod publisher;
+#[cfg(feature = "test-support")]
+pub mod testing;
 #[cfg(target_arch = "wasm32")]
-mod wasm;
+pub mod wasm;
 
 use bevy::prelude::*;
 
-use crate::acoustics::noise::radiated_noise;
-use crate::submarine::{CurrentOrders, SubStatus};
-use crate::units::Seconds;
-use events::BridgeEvent;
+pub use commands::{push_command, CommandRejectReason, HudItem};
+pub use crew::{CrewReport, CrewRole, ReportKind, ReportText};
+pub use deliver::{deliver_all, NotificationSink};
+pub use dispatch::{dispatch, dispatch_with_world_sea, DispatchContext, Dispatched, ForwardTally};
+pub use events::Notification;
+pub use publisher::{own_ship_state, PublishView, Publisher};
+#[cfg(feature = "test-support")]
+pub use testing::Harness;
 
-/// テレメトリを送る間隔（約 5Hz）。
-pub const TELEMETRY_INTERVAL_S: Seconds = 0.2;
-
-#[derive(Resource)]
-struct TelemetryTimer(Timer);
-
+/// 通知の溜め場を登録する。1 フレームの組み立ては C-19 が行う。
 pub struct BridgePlugin;
 
 impl Plugin for BridgePlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(TelemetryTimer(Timer::from_seconds(TELEMETRY_INTERVAL_S, TimerMode::Repeating)))
-            .add_systems(Update, send_telemetry);
+        app.init_resource::<Publisher>();
     }
-}
-
-/// イベントを JS へ渡す。JS 側が未定義でも止まらない。
-pub fn emit(event: &BridgeEvent) {
-    let json: String = event.to_json();
-    deliver(event, &json);
-}
-
-#[cfg(target_arch = "wasm32")]
-fn deliver(_event: &BridgeEvent, json: &str) {
-    wasm::call_on_event(json);
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn deliver(event: &BridgeEvent, json: &str) {
-    match event {
-        BridgeEvent::Telemetry { .. } => trace!("bridge event: {json}"),
-        _ => info!("bridge event: {json}"),
-    }
-}
-
-fn send_telemetry(
-    time: Res<Time>,
-    mut timer: ResMut<TelemetryTimer>,
-    status: Res<SubStatus>,
-    orders: Res<CurrentOrders>,
-) {
-    if !timer.0.tick(time.delta()).just_finished() {
-        return;
-    }
-    let orders = &orders.0;
-    emit(&BridgeEvent::Telemetry {
-        heading: status.heading_deg,
-        depth: status.depth_m,
-        speed: status.speed_kt,
-        pitch: status.pitch_deg,
-        target_heading: orders.heading_deg,
-        target_depth: orders.depth_m,
-        target_speed: orders.effective_speed_kt(),
-        noise: radiated_noise(status.speed_kt, orders.silent),
-    });
 }

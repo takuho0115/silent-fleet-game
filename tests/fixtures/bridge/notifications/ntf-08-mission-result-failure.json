@@ -1,0 +1,10 @@
+{
+  "type": "mission_result",
+  "outcome": "failure",
+  "elapsedSeconds": 412.5,
+  "tacticsUsed": [
+    "silent_running",
+    "decoy"
+  ],
+  "failureCause": "enemy_torpedo"
+}

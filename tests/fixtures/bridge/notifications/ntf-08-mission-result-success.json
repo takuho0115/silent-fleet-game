@@ -1,0 +1,7 @@
+{
+  "type": "mission_result",
+  "outcome": "success",
+  "elapsedSeconds": 300,
+  "tacticsUsed": [],
+  "failureCause": null
+}

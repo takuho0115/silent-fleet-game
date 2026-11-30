@@ -37,11 +37,11 @@ html, body {
   pointer-events: none;
   display: grid;
   grid-template-columns: 260px 1fr 340px;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto auto 1fr;
   grid-template-areas:
     "gauges compass sonar"
-    "gauges .       sonar"
-    "crew   crew    orders";
+    "gauges .       tactical"
+    "crew   .       orders";
   gap: 12px;
   padding: 12px;
 }
@@ -150,8 +150,8 @@ html, body {
 .sonar canvas {
   display: block;
   width: 100%;
-  height: 160px;
-  margin-top: 6px;
+  height: 70px;
+  margin-top: 4px;
   background: #010507;
   border: 1px solid var(--line);
   image-rendering: pixelated;
@@ -159,18 +159,21 @@ html, body {
 
 .orders {
   grid-area: orders;
+  align-self: end;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+  padding: 6px 10px;
 }
+.orders .buttons button { padding: 3px 8px; font-size: 12px; }
 .orders label { display: flex; justify-content: space-between; align-items: center; color: var(--teal); }
 .orders input {
   width: 150px;
+  padding: 2px 6px;
   background: #02080a;
   color: var(--amber);
   border: 1px solid var(--line);
   font: inherit;
-  padding: 4px 6px;
 }
 .orders input:focus-visible, button:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -185,13 +188,35 @@ button {
 }
 button:hover { background: #12292e; border-color: var(--amber); }
 button[aria-pressed="true"] { background: var(--amber); color: #1a1000; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:disabled:hover { background: #0b1c20; border-color: var(--amber-dim); }
+.key-hint { margin-left: 6px; color: var(--teal-dim); font-size: 11px; }
+
+/* 3D の映像の中央を空けるため、戦術表示は右の列に小さく置く。 */
+.tactical { grid-area: tactical; align-self: start; padding: 6px 10px; }
+.tactical canvas {
+  display: block;
+  width: 200px;
+  height: 200px;
+  margin: 4px auto 0;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.weapon-stock { display: flex; gap: 12px; margin-top: 4px; }
+.weapon-stock .stock { color: var(--amber); font-variant-numeric: tabular-nums; }
+/* 残りが 0 のときは、色に加えて下線と取り消し線で見分けさせる。 */
+.weapon-stock .stock.depleted { color: var(--alert); text-decoration: line-through underline; }
+.tactical-targets { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; max-height: 56px; overflow-y: auto; }
+.tactical-targets button { padding: 3px 8px; font-size: 12px; }
+/* 指定中は、色に加えて太い枠で見分けさせる。 */
+.tactical-targets button.designated { border: 3px double var(--alert); }
 
 .crew { grid-area: crew; width: 460px; max-width: 100%; align-self: end; justify-self: start; }
 .crew ol {
   list-style: none;
   margin: 6px 0 0;
   padding: 0;
-  height: 150px;
+  height: 100px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -209,32 +234,14 @@ button[aria-pressed="true"] { background: var(--amber); color: #1a1000; }
   color: var(--alert);
   pointer-events: none;
 }
-
-#intro {
-  position: fixed;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(2, 7, 10, 0.72);
-  z-index: 10;
-}
-#intro.hidden { display: none; }
-.intro-card {
-  text-align: center;
-  padding: 28px 36px;
-  border: 1px solid var(--amber-dim);
-  background: var(--panel);
-}
-.intro-card h1 { margin: 0 0 12px; color: var(--amber); letter-spacing: 0.2em; font-size: 22px; }
-.intro-card p { margin: 0 0 18px; color: var(--teal); }
-.intro-card button { font-size: 16px; padding: 10px 24px; }
+/* 代替の BGM の通知は、障害ではなくゲームが続く通知なので、補足の大きさで出す（UX-006）。 */
+.status .minor { color: var(--teal-dim); font-size: 11px; }
 
 @media (max-width: 900px) {
   #hud {
     grid-template-columns: 1fr;
     grid-template-rows: auto;
-    grid-template-areas: "compass" "gauges" "sonar" "orders" "crew";
+    grid-template-areas: "compass" "gauges" "tactical" "sonar" "orders" "crew";
     overflow-y: auto;
     pointer-events: auto;
   }

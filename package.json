@@ -5,18 +5,22 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build:manifest": "node scripts/build-asset-manifest.mjs",
+    "build": "node scripts/build-asset-manifest.mjs && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build:wasm": "bash scripts/build-wasm.sh"
   },
   "dependencies": {
-    "spessasynth_lib": "^4.4.11"
+    "spessasynth_lib": "^4.4.11",
+    "valibot": "^1.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
     "binaryen": "^132.0.0",
+    "fast-check": "^4.11.0",
+    "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"

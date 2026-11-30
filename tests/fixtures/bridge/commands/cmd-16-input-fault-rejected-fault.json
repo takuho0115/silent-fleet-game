@@ -1,0 +1,7 @@
+{
+  "kind": "input_fault",
+  "fault": "oops",
+  "items": [
+    "depth"
+  ]
+}

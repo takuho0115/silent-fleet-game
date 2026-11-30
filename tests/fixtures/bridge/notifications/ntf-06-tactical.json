@@ -1,0 +1,21 @@
+{
+  "type": "tactical",
+  "contacts": [
+    {
+      "id": 12,
+      "bearing": 45,
+      "classification": "merchant_ship",
+      "estimate": {
+        "position": {
+          "eastM": 800,
+          "northM": 1200
+        },
+        "course": null,
+        "speed": null
+      },
+      "designated": false
+    }
+  ],
+  "torpedoStock": 4,
+  "decoyStock": 3
+}

@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b4f1651dd58a5319d956172311c37eb5d4df141ef59136704199fdb09da2e9dc # shrinks to ops = [Sortie(AreaId("tokyo-sagami")), ReturnToSelection]
+cc 0e59d862e8aff99df3604660170d971487b2270e05abf6f4b960df6f4ef9eef5 # shrinks to ops = [Sortie(AreaId("tokyo-sagami")), ReturnToSelection]
+cc 9696fcd47a7bf1940477f12f18dceae988d2e17c8ee45022b1d6b40fc674016e # shrinks to ops = [Sortie(AreaId("tokyo-sagami")), Frame(0.808964835771573)]
+cc d57294a4af780885837c21278fe4ef6615248da2f3cc905cf2c7f62ce5166d16 # shrinks to ops = [Sortie(AreaId("tokyo-sagami")), Achieve, Retry]

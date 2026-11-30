@@ -1,0 +1,7 @@
+{
+  "type": "mission_state",
+  "state": "in_progress",
+  "areaId": "tokyo-sagami",
+  "trigger": "sortie",
+  "elapsedSeconds": 0
+}

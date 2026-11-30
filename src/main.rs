@@ -1,3 +1,5 @@
 fn main() {
-    silent_fleet::run();
+    if silent_fleet::run().is_err() {
+        std::process::exit(1);
+    }
 }

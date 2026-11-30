@@ -1,49 +1,106 @@
-import type { NavMode } from "../logic/events";
-import { Orchestra } from "./orchestra";
-import { SonarAudio } from "./sonar";
+// C-26 音の基盤（docs/detailed-design/web-audio-music.md 3.2）。
+// プレイヤーの操作の中で start() が呼ばれるまで AudioContext を作らない（AC-004）。依存は引数で受け取る。
 
-/** AudioContext と各音源をまとめる。ユーザー操作の中で 1 回だけ start() する。 */
-export class AudioEngine {
-  private ctx: AudioContext | null = null;
-  private orchestra: Orchestra | null = null;
-  private sonar: SonarAudio | null = null;
-  private pendingMode: NavMode = "normal";
-  private pendingTelemetry: { noise: number; speed: number } = { noise: 0.2, speed: 0 };
+import type { AssetKind, AssetName, AssetResult, AudioFailure, AudioOutcome, BgmKind, MagicBytes } from "../logic/types";
 
-  /** BGM の種類（sf2 が読めたか、ドローンで代替したか）を返す。 */
-  async start(): Promise<"sf2" | "drone"> {
-    if (this.ctx) return this.orchestra?.kind ?? "drone";
-    const ctx: AudioContext = new AudioContext();
-    this.ctx = ctx;
-    await ctx.resume();
+export interface BgmStarter {
+  start(output: AudioNode, context: AudioContext): Promise<BgmKind>;
+}
 
-    const master: GainNode = ctx.createGain();
-    master.gain.value = 0.9;
-    master.connect(ctx.destination);
+export interface AudioEngineDeps {
+  /** 作れなければ例外を投げてよい。 */
+  createContext(): AudioContext;
+  createBgm(): BgmStarter;
+  assets: { fetchAsset(kind: AssetKind, name: AssetName, magic: MagicBytes): Promise<AssetResult> };
+}
 
-    this.sonar = new SonarAudio(ctx, master);
-    this.sonar.setTelemetry(this.pendingTelemetry.noise, this.pendingTelemetry.speed);
+export interface AudioEngine {
+  start(): Promise<AudioOutcome>;
+  readonly output: AudioNode | null;
+  readonly context: AudioContext | null;
+  // primitive-ok: 型定義に 開始済みか（設計 3.2 の「真偽」）の型が無い
+  readonly started: boolean;
+  fetchAsset(kind: AssetKind, name: AssetName, magic: MagicBytes): Promise<AssetResult>;
+  onFailure(listener: (failure: AudioFailure) => void): () => void;
+}
 
-    this.orchestra = new Orchestra(ctx, master);
-    this.orchestra.setMode(this.pendingMode);
-    return this.orchestra.start();
-  }
+const MASTER_GAIN = 0.9;
 
-  setMode(mode: NavMode): void {
-    this.pendingMode = mode;
-    this.orchestra?.setMode(mode);
-  }
+export function createAudioEngine(deps: AudioEngineDeps): AudioEngine {
+  let context: AudioContext | null = null;
+  let output: AudioNode | null = null;
+  let startPromise: Promise<AudioOutcome> | null = null;
+  const listeners: Array<(failure: AudioFailure) => void> = [];
+  const notified = new Set<AudioFailure>();
 
-  ping(): void {
-    this.sonar?.ping();
-  }
+  // 状況欄の文言が重ならないよう、同じ種別は 1 回だけ通知する。購読者の例外はほかの購読者へ波及させない
+  const notify = (failure: AudioFailure): void => {
+    if (notified.has(failure)) return;
+    notified.add(failure);
+    for (const listener of [...listeners]) {
+      try {
+        listener(failure);
+      } catch {
+        // 購読者の不具合で音の開始を止めない
+      }
+    }
+  };
 
-  setTelemetry(noise: number, speed: number): void {
-    this.pendingTelemetry = { noise, speed };
-    this.sonar?.setTelemetry(noise, speed);
-  }
+  const run = async (): Promise<AudioOutcome> => {
+    let ctx: AudioContext;
+    let master: GainNode;
+    try {
+      ctx = deps.createContext();
+      await ctx.resume();
+      master = ctx.createGain();
+      master.gain.value = MASTER_GAIN;
+      master.connect(ctx.destination);
+    } catch {
+      notify("start_failed");
+      return "silent";
+    }
+    context = ctx;
+    output = master;
 
-  get started(): boolean {
-    return this.ctx !== null;
-  }
+    let kind: BgmKind;
+    try {
+      kind = await deps.createBgm().start(master, ctx);
+    } catch {
+      // C-27 は例外を投げない契約だが、破れても音なしにはせず代替として扱う
+      kind = "fallback_drone";
+    }
+    if (kind === "orchestra") return "orchestra";
+    notify(kind === "strings_chord" ? "midi_unavailable" : "soundfont_unavailable");
+    return "fallback";
+  };
+
+  return {
+    start(): Promise<AudioOutcome> {
+      startPromise ??= run();
+      return startPromise;
+    },
+    get output(): AudioNode | null {
+      return output;
+    },
+    get context(): AudioContext | null {
+      return context;
+    },
+    get started() {
+      return context !== null;
+    },
+    async fetchAsset(kind, name, magic): Promise<AssetResult> {
+      try {
+        return await deps.assets.fetchAsset(kind, name, magic);
+      } catch {
+        return { usable: false, kind };
+      }
+    },
+    onFailure(listener): () => void {
+      listeners.push(listener);
+      return () => {
+        const at = listeners.indexOf(listener);
+        if (at >= 0) listeners.splice(at, 1);
+      };
+    },
+  };
 }

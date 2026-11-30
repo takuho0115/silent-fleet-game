@@ -127,7 +127,7 @@ C-23、C-24、C-25 は、NTF-07 を購読する。受け手を足すことは契
 | 障害の種別（列挙値） | 状況欄の文言 | 出典 | 呼ぶ側 |
 |---|---|---|---|
 | `core_load_failed` | エンジンを読み込めませんでした | AC-002、SE-01 | C-31 |
-| `core_start_failed` | エンジンの起動に失敗しました | AC-003、SE-02 | C-31 |
+| `engine_start_failed` | エンジンの起動に失敗しました | AC-003、SE-02 | C-31 |
 | `audio_start_failed` | オーディオを開始できません | AC-008、SE-03 | C-31（C-26 の障害の通知から） |
 | `bgm_fallback` | 代替の BGM を鳴らしています（小さな 1 行。文言は案） | U-12（確定）、SE-04、SE-05、SE-13 | C-31（C-26 の `soundfont_unavailable`・`midi_unavailable`・`config_unavailable` から） |
 
@@ -159,7 +159,7 @@ C-23、C-24、C-25 は、NTF-07 を購読する。受け手を足すことは契
 | `CrewRole` | 無線ログの役職 | 列挙: 操舵 / ソナー / 水雷 / 副長（プロトタイプの識別子は `helm`・`sonar`・`weapons`・`xo`） | AC-031 |
 | `ReportKind` | 報告の種類 | `bridge` が決める列挙。C-23 は、EV-05 の対象かを判定するための表だけを持つ（4 章 W-03） | 3.2、RL-05 |
 | `LogLine` | 無線ログの 1 行 | 時刻（時:分:秒。NTF-04 の `elapsedSeconds`（`Seconds`）から作る）、`CrewRole`、本文（文字列。HTML として解釈しない） | AC-031、U-CM-03 |
-| `FaultKind` | 障害の種別 | 列挙: `core_load_failed` / `core_start_failed` / `audio_start_failed` / `bgm_fallback` | 2.3、3.3 |
+| `FaultKind` | 障害の種別 | 列挙: `core_load_failed` / `engine_start_failed` / `audio_start_failed` / `bgm_fallback` | 2.3、3.3 |
 | `OwnPosition` | 自艦の位置 | NTF-02 の `position`。海域の中心を原点にした東・北の m（C-01 の `HorizontalPosition`）。有限の数値の組。「まだ受け取っていない」は「あり / なし」で持つ | NTF-02、U-10 |
 | `GoalShape` | 達成条件の場所 | 列挙値を持つ和型: 突破線（2 点）/ 包囲網の範囲（中心と半径）/ 浮上位置（中心と半径）。NTF-01 の `goal` | NTF-01、U-10 |
 | `TorpedoStock`、`DecoyStock` | 魚雷・デコイの残り | 0 以上の整数（コアの C-08 の型と同じ名前）。表示だけに使う | NTF-06、U-12 |
@@ -299,7 +299,7 @@ C-23、C-24、C-25 は、NTF-07 を購読する。受け手を足すことは契
 | W-04 | NTF-06 を出す間隔。C-25 は、間隔によらず届いたときに描き直す。間隔が長いと、推定の更新が図に出るのが遅れる | 他グループ | `bridge` |
 | W-05 | 3.6 の新設の要素（`btn-torpedo`、`btn-decoy`、`btn-uqc`、`tactical-canvas`、`tactical-targets`、`weapon-stock`）を `web/index.html` に置くこと。ID は、設計の案である | 他グループ | `web-shell` |
 | W-06 | 解決済み: C-24・C-25 が NTF-07 を受けることは、basic-design 2.7 が認めている。欠番とする | — | — |
-| W-07 | `FaultKind` の 3 つの値（2.3）を、C-31（`web-shell`）と C-26（`web-audio-music`）が同じ名前で呼ぶこと | 他グループ | `web-shell`、`web-audio-music` |
+| W-07 | 解決済み: `FaultKind` の 4 つの値（`core_load_failed`、`engine_start_failed`、`audio_start_failed`、`bgm_fallback`）は web-shell.md 3.2 と一致した。持ち主は `web-shell` | — | — |
 | W-08 | 探知中でない目標の ID で CMD-07 が届いたときの扱い（指定の拒否にするか、指定して発射の時点で拒否するか） | 他グループ | `vessels-weapons`（C-08） |
 | W-09 | 有限でない数値の下令欄の入力を C-22 が CMD-16 として送る（JSON が NaN・Infinity を運べないため）。DE-02 の「数値が有限でない」と、DE-03 のどちらの報告になるかを確かめる | 他グループ | `bridge` |
 | W-10 | 解決済み（U-11、確定）: 任務の途中でコアが止まったときは、C-21 が「任務を続けられません」と海域の選択へ戻る導線だけを出す（`web-shell` 2.2.6）。C-23〜C-25 は最後の値のままにして、独自の表示は足さない。欠番とする | — | — |

@@ -1,0 +1,7 @@
+{
+  "type": "crew",
+  "role": "xo",
+  "kind": "ack_silent_on",
+  "text": "静粛航行に移行します",
+  "elapsedSeconds": 130.5
+}
