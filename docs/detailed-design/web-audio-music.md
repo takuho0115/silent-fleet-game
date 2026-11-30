@@ -62,6 +62,8 @@ tech-spec「型の制約チェック」に従い、引数・戻り値・フィ�
 | `TimeConstantSec` | 有限の実数、0 より大きく 5 以下 | プロトタイプ（0.6、0.8） |
 | `LoadTimeoutMs` | 正の整数 | 本書 3.4。値は U-WM-01 |
 | `AssetName` | 成果物に含まれる素材の名前の一覧にある、決めた形の名前だけ（`/`・`..`・`:` を含まない）。素材の中身から読んだ文字列（曲名の一覧）は、この型の検査を通ったものだけ使う | basic-design 2.6 C-26、threat-model SR-025 |
+| `ByteLimit` / `EventLimit` | 正の整数（素材の種類ごとの大きさ・構造の上限。仮の値は 3.2 の表） | SR-026 |
+| `ContentHash` | SHA-256 の 64 文字の小文字 16 進数 | SR-006 |
 | `AssetOrigin` | `/config.json` が指す取得先。HTTPS のオリジン 1 つ（パス・クエリ・認証情報を含まない）。ローカルでは、ページと同じオリジンに限り `http` でもよい（3.2）。C-26 の内部だけで持ち、外へ出さない | basic-design 2.6 C-26、RL-10、threat-model SR-027 |
 | `MagicBytes` | 1 文字以上の ASCII 文字列 | プロトタイプ `startsWithAscii` |
 | `AssetKind` | 列挙: `soundfont` / `midi` / `playlist` / `sfx` / `voice` / `broadcast`（概念モデル E-21 音声素材の種別: SoundFont・MIDI・曲名の一覧・効果音・クルーの音声・放送する曲に対応）。取得できたか否かは E-21 の状態で、`AssetResult.usable` が表す。素材はプレイセッションに属する（REL-05） | 概念モデル E-21 |
@@ -78,7 +80,7 @@ tech-spec「型の制約チェック」に従い、引数・戻り値・フィ�
 | `start()` | なし | `Promise<AudioOutcome>` | プレイヤーの操作（「発令所に入る」）の呼び出しの中で 1 回だけ呼ぶ。2 回目以降は最初の結果を返す。`AudioContext` の生成と再開、マスターのゲイン、C-27 の生成と開始を行う。呼ぶまで何も鳴らさない（AC-004） |
 | `output` | なし（読み取り） | `AudioNode` または `null` | 出力先。`start()` の前は `null`。C-27〜C-30 は出力先にだけ接続する |
 | `context` | なし（読み取り） | `AudioContext` または `null` | C-27〜C-30 が時刻を読むために使う。`start()` の前は `null` |
-| `fetchAsset(kind, name, magic)` | `AssetKind`、`AssetName`、`MagicBytes` | `Promise<AssetResult>` | 「取得先 + 素材の名前」で URL を組み立てて取得し、先頭バイトで中身を確かめる。呼ぶ側は URL を渡さない。`AssetResult` は `{ usable: true, kind, bytes }` または `{ usable: false, kind }`。例外を投げない |
+| `fetchAsset(kind, name, magic)` | `AssetKind`、`AssetName`、`MagicBytes` | `Promise<AssetResult>` | 「取得先 + 素材の名前」で URL を組み立てて取得し、大きさの上限・先頭バイト・内容のハッシュ・構造の上限を確かめる（下の「素材の上限と内容の照合」）。呼ぶ側は URL を渡さない。`AssetResult` は `{ usable: true, kind, bytes }` または `{ usable: false, kind }`。例外を投げない |
 | `onFailure(listener)` | `(failure: AudioFailure) => void` | 購読の解除関数 | C-31 が C-23 の障害の表示へつなぐ（3.3）。種別だけを渡し、例外の文言・URL・パスを渡さない |
 | `started` | なし（読み取り） | 真偽 | 開始済みか |
 
@@ -96,9 +98,46 @@ tech-spec「型の制約チェック」に従い、引数・戻り値・フィ�
 |---|---|
 | ステータスが成功以外、ネットワーク失敗、取得先が配信元でない | `usable: false` |
 | 先頭バイトが `magic` と合わない（開発サーバーが無いパスに index.html を返す場合を含む） | `usable: false` |
-| 読み込みの途中で中断された | `usable: false` |
+| 読み込みの途中で中断された、時間切れ | `usable: false` |
+| 大きさの上限超過、ハッシュの不一致、構造の上限超過、一覧に無い名前 | `usable: false` |
 
 SoundFont は先頭 `RIFF`、MIDI は先頭 `MThd` で確かめる（プロトタイプと同じ）。`RIFF` は WAV など別の形式とも一致するため、それ以上の検証（SoundFont の登録に失敗した場合）は C-27 が受け、SE-04 として扱う。
+
+#### 素材の上限と内容の照合（C-26 が持つ。SR-026、SR-006）
+
+素材の上限と照合は、C-26 の `fetchAsset` の中で行う。C-27 だけでなく C-28〜C-30（`web-audio-cues` の素材）にも同じ規則が当たる。呼ぶ側に確認を任せない。
+
+**素材の一覧（マニフェスト）**: ビルドのときに、素材ごとの名前・内容の SHA-256・大きさ（バイト数）を成果物の中の一覧に持たせる。名前は `AssetName` の検査を通る形だけ。C-26 はこの一覧だけを正とし、一覧に無い名前は取得しない（`usable: false`）。一覧は成果物の一部で、素材の取得先（R2）には置かない。一覧を読めない・形が不正な場合は、SE-13 と同じに扱う（素材をすべて使えない。種別 `config_unavailable` を使う）。
+
+**`fetchAsset` の検査の順序**（どこで落ちても `usable: false`、例外を投げない。種別ごとの `AudioFailure` は呼ぶ側が決める）:
+
+| 順 | 検査 | 内容 |
+|---|---|---|
+| 1 | 名前 | `AssetName` の形と、一覧にあるか |
+| 2 | 大きさの宣言 | 応答の `Content-Length` が、種類ごとの上限と一覧の大きさのどちらかを超えていれば、本文を読まずに止める。宣言が無い場合は次で止める |
+| 3 | 読んだバイト数 | 本文を読みながら数え、種類ごとの上限か一覧の大きさを超えた時点で読みを打ち切る（宣言と実際が違う場合を含む） |
+| 4 | 先頭バイト | `magic` と合わなければ止める |
+| 5 | 内容のハッシュ | `crypto.subtle.digest("SHA-256")` で計算し、一覧の値と一致しなければ止める。`crypto.subtle` を使えない環境では、素材を使えないものとして扱う |
+| 6 | 構造の上限 | 5 を通った素材に対し、下の表の上限を確かめる。超えれば合成器やデコーダーに渡さない |
+
+名前のハッシュ（R2 での置き方）と内容の照合の 2 層にする。名前に含まれるハッシュは名前にすぎず、内容の保証にしない。
+
+**種類ごとの上限（測る前の仮の値。U-WM-01、U-WM-11 で測って決める）**:
+
+| `AssetKind` | 大きさの上限 | 構造の上限 |
+|---|---|---|
+| `soundfont` | 256 MiB | サンプル数 4096 以下（`shdr` の項目数。`shdr` が無い・項目の大きさが合わない場合も使わない）。登録前の確認は先頭から数える範囲で行い、全体を展開しない |
+| `midi` | 4 MiB | トラック数 64 以下、イベント数の合計 500000 以下（ヘッダーとトラックの長さの読み取りだけで数える） |
+| `playlist` | 64 KiB | 曲名 32 個まで（`PlaylistLength`）、各曲名は `AssetName` の検査を通るもの |
+| `sfx` | 4 MiB | 音声の長さ 30 秒以下（`web-audio-cues` が形を決めたあと確定） |
+| `voice` | 4 MiB | 同上 |
+| `broadcast` | 32 MiB | 同上 |
+
+上限の値の型は `ByteLimit`（正の整数）、`EventLimit`（正の整数）とし、3.1 の表に足す。上限は一覧の大きさより優先する（一覧の大きさが上限を超える場合は、ビルドの検査で止める）。構造の上限は「素材の種類」だけで決まり、`web-audio-cues` の素材の形（U-01、U-02）が決まったら、`sfx`・`voice`・`broadcast` の行を確定する。
+
+**読み込みの時間切れ**: 取得全体（一覧の確認、読み込み、ハッシュの計算）は 3.4 の `LoadTimeoutMs` の期限に含める。仮の値は 20000 ミリ秒とする。超えたら取得を中断して `usable: false` を返し、C-27 は代替の BGM（SE-04）にする。効果音・音声・放送曲は、種類ごとに同じ期限を使う（`web-audio-cues` が必要なら短くしてよい）。
+
+上の検査で止まった素材は、取得の失敗と同じ扱いにし、画面には理由を出さない（SE-04〜SE-08 の代替の動作）。開発者向けの記録には種別（大きさ超過・ハッシュ不一致など）だけを出し、URL・ハッシュ値・パスは出さない。
 取得先の決め方（`/config.json`。SE-13）:
 
 - `/config.json` を読むのは C-26 だけである。C-27〜C-31 は読まず、素材の名前だけを渡す
@@ -232,6 +271,7 @@ MixerTargets = { cutoffHz: CutoffHz, gain: LinearGain, ensemble: EnsembleProfile
 | U-WM-05 | 3.1 の値の型の置き場所。tech-spec の型定義ディレクトリに TypeScript 側を追加する | `types` の担当 | 3.1 |
 | U-WM-06 | `propellerTargets` を `mixer.ts` から C-28 側へ移すか（3.3.2 末尾） | `web-audio-cues` の判断 | `mixer.ts` |
 | U-WM-07 | `SituationClass` と `NavMode` の型名・値の表記は、`bridge` と `web-shell`（C-20）が決めた名前に合わせて直す | 並列の設計の確定後 | 3.1 |
+| U-WM-11 | 3.2 の上限（大きさ・サンプル数・イベント数）と `LoadTimeoutMs`（20000 ms）は測る前の仮の値。実際の素材と、基準にする PC で測って決める。素材の一覧（マニフェスト）をビルドで作る手順と、一覧の大きさが上限を超えたときにビルドを止める検査は、`infra` と `web-shell`（ビルドの設定）で決める。basic-design C-26 に「内容の照合」を 1 行足す依頼は basic-design の担当 | 測ってから決める | C-26、`web-audio-cues`、infra |
 | U-WM-09 | （閉じた）取得先の照合の決め方は、infra の案（3.2 の「許可する取得先との照合」）で決めた |  | C-26 |
 | U-WM-10 | (a) stg で `credentials: 'include'` と CORS の組み合わせで素材を取得できるか（infra 未確定事項 9）。実装の前に stg で確かめ、できなければ同一オリジンの小さい素材へ切り替える。(b) （解決）手元の開発では、音声素材も同一オリジン（開発サーバー）から読み、`/config.json` の取得先を同じオリジンにする。取得先がページと同じオリジンのときは照合を通さない（3.2）。(a) は stg を構築するときに確かめる（Cloudflare の構築は後回し） | 確かめてから決める（a） | C-26 |
 | U-WM-08 | （解決）代替の BGM になったことを、状況欄に小さな 1 行で知らせる（basic-design U-12、確定）。C-26 は種別を通知し、C-31 が `bgm_fallback` として C-23 へ渡す（3.2） | 確定 | C-26、C-23 |

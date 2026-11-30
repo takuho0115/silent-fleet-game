@@ -38,8 +38,8 @@ CSP は `default-src 'self'` を基に、`connect-src`・`media-src` に素材�
 
 | 項目 | dev | stg | prod |
 |---|---|---|---|
-| 実体 | 手元の PC（`npm run dev`）。当面の開発・確認はここだけで行う。音声素材も、ページと同じオリジン（開発サーバー）から読む（`/config.json` の取得先は同じオリジン） | Pages のプレビュー（`*.pages.dev`）と stg 用 R2 バケット | Pages の本番と prod 用 R2 バケット |
-| ドメイン | localhost | `*.pages.dev` | ゲーム用の独自ドメイン（未取得） |
+| 実体 | 手元の PC（`npm run dev`）。当面の開発・確認はここだけで行う。音声素材も、ページと同じオリジン（開発サーバー）から読む（`/config.json` の取得先は同じオリジン） | Pages の stg 用プロジェクト（`stg.<ドメイン>` に固定）と stg 用 R2 バケット（`assets-stg.<ドメイン>`） | Pages の本番と prod 用 R2 バケット |
+| ドメイン | localhost | `stg.<ドメイン>`（素材は `assets-stg.<ドメイン>`。`*.pages.dev` は Access で閉じ、使わない） | ゲーム用の独自ドメイン（未取得） |
 | アクセス制限 | 手元のみ | Cloudflare Access で A-02 のみ。stg の Pages（`stg.<ドメイン>`）と、stg 用 R2 のカスタムドメイン（`assets-stg.<ドメイン>`）の両方を Access の背後に置く。さらに `*.pages.dev` とプレビュー用（`*.<プロジェクト名>.pages.dev`）の 2 つの規則を、最初の配置の前に作り、既定のドメインとデプロイごとの URL も A-02 だけにする。R2 の `r2.dev` の公開 URL は無効にし、バケットの一覧は取得できないようにする。素材は権利の確認が済んだものだけを置く（無料枠、未確認） | なし（インターネットへ公開するのは権利の確認後。security-policy 5 章） |
 | 構成 | 同じ | 同じ | 同じ |
 
@@ -54,7 +54,7 @@ CSP は `default-src 'self'` を基に、`connect-src`・`media-src` に素材�
 | 1 取得 | `npm ci`、`cargo build --locked` | 止める |
 | 2 検査 | `npm run typecheck`、`cargo clippy -- -D warnings`、`cargo test`、`npm test`、`npm audit`、`cargo audit`、`gitleaks` | 止める |
 | 3 ビルド | wasm を WebGPU 版・WebGL2 版の 2 つ、`npm run build` | 止める |
-| 4 配信物の検査 | 外部 URL が無いこと（許可するのは `/config.json` で指す素材用ドメイン 1 つだけ。環境ごとのテンプレートの許可先と一致することも確かめる）、CSP ヘッダー、デバッグ機能が無いことを機械的に確かめる（security-policy 3.6・4.5） | 止める |
+| 4 配信物の検査 | 外部 URL が無いこと（許可するのは `/config.json` で指す素材用ドメイン 1 つだけ。環境ごとのテンプレートの許可先と一致することも確かめる）、CSP ヘッダー、デバッグ機能が無いことに加え、ソースマップ（`.map` と `sourceMappingURL`）、wasm のデバッグ情報（`name` セクション以外の `.debug_*`、DWARF）、ビルドした PC のパス（ホームのディレクトリ名・作業ディレクトリの絶対パス）が配信物に含まれないことを機械的に確かめる。素材のメタ情報の確認も同じ段階で行う（security-policy 3.6・4.2・4.5、threat-model SR-004） | 止める |
 | 5 stg への配置 | 素材はファイル名にハッシュを含めて R2 へ置く（上書きしない）。Pages のプレビューへ配置 | 止める |
 | 6 stg の確認 | A-02 が WebGPU・WebGL2 の両方で 1 海域を通しで遊ぶ（30 fps の確認を含む） | 止める |
 | 7 prod への配置 | GitHub の手動承認のあと、同じビルド成果物を配置する（再ビルドしない） | ロールバック（11 節） |

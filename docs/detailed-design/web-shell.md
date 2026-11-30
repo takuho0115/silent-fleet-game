@@ -293,6 +293,30 @@ C-21 が自分で持つ状態は 2 つだけである（basic-design 1.6）。
 - ブラウザは利用者の操作の中でしか音の出力を始めさせない。そのため、`onEnter` から C-26 の開始までの間に、`await` や `setTimeout` をはさまない。C-26 の開始の呼び出し自体は押されたイベントの中で行い、その結果（非同期）を待ってから C-21 の `recordAudioStart` と C-23 の障害の表示へつなぐ
 - 音の開始の成否は、導入画面を閉じる処理や任務の進行に影響しない（音なしで続ける。AC-008）
 
+### 2.4 release のビルドの設定（SR-004）
+
+配信物から、ソースの構造とビルドした PC の情報が読み取れないようにする。対象は C-31 の置き場所（`web/`、`scripts/build-wasm.sh`、Vite の設定）である。release は `npm run build` と、その前の `npm run build:wasm` を指す。
+
+| 対象 | 定め |
+|---|---|
+| Vite（JS） | release では `build.sourcemap` を `false` にする。出力に `.map` を置かず、JS・CSS に `sourceMappingURL` のコメントを残さない。開発サーバー（`npm run dev`）では出してよい |
+| wasm のデバッグ情報 | `wasm-bindgen` を `--debug`・`--keep-debug` 付きで呼ばない。`wasm-opt` の工程で DWARF（`.debug_*` の節）と `name` の節を除く（`--strip-debug`、必要なら `--strip-producers`）。`wasm-opt` が任意（tech-spec）で省かれるときも、`.debug_*` の節が出ないことは、Cargo の release の `debug = false`・`strip` の指定で保証する |
+| ビルドした PC のパス | `scripts/build-wasm.sh` が `RUSTFLAGS` に `--remap-path-prefix` を渡し、ホームディレクトリ、Cargo のホーム（レジストリのソース）、リポジトリのルートを固定の短い文字列に置き換える。パニックの位置（`file!()`）や assert の文言に入る絶対パスを消すためである |
+| 開発用の機能 | RL-11 のとおり release に含めない（本節の対象ではないが、同じ検査に並べる） |
+
+配信物の検査（`infra` の 3 節の 4 の検査の項目に足す内容。実行は CI の配信物に対して行う）:
+
+| # | 検査 | 失敗の条件 |
+|---|---|---|
+| 1 | 配信物の全ファイルの名前 | `*.map` がある |
+| 2 | JS・CSS の中身 | `sourceMappingURL` を含む |
+| 3 | wasm の節の一覧（`wasm-objdump -h` など） | `.debug_*` または `name` の節がある |
+| 4 | JS・wasm・HTML の中の文字列 | ホームディレクトリの形のパス（`/home/`、`/Users/`、`/root/`、`C:\Users\`）、Cargo のレジストリのパス（`.cargo/registry`）、CI の作業ディレクトリの絶対パスを含む |
+
+- 検査はコマンドの終了コードで合否を返し、失敗したらデプロイしない
+- 検査 4 の許す文字列は、リポジトリのルートからの相対パスだけにする。例外を足すときは、理由を検査の定義に書く
+- 素材のメタ情報の確認は権利の確認の手順（`infra`・security-policy 4.4）の範囲で、本グループでは扱わない
+
 ## 3. 内部インターフェイス詳細
 
 ### 3.1 コンポーネント間の呼び出し契約
