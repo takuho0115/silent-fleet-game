@@ -1,0 +1,10 @@
+# Node
+node_modules
+dist
+web/pkg
+
+# スクリーンショット（動作確認用）
+.shots
+
+# Rust
+/target

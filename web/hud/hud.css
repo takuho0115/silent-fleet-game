@@ -1,0 +1,242 @@
+:root {
+  --bg: #04090c;
+  --panel: rgba(6, 18, 22, 0.78);
+  --line: #1c4a4a;
+  --amber: #ffb000;
+  --amber-dim: #8a6200;
+  --teal: #3ee6c4;
+  --teal-dim: #1d7d6c;
+  --alert: #ff5a3c;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Noto Sans Mono CJK JP", "DejaVu Sans Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--teal);
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow: hidden;
+}
+
+#bevy-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: radial-gradient(ellipse at 50% 60%, #07202a 0%, #02070a 80%);
+}
+
+#hud {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: grid;
+  grid-template-columns: 260px 1fr 340px;
+  grid-template-rows: auto 1fr auto;
+  grid-template-areas:
+    "gauges compass sonar"
+    "gauges .       sonar"
+    "crew   crew    orders";
+  gap: 12px;
+  padding: 12px;
+}
+
+.panel {
+  pointer-events: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 10px 12px;
+  box-shadow: inset 0 0 18px rgba(62, 230, 196, 0.06);
+}
+
+.label {
+  color: var(--teal-dim);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.value { color: var(--amber); font-variant-numeric: tabular-nums; }
+.value.big { font-size: 24px; }
+.value.dim { color: var(--amber-dim); }
+
+.compass {
+  grid-area: compass;
+  justify-self: center;
+  width: min(560px, 100%);
+  position: relative;
+}
+.compass-tape {
+  position: relative;
+  height: 34px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+.compass-tape .tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 8px;
+  background: var(--teal-dim);
+}
+.compass-tape .tick.major { height: 14px; background: var(--teal); }
+.compass-tape .tick span {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: var(--teal);
+}
+.compass-tape .tick.target { background: var(--alert); height: 22px; width: 2px; }
+.compass-needle {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  width: 0;
+  height: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 9px solid var(--amber);
+  transform: translateX(-50%);
+}
+.compass-readout {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  justify-content: center;
+  padding-top: 6px;
+}
+.compass-readout .value { font-size: 20px; }
+
+.gauges {
+  grid-area: gauges;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gauge { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: 2px; }
+.gauge .big { grid-column: 1; }
+.gauge .label:nth-child(3) { grid-column: 2; }
+.gauge .value.dim { grid-column: 1 / -1; }
+.gauge.noise { display: block; }
+.bar {
+  height: 10px;
+  margin: 4px 0;
+  border: 1px solid var(--line);
+  background: #02080a;
+}
+.bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--teal) 0%, var(--amber) 70%, var(--alert) 100%);
+  transition: width 0.25s linear;
+}
+.mode-badge {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 1px solid var(--teal-dim);
+  color: var(--teal);
+}
+.mode-badge.silent { border-color: var(--amber); color: var(--amber); }
+
+.sonar { grid-area: sonar; align-self: start; }
+.sonar canvas {
+  display: block;
+  width: 100%;
+  height: 160px;
+  margin-top: 6px;
+  background: #010507;
+  border: 1px solid var(--line);
+  image-rendering: pixelated;
+}
+
+.orders {
+  grid-area: orders;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.orders label { display: flex; justify-content: space-between; align-items: center; color: var(--teal); }
+.orders input {
+  width: 150px;
+  background: #02080a;
+  color: var(--amber);
+  border: 1px solid var(--line);
+  font: inherit;
+  padding: 4px 6px;
+}
+.orders input:focus-visible, button:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+
+button {
+  font: inherit;
+  color: var(--amber);
+  background: #0b1c20;
+  border: 1px solid var(--amber-dim);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+button:hover { background: #12292e; border-color: var(--amber); }
+button[aria-pressed="true"] { background: var(--amber); color: #1a1000; }
+
+.crew { grid-area: crew; width: 460px; max-width: 100%; align-self: end; justify-self: start; }
+.crew ol {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  height: 150px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.crew li { line-height: 1.5; color: var(--teal); }
+.crew li .time { color: var(--teal-dim); margin-right: 6px; }
+.crew li .role { color: var(--amber); margin-right: 6px; }
+
+.status {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  color: var(--alert);
+  pointer-events: none;
+}
+
+#intro {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 7, 10, 0.72);
+  z-index: 10;
+}
+#intro.hidden { display: none; }
+.intro-card {
+  text-align: center;
+  padding: 28px 36px;
+  border: 1px solid var(--amber-dim);
+  background: var(--panel);
+}
+.intro-card h1 { margin: 0 0 12px; color: var(--amber); letter-spacing: 0.2em; font-size: 22px; }
+.intro-card p { margin: 0 0 18px; color: var(--teal); }
+.intro-card button { font-size: 16px; padding: 10px 24px; }
+
+@media (max-width: 900px) {
+  #hud {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    grid-template-areas: "compass" "gauges" "sonar" "orders" "crew";
+    overflow-y: auto;
+    pointer-events: auto;
+  }
+  .crew { width: auto; }
+}
