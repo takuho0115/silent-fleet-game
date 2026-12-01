@@ -82,7 +82,7 @@
 | `required` | `DetectionThreshold` | 探知に要る大きさ（しきい値と周囲の雑音と陰の分の合計） |
 | `layer` | `LayerRelation` | `SameSide`（同じ側）/ `Separated`（層を挟む） |
 | `baffle` | `BaffleRelation` | `NoBaffle`（聞き手に死角が無い）/ `Outside` / `Inside` |
-| `masking` | `MaskingRelation` | `NotMasked` / `Masked`（雑音源の陰） |
+| `masking` | `Masking` | `NotMasked` / `Masked`（雑音源の陰） |
 
 `NotDetectedReason` は `BelowThreshold`（大きさが足りない）、`InsideBaffle`（死角の中）、`OutOfConsideration`（判定の対象にしない距離、または不整合）の 3 つ。
 
@@ -328,20 +328,22 @@ tech-spec の「型の制約チェック」に従い、引数・戻り値・フ�
 | `MissionClock` | 「進む（`FrameDeltaSeconds`）」/「止まっている」 | basic-design 1.7 | C-01 |
 | `TargetId` | 1 以上の整数。任務ごとに 1 から順に C-07 が割り当てる。「なし」は `Option` で表す | conceptual-model E-09・INV-34、basic-design 2.2 | C-01 |
 | `HorizontalPosition` | 海域の中心を原点にした東・北の距離（m）。有限 | basic-design 2.2 | C-01 |
-| `EstimatedSpeed` | 有限、0 kt 以上（推定した目標の速力。後進を表さない） | 本文 2.2.3 | C-07 |
-| `ThermoclineStrength` | 有限、0 以上 1 以下（探知を妨げる強さ。1 で完全に遮る） | requirements 12 章 E-13、basic-design 2.3 C-03 | C-03（`ocean-scenario` が確定） |
-| `SignalLevel` | 有限、0 以上 1 以下 | 本文 2.1.3 | C-04 |
-| `DetectionThreshold` | 有限、0 より大きく 1 以下 | 本文 2.1.3、要件 9.2 の 13・16 | C-04 |
-| `BaffleHalfAngle` | 有限、0° より大きく 90° 以下 | 本文 2.1.3、要件 9.2 の 17 | C-04 |
-| `EstimateConfidence` | 有限、0 以上 1 以下 | 本文 2.2.3 | C-07 |
+| `EstimatedSpeed` | 有限、0 kt 以上（推定した目標の速力。後進を表さない） | 本文 2.2.3 | `src/units.rs`（C-07 が `pub use` で再公開） |
+| `LayerStrength`（旧称 `ThermoclineStrength`） | 有限、0 以上 1 以下（探知を妨げる強さ。1 で完全に遮る） | requirements 12 章 E-13、basic-design 2.3 C-03 | `src/units.rs`（C-03 が `pub use` で再公開。`ocean-scenario` が確定） |
+| `SignalLevel` | 有限、0 以上 1 以下 | 本文 2.1.3 | `src/units.rs`（C-04 が `pub use` で再公開） |
+| `DetectionThreshold` | 有限、0 より大きく 1 以下 | 本文 2.1.3、要件 9.2 の 13・16 | `src/units.rs`（C-04 が `pub use` で再公開） |
+| `BaffleHalfAngle` | 有限、0° より大きく 90° 以下 | 本文 2.1.3、要件 9.2 の 17 | `src/units.rs`（C-04 が `pub use` で再公開） |
+| `EstimateConfidence` | 有限、0 以上 1 以下 | 本文 2.2.3 | `src/units.rs`（C-07 が `pub use` で再公開） |
 | `EstimatedPosition` | 推定した水平位置。有限。真の位置（`HorizontalPosition`・`Position`）とは別の型にし、推定を通さない代入を型で防ぐ。通知への載せ方（自艦からの `HorizontalOffset`）は C-14 が変換する | 本文 2.2.3、conceptual-model E-09、basic-design 2.2 | C-07 |
-| `EchoDelay` | 有限、0 より大きい秒 | 本文 2.2.1 | C-07 |
+| `EchoDelay` | 有限、0 より大きい秒 | 本文 2.2.1 | `src/units.rs`（C-07 が `pub use` で再公開） |
+
+上の表で置き場所を `src/units.rs` とした型は、定義を 1 か所（C-01 のファイル）にまとめた。C-03・C-04・C-07 の各モジュールは `pub use` で再公開するので、各モジュールの公開の名前は変わらない。
 
 ### 4.2 列挙と定数
 
 列挙（状態は列挙で持つ。値の中身から推し量らない。RL-05）:
 
-`SourceKind`（7 値）、`ListenerPreset`（`OwnSonar` / `EnemySubmarine` / `EnemySurfaceShip` / `EnemyHelicopter`）、`DetectionVerdict`、`NotDetectedReason`（3 値）、`LayerRelation`、`BaffleRelation`、`MaskingRelation`、`TargetKind`（5 値）、`DetectionOrigin`（2 値）、`NavigationMode`（C-05）。
+`SourceKind`（7 値）、`ListenerPreset`（`OwnSonar` / `EnemySubmarine` / `EnemySurfaceShip` / `EnemyHelicopter`）、`DetectionVerdict`、`NotDetectedReason`（3 値）、`LayerRelation`、`BaffleRelation`、`Masking`（旧称 `MaskingRelation`。`src/units.rs` の既存の `Masking` に統合）、`TargetKind`（5 値）、`DetectionOrigin`（2 値）、`NavigationMode`（C-05）。
 
 定数（初期値。要件 9.2 の 13・15・16・17 でこのグループが決める項目）:
 

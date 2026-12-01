@@ -25,6 +25,7 @@
 - 要求は ECS のメッセージで受ける。送るのは C-12 だけである（RL-06 のとおり、自艦の動きを変える入口はこの 2 種類の要求だけ）
 - 要求に載る値は、C-12 が C-05 の定義（3.3）で丸めた型付きの値である。C-05 は受け取った値を再検査し、不正でもパニックさせない（RL-09）
 - C-05 は拒否を出さない。範囲外の値は C-12 が調整して受け付け（DE-04）、C-05 が調整して受け付けるのは DE-05 と DE-06 である
+- 範囲外を丸めたかどうかは、C-12 が 3.3 の丸めの関数から得た `RangeAdjustment` を OS-REQ-01〜03 に載せて渡し、C-05 は `TargetUpdated` にそのまま写すだけである。C-05 は値の範囲を見て丸めたかどうかを判定しない（判定は 3.3 の関数だけ。basic-design の C-12 と C-05 の境界を変えない）。bridge U-B10 への回答
 - 状態を進める時間は、C-01 の `MissionClock`（書くのは C-11）から読む。止まっている間は進めない。C-05 は C-11 を知らない（RL-07、basic-design 1.7）
 - 要求と出来事の名前は提案である。型名の最終形は実装で変えてよいが、種類と載せる情報は変えない
 
@@ -32,23 +33,23 @@
 
 | ID | 要求 | 載せる情報 | 元の下令 | 対応 FR |
 |---|---|---|---|---|
-| OS-REQ-01 | 目標針路の設定 | `Heading` | CMD-01 | FR-004 |
-| OS-REQ-02 | 目標深度の設定 | `DepthOrder` | CMD-02 | FR-004 |
-| OS-REQ-03 | 目標速力の設定 | `SpeedOrder` | CMD-03 | FR-004 |
+| OS-REQ-01 | 目標針路の設定 | `Heading`、`RangeAdjustment` | CMD-01 | FR-004 |
+| OS-REQ-02 | 目標深度の設定 | `DepthOrder`、`RangeAdjustment` | CMD-02 | FR-004 |
+| OS-REQ-03 | 目標速力の設定 | `SpeedOrder`、`RangeAdjustment` | CMD-03 | FR-004 |
 | OS-REQ-04 | 目標の増減 | 項目（針路・深度・速力）、向き（増・減） | CMD-04 | FR-004（AC-015） |
 | OS-REQ-05 | 静粛航行の開始・解除 | 開始か解除か（`SilentSwitch`） | CMD-05 | FR-006 |
 
 #### OS-REQ-01 目標針路の設定（AC-012、AC-016）
 
 - 動作: 目標針路を置き換え、針路の到達判定を「待ち」にする（前の下令への到達は報告しない）
-- 出す出来事: `TargetUpdated`（項目 = 針路、値、受け取った時点の現在値）
+- 出す出来事: `TargetUpdated`（項目 = 針路、値、受け取った時点の現在値、受け取った `RangeAdjustment`。針路で取りうるのは範囲内 / 折り返した）
 - エラーケース: 無し（C-12 が DE-01、DE-02、DE-03、DE-04 を済ませている）。値が `Heading` の型の制約を満たさない場合は構築が失敗し、C-12 が DE-02 として拒否する
 
 #### OS-REQ-02 目標深度の設定（AC-013、AC-084、AC-023）
 
 - 動作: 現在位置の海底の深度と氷盤の下面の深度を C-03 から引き、目標深度を許される範囲に留めて置き換える。深度の到達判定を「待ち」にする
 - 許される範囲: 下限 = 氷盤の下面の深度 + 間隔（氷盤が「なし」なら 0 m）、上限 = 海底の深度 − 間隔
-- 出す出来事: `TargetUpdated`（項目 = 深度、留めた後の値、現在値）。範囲に留めたときは続けて `DepthTargetHeld`（下令された深度、留めた深度、原因: 海底 / 氷盤）
+- 出す出来事: `TargetUpdated`（項目 = 深度、留めた後の値、現在値、受け取った `RangeAdjustment`。深度で取りうるのは範囲内 / 端に丸めた。DE-06 で留めたことは `RangeAdjustment` に含めない）。範囲に留めたときは続けて `DepthTargetHeld`（下令された深度、留めた深度、原因: 海底 / 氷盤）
 - エラーケース:
 
 | ケース | ドメインエラー | 結果 |
@@ -61,7 +62,7 @@
 #### OS-REQ-03 目標速力の設定（AC-014、AC-025、AC-027）
 
 - 動作: 命令された速力（`SpeedOrder`）を保持し、到達判定を「待ち」にする。静粛航行の間は、操艦に使う目標速力を 5 kt に抑える（保持した速力は変えない）
-- 出す出来事: `TargetUpdated`（項目 = 速力、命令された速力、現在値）。静粛航行の間に命令された速力が 5 kt を超えるときは続けて `SilentSpeedLimited`（命令された速力、制限値）
+- 出す出来事: `TargetUpdated`（項目 = 速力、命令された速力、現在値、受け取った `RangeAdjustment`。速力で取りうるのは範囲内 / 端に丸めた。静粛航行の抑えは含めない）。静粛航行の間に命令された速力が 5 kt を超えるときは続けて `SilentSpeedLimited`（命令された速力、制限値）
 - エラーケース:
 
 | ケース | ドメインエラー | 結果 |
@@ -73,7 +74,7 @@
 - 動作: C-05 が持つ目標値に、決まった幅を足し引きして、OS-REQ-01〜03 と同じ処理にする。もとにする値は C-05 の目標値で、ブラウザ側が計算した値は受けない
 - 幅: 針路 10°、速力 5 kt、深度 25 m。向きは A / D = 針路の減 / 増、W / S = 速力の増 / 減、Q / E = 深度の減 / 増（C-22 の割り当て。ここでは項目と向きだけを受ける）
 - 範囲: 結果は C-05 の定義（3.3）で丸める（針路は折り返し、深度と速力は端）。速力のもとの値は、静粛航行の間も「命令された速力」にする
-- 出す出来事: OS-REQ-01〜03 のうち、増減した項目のもの
+- 出す出来事: OS-REQ-01〜03 のうち、増減した項目のもの。`RangeAdjustment` は常に範囲内にする（キー操作で針路が 0° をまたぐ折り返しや端での頭打ちは、下令の範囲外ではないので `*_adjusted` の報告にしない。端で値が変わらないときは通常の復唱）
 - エラーケース: OS-REQ-01〜03 と同じ。端に達して値が変わらないときも、`TargetUpdated` を出して復唱させる（下令の受領を示す）
 
 #### OS-REQ-05 静粛航行の開始・解除（AC-024〜AC-027）
@@ -91,7 +92,7 @@
 
 | ID | 出来事 | 載せる情報 | 出す契機 | 主な受け手 | 対応 FR |
 |---|---|---|---|---|---|
-| OS-EV-01 | `TargetUpdated` | 項目、丸めた（留めた）後の値、受け取った時点の現在値 | OS-REQ-01〜04 のたび | C-13（復唱） | FR-004 |
+| OS-EV-01 | `TargetUpdated` | 項目、丸めた（留めた）後の値、受け取った時点の現在値、丸めたかどうか（`RangeAdjustment`） | OS-REQ-01〜04 のたび | C-13（復唱） | FR-004 |
 | OS-EV-02 | `SilentSpeedLimited` | 命令された速力、制限値 | DE-05 が起きたとき | C-13（副長の報告） | FR-006（AC-027） |
 | OS-EV-03 | `DepthTargetHeld` | 下令された深度、留めた深度、原因（海底 / 氷盤） | DE-06 が起きたとき | C-13（操舵の報告） | FR-004（AC-084） |
 | OS-EV-04 | `ModeChanged` | 新しいモード（通常 / 静粛） | モードが実際に変わったとき | C-13、C-14（NTF-03）、C-10 | FR-006 |
@@ -103,14 +104,17 @@
 
 | 出来事 | フィールド | 型 |
 |---|---|---|
-| `TargetUpdated` | `item`、`new_target`（針路は `Heading`、深度は `Depth`、速力は `SpeedOrder`。深度は留めた後の値）、`current`（項目と同じ型の現在値） | `TargetItem` ほか |
+| `TargetUpdated` | `item`、`new_target`（針路は `Heading`、深度は `Depth`、速力は `SpeedOrder`。深度は留めた後の値）、`current`（項目と同じ型の現在値）、`adjustment`（C-12 が渡した値の写し） | `TargetItem`、`RangeAdjustment` ほか |
 | `DepthTargetHeld` | `requested`（下令された深度。C-12 が丸めた後の `DepthOrder`）、`held`（留めた `Depth`）、`cause` | `DepthOrder`、`Depth`、`HoldCause` |
 | `SilentSpeedLimited` | `requested`（`SpeedOrder`）、`limit`（`Speed`） | |
 
 `depth_limited` の報告は、`requested`、`held`、`cause` の 3 つで組み立てられる。足りない値は無い。
 
+`heading_adjusted`・`depth_adjusted`・`speed_adjusted` の報告は、`TargetUpdated` 1 つ（項目、`new_target`、`adjustment`）で組み立てられる。C-13 は項目と `adjustment` が範囲内以外のときに、`ack_*` の代わりにこの 3 つを選ぶ。C-14 が下令と出来事を対にする必要は無い。
+
 出来事の規則:
 
+- `adjustment` は C-12 から受けた値の写しで、C-05 は変えない。C-12 を通らない経路（OS-REQ-04）は常に範囲内である
 - `TargetUpdated` の値は、深度が DE-06 で留められたとき留めた後の値、速力は命令された速力（静粛航行の抑えを掛ける前の値）である。抑えた結果は `SilentSpeedLimited` が伝える
 - `DepthTargetHeld` と `SilentSpeedLimited` は、必ず対応する `TargetUpdated`（または `ModeChanged`）の後に出す
 - 到達の報告は、静粛航行の切り替えだけでは待ちに入れない（切り替えで操艦に使う目標が変わっても、新しい下令が無い限り報告しない。U-OS-03）
@@ -180,13 +184,14 @@
 | `DepthOrder` | 下令できる深度 | 0 以上 600 m 以下 | AC-011、RL-04 |
 | `SpeedOrder` | 下令できる速力 | −5 以上 30 kt 以下 | AC-011、RL-04 |
 | `Trim` | トリム（度）。艦首上げが正 | −12 以上 12 以下 | プロトタイプ `MAX_VISUAL_PITCH_DEG`、PC-04 |
-| `ContactSpeed` | 接触したときの速さ（kt。自艦の対地の速さ） | 0 以上 | basic-design 4.2（要件 9.2 の 23） |
+| `ContactSpeed` | 接触したときの速さ（kt。自艦の対地の速さ）。定義は `src/units.rs`（C-05 のモジュールが `pub use` で再公開。公開の名前は変わらない）。同じ移設で `TurnRate`・`DescentRate`（`not_up`・`not_down` を含む）も `src/units.rs` に置く | 0 以上 | basic-design 4.2（要件 9.2 の 23） |
 | `NavigationMode` | 航行モード | 列挙: 通常 / 静粛 | AC-024 |
 | `SilentSwitch` | 静粛航行の操作 | 列挙: 開始 / 解除 | CMD-05 |
 | `TargetItem` | 目標の項目 | 列挙: 針路 / 深度 / 速力 | CMD-04 |
 | `StepDirection` | 増減の向き | 列挙: 増 / 減 | CMD-04 |
 | `HoldCause` | 深度を留めた原因 | 列挙: 海底 / 氷盤 | DE-06 |
 | `CrossingDirection` | サーモクラインの通過の向き | 列挙: 上から下 / 下から上 | AC-086 |
+| `RangeAdjustment` | 範囲外の下令を丸めたかどうか | 列挙: 範囲内 / 折り返した（針路だけ）/ 端に丸めた（深度・速力だけ）。項目と合わない組は 3.3 の関数が作らない | AC-017、DE-04 |
 
 ### 3.3 C-05 の定義（RL-04 の唯一の正）
 
@@ -209,10 +214,10 @@ C-12 と C-14（NTF-01 の「下令の範囲」）は、ここだけを読む。
 
 | 関数 | 入力 | 出力 |
 |---|---|---|
-| `OrderRanges::heading(Finite)` | 下令された針路 | `Heading`（折り返す） |
-| `OrderRanges::depth(Finite)` | 下令された深度 | `DepthOrder`（端に丸める） |
-| `OrderRanges::speed(Finite)` | 下令された速力 | `SpeedOrder`（端に丸める） |
-| `OrderRanges::step(TargetItem, StepDirection, current_target)` | 項目、向き、現在の目標値 | 丸めた後の目標値 |
+| `OrderRanges::heading(Finite)` | 下令された針路 | `Heading`（折り返す）と `RangeAdjustment`（0 以上 360 未満の外だったときだけ「折り返した」） |
+| `OrderRanges::depth(Finite)` | 下令された深度 | `DepthOrder`（端に丸める）と `RangeAdjustment`（0〜600 m の外だったときだけ「端に丸めた」） |
+| `OrderRanges::speed(Finite)` | 下令された速力 | `SpeedOrder`（端に丸める）と `RangeAdjustment`（−5〜30 kt の外だったときだけ「端に丸めた」） |
+| `OrderRanges::step(TargetItem, StepDirection, current_target)` | 項目、向き、現在の目標値 | 丸めた後の目標値（`RangeAdjustment` は返さない。常に範囲内として扱う） |
 
 ### 3.4 C-05 の状態（読み取り専用の公開。C-14、C-16、C-17、C-18 が読む）
 
@@ -279,4 +284,4 @@ C-12 と C-14（NTF-01 の「下令の範囲」）は、ここだけを読む。
 | U-OS-05 | NTF-02 の「目標速力」が、命令された速力と操艦に使う目標速力のどちらか。`bridge` が決める。C-05 は両方を状態に持つ |
 | U-OS-08 | 進むにつれて海底が浅くなり、目標深度を超えて留める必要が出たとき（AC-084 は下令の時点だけを扱う）に、報告を出すか。出来事を出さず、内部で目標を留め続ける。海底や敵艦に近づいたことのクルーの警告は足さない（basic-design U-17、確定）ので、この報告も足さない |
 | U-OS-09 | （解決）民間船・氷山・氷盤との接触は失敗にしない。喪失になるのは海底と敵艦への接触だけ（basic-design U-17、確定）。C-05 は相手の実体を添えた `Contacted` を出すところまでを決めている。喪失の判定は C-11 |
-| U-OS-10 | （解決）`TorpedoStock`・`DecoyStock` は C-08 が持つ（`vessels-weapons` 3.2。basic-design 2.2）。C-05 と C-01 の表には置かない |
+| U-OS-10 | （解決）`TorpedoStock`・`DecoyStock` の意味と値は C-08 が決め、定義は `src/units.rs` に置いて C-08 が `pub use` で再公開する（`vessels-weapons` 3.2。basic-design 2.2）。C-05 と C-01 の表には置かない |

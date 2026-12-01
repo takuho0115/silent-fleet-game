@@ -108,7 +108,7 @@ C-12 が判定するエラー（結果はすべて「拒否」で、状態を変
 | CMD-16 `all_blank` | DE-03 | `input_blank` | `rejected_input_blank` |
 | CMD-16 `not_numeric` | DE-03 | `input_not_numeric`（項目を添える） | `rejected_input_not_numeric` |
 | いまの任務の状態では受け付けない（2.5） | DE-14 | `mission_state_mismatch` | `rejected_mission_state` |
-| 範囲外の値（CMD-01〜03） | DE-04 | 理由なし。調整して受付。復唱の値が丸めた後の値になる（AC-017） | `ack_heading` など |
+| 範囲外の値（CMD-01〜03） | DE-04 | 理由なし。調整して受付。復唱の値が丸めた後の値になる（AC-017） | 丸めたとき（針路は折り返したとき）だけ `heading_adjusted` / `depth_adjusted` / `speed_adjusted`。範囲内なら通常の `ack_*` |
 
 次のエラーは C-12 の外で判定し、下令は C-12 を通り抜けて渡す先に着く。報告は 3.4 で決める。
 
@@ -171,7 +171,7 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 | `encirclement_exit` | `center`（`{ eastM, northM }`）、`radiusM` | 包囲網の範囲（円。外へ出ると達成） |
 | `surfacing_point` | `center`（`{ eastM, northM }`）、`radiusM` | 浮上位置（円） |
 
-`torpedoStock` と `decoyStock`（NTF-06）は、C-08 の `TorpedoStock`・`DecoyStock` をそのまま載せる（U-12 の確定）。
+`torpedoStock` と `decoyStock`（NTF-06）は、C-08 の `TorpedoStock`・`DecoyStock`（定義は `src/units.rs`、C-08 が再公開）をそのまま載せる（U-12 の確定）。
 
 `tacticsUsed`（NTF-08）の要素は次の 7 つのどれかで、重複せず、次の順に並べる: `silent_running`、`thermocline`、`baffle`、`acoustic_camouflage`、`decoy`、`backside_illumination`、`uqc_broadcast`。数える条件は C-10 が決める（要件 9.2 の 22）。
 
@@ -224,6 +224,9 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 | `ack_speed` | 操舵 | C-05「目標を更新した」（速力） | 「速力 {値} ノット、ヨーソロー」 | FR-004 |
 | `arrived_heading` / `arrived_depth` / `arrived_speed` | 操舵 | C-05「目標に到達した」 | 「針路 {値} に達しました」「深度 {値} に達しました」「速力 {値} ノットに達しました」 | AC-022 |
 | `depth_limited` | 操舵 | C-05「海底または氷盤のため目標深度を留めた」 | 「深度 {要求値} には達せません。深度 {留めた値} に留めます」 | AC-084 |
+| `heading_adjusted` | 操舵 | C-05「目標を更新した」（針路）。`RangeAdjustment` が「折り返した」（DE-04）のとき、`ack_heading` の代わりに出す | 「{面舵/取舵}、針路 {折り返した後の値} ヨーソロー。範囲外のため折り返しました」 | AC-017 |
+| `depth_adjusted` | 操舵 | C-05「目標を更新した」（深度）。C-12 が 0〜600 m の端へ丸めた（DE-04）とき、`ack_depth_*` の代わりに出す | 「範囲外のため、深度 {丸めた後の値} に調整して受け付けました」 | AC-017 |
+| `speed_adjusted` | 操舵 | C-05「目標を更新した」（速力）。C-12 が −5〜30 kt の端へ丸めた（DE-04）とき、`ack_speed` の代わりに出す | 「範囲外のため、速力 {丸めた後の値} ノットに調整して受け付けました」 | AC-017 |
 | `ack_silent_on` / `ack_silent_off` | 副長 `xo` | C-05「航行モードが変わった」 | 「静粛航行に移行します」「静粛航行を解除します」 | AC-024 |
 | `speed_capped` | 副長 | C-05「静粛航行のため速力を制限した」 | 「静粛航行中のため、速力は {上限} ノットに制限します」 | AC-027 |
 | `ack_ping` | ソナー `sonar` | C-07「発信した」 | 「ピン打ちます」 | AC-042 |
@@ -247,13 +250,30 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 | `ack_decoy` | 水雷 | C-08「デコイを放出した」 | 「デコイ、放出します」 | AC-056 |
 | `decoy_empty` | 水雷 | C-08「放出できない」 | 「放出できません。デコイの残りがありません」 | AC-058 |
 | `ack_broadcast` | 副長 | C-09「放送を始めた」 | 「UQC で放送を始めます」 | AC-059 |
-| `broadcast_unavailable` | 副長 | C-09「放送できない」 | 「放送できません。曲を再生できません」 | AC-096 |
+| `broadcast_unavailable` | 副長 | C-09「放送できない」 | 「放送できません。放送用の曲を読み込めていないため、この任務では放送を使えません」 | AC-096 |
 | `broadcast_no_enemy` | 副長 | C-09「届く範囲に敵艦がいない」 | 「放送は敵に届いていません」 | AC-097 |
 | `rejected_unknown_kind` | 操舵 | C-12「下令を受け付けられない」（`unknown_kind`） | 「復唱できません。命令の種類が分かりません」 | AC-019 |
 | `rejected_not_finite` | 操舵 | 同（`not_finite`） | 「復唱できません。数値が正しくありません」 | AC-019 |
 | `rejected_input_blank` | 操舵 | 同（`input_blank`） | 「復唱できません。針路・深度・速力が空欄です」 | AC-018 |
 | `rejected_input_not_numeric` | 操舵 | 同（`input_not_numeric`） | 「復唱できません。{針路/深度/速力を「、」でつなぐ}の数値が正しくありません」 | AC-018 |
 | `rejected_mission_state` | 副長 | 同（`mission_state_mismatch`） | 「復唱できません。いまは下令を受け付けられません」 | 要件 4.5 |
+
+#### 調整報告の種類の一覧（DE-04、DE-05、DE-06）
+
+範囲外・制限に当たったのに受け付けた下令を、通常の復唱と見分けるための一覧である。ブラウザ側（web-hud W-18）は、この 5 つの `kind` だけを「調整して受付」として、欄の近くへ本文を写す。復唱の値は、どれも調整した後の値である。
+
+| `kind` | DE | 判定 | 画面の欄 | 本文の例 | 画面での扱い |
+|---|---|---|---|---|---|
+| `heading_adjusted` | DE-04 | C-12（針路が 0 以上 360 未満の外） | 針路 | 「面舵、針路 010 ヨーソロー。範囲外のため折り返しました」 | 針路の欄の近くへ本文を写す。無線ログにも出す |
+| `depth_adjusted` | DE-04 | C-12（深度が 0〜600 m の外） | 深度 | 「範囲外のため、深度 600 に調整して受け付けました」 | 深度の欄の近くへ写す |
+| `speed_adjusted` | DE-04 | C-12（速力が −5〜30 kt の外） | 速力 | 「範囲外のため、速力 30 ノットに調整して受け付けました」 | 速力の欄の近くへ写す |
+| `depth_limited` | DE-06 | C-05（海底・氷盤） | 深度 | 「深度 500 には達せません。深度 120 に留めます」 | 深度の欄の近くへ写す |
+| `speed_capped` | DE-05 | C-05（静粛航行の上限） | 速力 | 「静粛航行中のため、速力は 5 ノットに制限します」 | 速力の欄の近くへ写す |
+
+- `depth_adjusted` と `depth_limited` は別である。前者は下令の値が操艦の範囲（0〜600 m）の外だったとき、後者は範囲内でも海底・氷盤が許さないときである。同じ下令で両方に当たるときは、`depth_adjusted`、`depth_limited` の順に 2 つ出す（`depth_limited` の要求値は、丸めた後の値）。`speed_adjusted` と `speed_capped` も同じ関係で、`speed_adjusted`、`speed_capped` の順に出す
+- C-13 は C-05 の `TargetUpdated` が持つ `RangeAdjustment`（折り返した / 端に丸めた）を見て `*_adjusted` を選ぶ。範囲内なら `ack_*` である。キー操作の増減（CMD-04、OS-REQ-04）は常に「範囲内」なので、`*_adjusted` は出ない
+- 調整した下令では `ack_*` を出さない（二重に復唱しない）。範囲内の下令は、これまでどおり `ack_*` だけである
+- 「調整して受付」の表示対象の判定は `kind` だけで行い、本文からは引かない（RL-05）。上の 5 つ以外の `kind` は、画面が欄の近くへ写さない
 
 規則:
 
@@ -269,6 +289,8 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 
 ### 4.1 値の型
 
+置き場所を `src/units.rs` とした型は、型の統合で定義を 1 か所にまとめた。C-08・C-12・C-13 のモジュールは `pub use` で再公開するので、各モジュールの公開の名前は変わらない。
+
 | 型 | 置き場所 | 制約 | 出典 |
 |---|---|---|---|
 | `Heading`（目標針路） | C-01 | 0 以上 360 未満。生成時に折り返す | C-05 の定義（AC-011、AC-017） |
@@ -276,17 +298,17 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 | `SpeedOrder`（目標速力） | C-01 | −5〜30 kt | 同上 |
 | `TargetId` | C-01 | 1 以上の整数（`src/units.rs` と概念モデルに合わせる。「なし」は `Option` の `None`、JSON では `null`）。音源の識別子とは別の値で、再探知で同じ目標に戻る（conceptual-model E-09、INV-34） | conceptual-model |
 | `AreaId` | C-01（値の一覧は C-02） | `tokyo-sagami`、`okinawa`、`arctic-bering` の 3 値。外から来る文字列は一致したときだけ生成できる | ocean-scenario、2.3 CMD-11 |
-| `UncheckedNumber` | C-12 | 有限とは限らない数値、または「なし」。`finite()` で有限の `f64` を取り出す | 2.2 |
+| `UncheckedNumber` | `src/units.rs`（C-12 が `pub use` で再公開） | 有限とは限らない数値、または「なし」。`finite()` で有限の `f64` を取り出す | 2.2 |
 | `RawCommand` | C-12 | 解釈前の下令 1 件（`kind` と各フィールドの `UncheckedNumber` や文字列） | 2.2 |
 | `CommandRejectReason` | C-12 | `unknown_kind` / `not_finite` / `input_blank` / `input_not_numeric` / `mission_state_mismatch` | 2.4 |
 | `HudItem` | C-12 | `heading` / `depth` / `speed` | CMD-04、CMD-16 |
 | `StepDirection` | C-12 | `increase` / `decrease` | CMD-04 |
 | `CrewRole` | C-13 | `helm` / `sonar` / `weapons` / `xo` | 3.4 |
 | `ReportKind` | C-13 | 3.4 の `kind` の値すべて（網羅した列挙） | 3.4 |
-| `ReportText` | C-13 | 1〜120 文字。固定の文言と数値の埋め込みだけ | 3.4 |
+| `ReportText` | `src/units.rs`（C-13 が `pub use` で再公開） | 1〜120 文字。固定の文言と数値の埋め込みだけ | 3.4 |
 | `Bearing` | C-01 | 0 以上 360 未満の度。本文では 3 桁に丸める。丸めて 360 になるときは 000 | 3.4 |
 | `HorizontalPosition` | C-01 | 海域の中心を原点にした東・北の m。NTF-02 の `position`、NTF-01 の `goal` に使う | basic-design 2.2、U-10 |
-| `TorpedoStock`、`DecoyStock` | C-08 | 0 以上 4 以下の整数。C-08 が定義して持つ。C-14 は NTF-06 に載せるために読む | `vessels-weapons` 3.2、U-12 |
+| `TorpedoStock`、`DecoyStock` | `src/units.rs`（C-08 が `pub use` で再公開） | 0 以上 4 以下の整数。意味と値は C-08 が決める。C-14 は NTF-06 に載せるために読む | `vessels-weapons` 3.2、U-12 |
 | `ReportElapsed` | C-14 | `Seconds`（任務の時計の経過時間）。NTF-04 の `elapsedSeconds` | U-CM-03 |
 | `TelemetryInterval` | C-14 | 0.1 秒（実時間） | 3.3 |
 | `TacticalInterval` | C-14 | 0.5 秒（実時間） | 3.3 |
@@ -374,6 +396,8 @@ C-11 の状態は読むだけで、書かない。状態を引くのは 4 の判
 | U-B3 | C-05 の「目標を更新した」「海底または氷盤のため目標深度を留めた」の出来事が持つ値（`depth_limited` が要求値と留めた値の両方を使う）。足りなければ `ownship` が足す | 3.4 |
 | U-B4 | C-08・C-09 の「発射できない（理由）」「放出できない（理由）」「放送できない（理由）」の列挙値の名前（`vessels-weapons` が決める）。3.4 の `kind` はその値ごとに分けている | 3.4 |
 | U-B5 | （解決）失敗の原因は基本設計の更新で NTF-08 に載ることになり、`failureCause` として反映した。結果画面が表示するかは基本設計 2.7 のとおり未決 | NTF-08 |
+
+| U-B10 | （解決）丸めたかどうかは `RangeAdjustment`（範囲内 / 折り返した / 端に丸めた。ownship 2.1〜3.3）として C-05 の `TargetUpdated` に載る。判定は C-12 が使う丸めの関数だけが行い、C-05 は要求に載って届いた値を写す。C-13 は `TargetUpdated` 1 つから `*_adjusted` を組み立てる。C-14 が下令と出来事を対にする処理は要らない。web-hud W-18 の「針路の折り返しの種類」は `heading_adjusted` で解決 | 3.4、C-13 |
 
 ### 7.2 人の判断・測ってから決めるもの
 

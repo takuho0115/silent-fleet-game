@@ -155,13 +155,56 @@
 
 トークン（AS-08）は、必要な操作だけに絞る（最小権限）。R2 のトークンが上書き・削除もできる点（SR-011、SR-006）は、設定で止められるなら設定で止めると確定した（手順の約束だけに頼らない）。設定で止められない部分だけを手順の約束にし、そのときは理由を残す。
 
-### 4.5 CSP と外部の読み込みの禁止
+### 4.5 CSP・応答のヘッダーの一式と外部の読み込みの禁止
 
 5 章の「外部を読み込まない・外部へ送らない」を、方針だけでなく配信物の設定で強制する。
 
 - 配信物に Content-Security-Policy を付ける。`default-src 'self'` を基本にし、`connect-src`・`script-src`・`img-src`・`font-src`・`media-src` を配信元だけに限る。wasm の実行に要る `'wasm-unsafe-eval'` だけを足し、`'unsafe-inline'`・`'unsafe-eval'` は使わない
 - CSP は HTTP のレスポンスヘッダーで付ける。`frame-ancestors`（他のサイトへの埋め込みの禁止）は `<meta http-equiv>` の CSP では効かないため、ヘッダーで付けられない配信先は採らない（SR-001）。`<meta>` は、ヘッダーに加えて重ねる場合にだけ使う
 - 外部の URL を読み込む記述（CDN のスクリプト・フォント・解析）をソースと配信物に入れない。ビルドした配信物に外部の URL が無いことを機械的に確かめる
+
+#### すべての応答に付けるヘッダーの一式（SR-002・SR-052・SR-053・SR-054）
+
+本体（Pages）と素材（R2 のカスタムドメイン）のすべての応答に、次の一式を付ける。対象は HTML・JS・wasm・`/config.json`・素材・見つからないパスへの応答で、成功の応答に限らない。配信事業者が既定で付けるヘッダーには頼らず、要るものはすべて明示する。既定で付くもののうち一式と食い違うものは外すか上書きし、外せない場合は理由を残す（脅威モデル 5 章の 16）。
+
+| ヘッダー | 値 | 本体 | 素材 | 脅威 |
+|---|---|---|---|---|
+| `Content-Type` | 拡張子ごとに決めた表から付ける。表に無い拡張子は配置しない。置く人の指定やブラウザの推測に任せない | 付ける | 付ける（R2 に置くときに表から指定する） | SR-052 |
+| `X-Content-Type-Options` | `nosniff` | 付ける | 付ける | SR-052 |
+| `Content-Security-Policy` | 本体は上の CSP。素材は `default-src 'none'; sandbox; frame-ancestors 'none'`（文書として開かれても、スクリプトを動かさず何も読み込ませない） | 付ける | 付ける | SR-001、SR-052 |
+| `Referrer-Policy` | `no-referrer` | 付ける | 付ける | SR-053 |
+| `Permissions-Policy` | 下の「止める機能」をすべて `()` にする | 付ける | 付ける | SR-054 |
+| `Strict-Transport-Security` | `max-age=31536000`。`includeSubDomains` と preload は、同じドメインの下にほかの HTTP のサイトが無いと確かめるまで付けない | インターネットに公開するときに付ける | 同じ | SR-002 |
+| `Cross-Origin-Resource-Policy` | `same-origin`（本体と素材のオリジンが違う場合は `same-site`） | 付ける | 付ける | SR-005 |
+
+- `Referrer-Policy` は `strict-origin-when-cross-origin` ではなく `no-referrer` にする。ゲームの通信はすべて配信元への取得で、参照元を読む処理が無いため、同じオリジンにも送る理由が無い
+- 外部へのリンクは画面に置かない。要件に、外部へ移る画面や操作が無いためである。依存のライセンスの表示（5 章）は、配信物の中のファイル（同じオリジン）として置き、外部のサイトへリンクしない。外部へのリンクを足す場合は要件の改定を先にし、`rel="noreferrer noopener"` で開く
+- HSTS（SR-002）は、HTTP を HTTPS へ転送する設定（4.1）を前提に、一式の 1 行として同じ手段で付ける。手元の PC で `http://localhost` から動かす間は付けない（ブラウザが HTTP の応答の HSTS を無視するため、付けても効かない）。stg は公開しないが、HTTPS で配信するため本番と同じ値を付ける
+
+##### ゲームが使うブラウザの機能（許すもの）
+
+要件と tech-spec から洗い出した、ゲームが使う機能は次のとおり。どれも `Permissions-Policy` で許可を求める対象ではないため、このヘッダーで許す機能は無い。一覧はここだけに持ち、機能を足すときはここを先に直す。
+
+| 機能 | 根拠 | `Permissions-Policy` での扱い |
+|---|---|---|
+| 音の再生（Web Audio。「発令所に入る」の操作で始める） | AC-004・AC-005、TOBE-04 | 許可の要らない機能。`autoplay` は止めない（ブラウザによっては音の開始の判定に使うため、`autoplay=(self)` にする） |
+| キーボードの入力 | AC-015 | 対象外（許可の要らない機能） |
+| マウスでの HUD の操作 | TOBE-06 ほか | 対象外 |
+| WebGPU・WebGL2 による描画 | FR-031、tech-spec「描画と対象ブラウザ」 | 対象外。止めない |
+| 配信元からの取得（wasm・素材・`/config.json`） | tech-spec | CSP で配信元に限る |
+
+全画面、ポインターのロック、ゲームパッドは要件に無いため使わない。使うことにした場合は、この表に足してから `Permissions-Policy` の値を変える。
+
+##### 止める機能
+
+`camera`、`microphone`、`geolocation`、`display-capture`、`fullscreen`、`gamepad`、`midi`（Web MIDI の機器の利用。MIDI のファイルを読むことには関係しない）、`usb`、`serial`、`hid`、`bluetooth`、`payment`、`publickey-credentials-get`、`publickey-credentials-create`、`accelerometer`、`gyroscope`、`magnetometer`、`ambient-light-sensor`、`xr-spatial-tracking`、`picture-in-picture`、`screen-wake-lock`、`idle-detection`、`clipboard-read`、`clipboard-write`、`encrypted-media`、`local-fonts`、`window-management`、`browsing-topics`、`interest-cohort`
+
+ブラウザが知らない名前は無視されるだけなので、対応の差は気にせず一覧のとおりに付ける。
+
+##### 付ける手段と確かめ方（方針）
+
+- 本体は `_headers` のテンプレートとその生成元（`deploy/env/<環境>.json`）に一式を持つ。素材は R2 のカスタムドメインの応答に、配信事業者のルールで同じ一式を付ける。`Content-Type` だけは、R2 に置くときに拡張子の表から指定する。どちらの手段も、一式の値は 1 か所の定義から作る
+- 生成したヘッダーの定義に一式がそろっていることを機械的に確かめる。配置のあとに、本体と素材の実際の応答（見つからないパスへの応答を含む）を外から確かめる（SR-028 と同じ工程）。当面はローカルのため、実際の応答の確認は構築のときに行う
 
 ### 4.6 保存期間
 

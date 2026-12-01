@@ -54,7 +54,7 @@ C-18 が敵艦の位置を読むのは、見た目を描くためだけである
 | `HullDiameter` | f32 | 10 以上 11 以下（m） | ユーザー指定（直径 10〜11 m）。艦の寸法の置き場所は U-R2 |
 | `FinTipRatio` | f32 | 0.95 以上 1.05 以下（舵の先端の軸からの距離 ÷ 艦体の最大半径） | ユーザー指定（先端が最大径の外にはみ出しすぎない） |
 | `PropellerRpm` | f32 | −40 以上 120 以下（見た目の回転数。負は後進） | 4.3 |
-| `ParticleCount` | u32 | 0 以上 4000 以下 | 3.1.5 |
+| `ParticleCount` | u32 | 0 以上 4000 以下 | 3.1.5。定義は `src/units.rs`（描画のモジュールは `pub use` で再公開。公開の名前は変わらない） |
 | `FieldOfView` | f32 | 20 以上 90 以下（度）。既定 45 | プロトタイプ（`render/settings.rs`）。描画用の型 |
 
 C-01 の表（basic-design 2.2）に無い型は、描画だけで使うものに限る（`CameraElevation`、`FogVisibility`、`BladeSkew`、`HullLength`、`HullDiameter`、`FieldOfView`、`UnitFraction`、`BladeCount`、`PropellerRpm`、`ParticleCount`）。ほかのグループへ渡す値には使わない。単位は型の名前に入れず、この表の制約の列に書く。

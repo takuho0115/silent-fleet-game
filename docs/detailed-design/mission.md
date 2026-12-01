@@ -131,7 +131,7 @@ C-10 は海域を知らないので、EV-06 の「海域の ID」は、記録す
 | 型 | 中身 | 制約 | 出典 |
 |---|---|---|---|
 | `AreaId` | 海域の識別子 | C-02 の海域の一覧にある 3 つのどれか。ブラウザ側から届いた値は、`AreaId` にする前に C-02 に照会して確かめる | C-01（識別子の型）、basic-design 2.2（C-02） |
-| `MissionElapsed` | 所要時間 | 時間の型（C-01）。有限で 0 以上。進行中の間に進んだ時間の合計。一時停止中・待機中は進まない | 1.2 の決定、RL-07 |
+| `MissionElapsed` | 所要時間 | 時間の型（C-01）。定義は `src/units.rs` で、C-11 のモジュールが `pub use` で再公開する（公開の名前は変わらない）。有限で 0 以上。進行中の間に進んだ時間の合計。一時停止中・待機中は進まない | 1.2 の決定、RL-07 |
 | `PauseTrigger` | 一時停止の契機 | 列挙: `Requested`（指示）、`TabHidden`（タブが隠れた） | basic-design 2.7（CMD-14） |
 | `MissionState` | 任務の状態 | 列挙の 3 値で、値の持ち物が違う: `Running { area: AreaId }`、`Paused { area: AreaId, trigger: PauseTrigger }`、`Ended { area: AreaId, outcome: MissionOutcome }`。「任務が無い」は状態の値にせず、`Option<MissionState>` の「なし」（任務が 0 件）で表す | RL-05（状態は列挙値。所要時間 0 などから推し量らない）、conceptual-model E-06、basic-design v3 |
 | `MissionOutcome` | 任務の結果 | 列挙: `Success`、`Failure { cause: FailureCause }`。成功に失敗の原因は付かない | RL-05、AC-066、AC-067 |

@@ -26,13 +26,41 @@ flowchart LR
 
 CSP は `default-src 'self'` を基に、`connect-src`・`media-src` に素材用サブドメインだけを足し、`script-src` に `'wasm-unsafe-eval'` を足す（`'unsafe-inline'`・`'unsafe-eval'` は使わない）。Pages の `_headers` ファイルで付ける。
 
+CSP を含む「すべての応答に付けるヘッダーの一式」（security-policy 4.5、SR-002・052・053・054）は、本体（Pages）と素材（R2）の両方に付ける。付け方は下の「応答ヘッダーの一式」にまとめた。
+
 素材の取得先と CSP は、環境ごとに違う値になる。成果物は 1 つ（stg と prod で再ビルドしない）に保つため、次のとおり分ける。
 - 取得先: ビルド成果物に取得先を埋め込まず、同じオリジンの `/config.json`（環境ごとに配置時に差し替える設定ファイル。秘密情報は入れない）から実行時に読む。素材の URL は `<取得先>/<ハッシュつきの名前>` で組み立てる。
-- CSP: `_headers` は成果物に含めず、配置の段階（3 節の 5・7）で環境ごとのテンプレート（`headers.stg`・`headers.prod`）から生成して置く。許可先は、stg は stg 用の素材ドメイン、prod は `assets.<ドメイン>` の 1 つだけ。
+- CSP: `_headers` は成果物に含めず、ビルドの段階（3 節の 3）で `deploy/response-headers.json` と `deploy/env/<環境>.json` から環境ごとに生成し（`dist` とは別の `build/deploy/<環境>/` に置く）、配置の段階（5・7）ではその生成済みの物を置くだけにする（テンプレートを別に持たない）。許可先は、stg は stg 用の素材ドメイン、prod は `assets.<ドメイン>` の 1 つだけ。
 - CORS（R2 バケット）: ゲームのオリジンからの `GET`・`HEAD` だけを許可し、`*` は使わない。許可するオリジンは、stg バケットは `https://stg.<ドメイン>`、prod バケットは `https://<ドメイン>` だけ。`Access-Control-Max-Age` は 1 日。これが無いと取得が失敗し、代替の BGM が常に鳴る。
 - stg の素材の取得（Access の背後の別オリジン）: stg の本体は、デプロイごとに変わるプレビューの URL ではなく、独自ドメインの `https://stg.<ドメイン>` に固定し、素材は `https://assets-stg.<ドメイン>` に置く。両方とも同じサイト（`<ドメイン>`）で、Access のアプリを 1 つずつ作る。A-02 は stg を使う前に、`assets-stg.<ドメイン>` を 1 度開いて Access にログインし、Cookie を得る。素材の取得は `credentials: 'include'` で行い、stg バケットの CORS は許可オリジンを `https://stg.<ドメイン>` に固定したまま `Access-Control-Allow-Credentials: true` を足す（`*` にしない。Access・CORS は緩めない）。prod も同じ取得の書き方で動くよう、prod バケットも固定のオリジンと `Allow-Credentials: true` にする（Cookie は送られない）。この組み合わせで Access の Cookie が別オリジンの要求に付くかは、事業者の挙動を未確認のため、実装の前に stg で確かめる（未解決事項 9）。確かめられない場合の代わり: stg は、権利の確認済みの小さい素材だけをプロジェクトの同じオリジンから配る。
-- 許可先の正本: 素材用ドメインを 1 か所にまとめる。リポジトリの `deploy/env/<環境>.json`（`pageOrigin`・`assetOrigin` の 2 つだけ）を正本とし、`/config.json`、`_headers` のテンプレート（CSP）、R2 の CORS の設定、3 節の 4 の検査の許可先を、すべてこのファイルから生成する。手で書き換えない。CI は、生成物どうしが正本と一致することを突き合わせるテストを持つ（ドメインを変えたとき、一部だけ更新される事故を止める）。
+- 許可先の正本: 素材用ドメインを 1 か所にまとめる。リポジトリの `deploy/env/<環境>.json`（`pageOrigin`・`assetOrigin` の 2 つだけ）を正本とし、`/config.json`、`_headers`（CSP と一式）、素材用の Transform Rule、R2 の CORS の設定、3 節の 4 の検査の許可先を、すべてこのファイルから生成する。手で書き換えない。CI は、生成物どうしが正本と一致することを突き合わせるテストを持つ（ドメインを変えたとき、一部だけ更新される事故を止める）。
 - ブラウザ側の照合規則（basic-design U-24 の案）: 配信するビルドは stg と prod で同じなので、ドメイン名は埋め込まない。実行時に、ページのホスト `h` から次を計算して、`/config.json` の取得先のホストと完全一致するときだけ使う。`base = h が "stg." で始まるなら "stg." を除いた残り、そうでなければ h`、許可する取得先 = `h が "stg." で始まるなら "assets-stg." + base、そうでなければ "assets." + base`。スキームは `https` だけ、ポート・パス・クエリ・認証情報は無し。公開サフィックスの判定は要らない（`base` をページのホストから作るため、`assets.pages.dev` のような他人のドメインは許可されない）。これを満たすため、stg の本体を `stg.<ドメイン>` の独自ドメインにする（上の取得の方法と同じ）。一致しないときは、C-26 は素材を使えない場合の動作にする。CSP の許可先と合わせて 2 層で止める。
+
+### 応答ヘッダーの一式
+
+公式の文書（Cloudflare の Pages の `_headers`、Response Header Transform Rules、R2 のアップロード）は、この実行環境から `developers.cloudflare.com` に接続できず、本文を確かめられなかった。検索の結果の見出しから分かったのは、`_headers` が静的ファイルの応答に使われることと、リダイレクトがヘッダーより先に適用されることだけである。以下の手段は、構築の前に公式の文書で確かめる（未解決事項 13）。確かめられない部分は、配置後の外からの確認（3 節の 8）で挙動を判定する作りにした。
+
+**1 か所の定義**: `deploy/response-headers.json` を、一式の唯一の定義にする。中身は次の 3 つで、ドメインは持たず、`deploy/env/<環境>.json` の `pageOrigin`・`assetOrigin` だけを使う。
+- 本体用・素材用それぞれのヘッダー名と値（値のうちドメインに依存するものは `{assetOrigin}` などの置き換えの印にする）。`Cross-Origin-Resource-Policy` は、`pageOrigin` と `assetOrigin` が同じサイトなら `same-site`、同じオリジンなら `same-origin` を生成時に決める。
+- `Permissions-Policy` の「止める機能」の一覧（security-policy 4.5 の表から写す。足すときは security-policy を先に直す）。
+- 拡張子ごとの `Content-Type` の表（表に無い拡張子は配置せず、生成が失敗する）。
+
+**生成するもの**（手で書き換えない。CI は生成物を作り直して差分が無いことを突き合わせる）:
+| 生成物 | 用途 |
+|---|---|
+| `_headers`（環境ごと。3 節の 3 で生成し、4 で検査、5・7 で配置） | 本体。先頭の `/*` の 1 規則に一式を置き、HTML・JS・wasm・`/config.json` を含むすべてのパスに付ける。HSTS は stg・prod で付ける。個別のパスの規則は足さない（食い違いを作らない） |
+| `404.html`（配信物に含める。中身は短い文言だけ） | 見つからないパスの応答を、Pages が予測できる形で返すため。SPA の代替（`/* /index.html 200`）は使わない（見つからないパスが 200 になり、`Content-Type` の確認が曖昧になる）。`/*` の規則が 404 の応答にも付くことは未確認で、3 節の 8 で確かめる。付かなければ、下の Transform Rule を本体のドメインにも同じ定義から作って足す |
+| `transform-rules.<環境>.json` | R2 の素材のカスタムドメイン用。Cloudflare の Response Header Transform Rules（「Modify Response Header」の「Set static」）に、素材用の一式を入れる。条件は、ホスト名が `assetOrigin` のホストと等しいこと。成功だけでなく 4xx の応答にも付くかを 3 節の 8 で確かめる。適用は API（Rulesets API）で、配置の工程の R2 用トークンとは別に、「ゾーンの転送ルールの編集」だけの権限のトークンを使う（最小権限。環境ごとに別） |
+| R2 への置き方の一覧 | 素材をアップロードするとき、拡張子の表から `Content-Type` を引いて明示する。`wrangler r2 object put <バケット>/<名前> --file <ファイル> --content-type <表の値>`（または S3 互換 API の `ContentType`）。表に無い拡張子は失敗させる。置く人の指定・ブラウザの推測に任せない。R2 のオブジェクトは置いたときの `Content-Type` で返るため、置いたあとにオブジェクトのメタデータを取得して表と一致することも確かめる（確かめる手段は公式の文書で確認） |
+| 開発サーバー用のヘッダー | 下の「ローカル」 |
+
+R2 のカスタムドメインは、事業者が付ける既定のヘッダーと Transform Rule が両方かかる場合がある。一式と食い違う既定のヘッダーがあれば、Transform Rule の「Remove」で外すか「Set」で上書きする。外せないものは理由を残す（security-policy 4.5、threat-model 5 章の 16）。`r2.dev` の公開 URL は無効のままなので対象外である。
+
+**ローカル（Vite）**: `npm run dev` と `npm run preview` の両方で、同じ定義から作った一式を付ける。Vite の `server.headers`・`preview.headers` に、生成関数（`deploy/` の同じ生成コード）の返り値を渡す。違いは次の 2 点だけで、定義の中に「開発用の差」として明記する。
+- HSTS は付けない（localhost は HTTP のため。security-policy 4.5）。
+- `npm run dev` の CSP にだけ、HMR の WebSocket 用に `connect-src` へ `ws://localhost:<ポート>` を足す。`unsafe-inline`・`unsafe-eval` は足さない。HMR が他にインライン実行を要する場合は、開発サーバーの CSP に足さず、一式の確認は `npm run preview`（ビルド済みの配信物）で行う。
+- 素材は同じオリジンから配るため、`Cross-Origin-Resource-Policy` は `same-origin`、素材の取得先は `/config.json` の同じオリジンになる。
+- ローカルで確かめられる範囲: `npm run preview` に対するテストで、ビルドした配信物の HTML・JS・wasm・`/config.json`・存在しないパス（404）の応答に、一式（HSTS を除く）が値まで一致して付くこと。`npm run dev` に対しては、HTML と存在しないパスの 2 つで同じ確認をする。確かめられないのは、Cloudflare 側の挙動（`_headers` の 404 への適用、Transform Rule、R2 の `Content-Type`、HSTS）で、これは配置後の確認（3 節の 8）だけで確かめる。
 
 ## 2. 環境構成
 
@@ -53,13 +81,15 @@ CSP は `default-src 'self'` を基に、`connect-src`・`media-src` に素材�
 |---|---|---|
 | 1 取得 | `npm ci`、`cargo build --locked` | 止める |
 | 2 検査 | `npm run typecheck`、`cargo clippy -- -D warnings`、`cargo test`、`npm test`、`npm audit`、`cargo audit`、`gitleaks` | 止める |
-| 3 ビルド | wasm を WebGPU 版・WebGL2 版の 2 つ、`npm run build` | 止める |
-| 4 配信物の検査 | 外部 URL が無いこと（許可するのは `/config.json` で指す素材用ドメイン 1 つだけ。環境ごとのテンプレートの許可先と一致することも確かめる）、CSP ヘッダー、デバッグ機能が無いことに加え、ソースマップ（`.map` と `sourceMappingURL`）、wasm のデバッグ情報（`name` セクション以外の `.debug_*`、DWARF）、ビルドした PC のパス（ホームのディレクトリ名・作業ディレクトリの絶対パス）が配信物に含まれないことを機械的に確かめる。素材のメタ情報の確認も同じ段階で行う（security-policy 3.6・4.2・4.5、threat-model SR-004） | 止める |
+| 3 ビルド | wasm を WebGPU 版・WebGL2 版の 2 つ、`npm run build`。続けて stg・prod 両方の `_headers`・`transform-rules.<環境>.json`・`/config.json`・`404.html` を定義から生成する（`build/deploy/<環境>/`。成果物の `dist` は環境に依らず 1 つ） | 止める |
+| 4 配信物の検査 | 外部 URL が無いこと（許可するのは `/config.json` で指す素材用ドメイン 1 つだけ。`deploy/env/<環境>.json` から生成した `_headers` の許可先と一致することも確かめる）、デバッグ機能が無いことに加え、応答ヘッダーの一式が生成物でそろっていること（生成した `_headers` に `/*` の規則があり、定義の全ヘッダー〔本体の CSP を含む〕と値が一致する。`transform-rules.<環境>.json` が素材用の一式と一致する。`404.html` がある。素材の拡張子がすべて `Content-Type` の表にある。`_headers` と CSP の許可先が `deploy/env/<環境>.json` と一致する）ことと、ソースマップ（`.map` と `sourceMappingURL`）、wasm のデバッグ情報（`name` セクション以外の `.debug_*`、DWARF）、ビルドした PC のパス（ホームのディレクトリ名・作業ディレクトリの絶対パス）が配信物に含まれないことを機械的に確かめる。素材のメタ情報の確認も同じ段階で行う（security-policy 3.6・4.2・4.5、threat-model SR-004） | 止める |
 | 5 stg への配置 | 素材はファイル名にハッシュを含めて R2 へ置く（上書きしない）。Pages のプレビューへ配置 | 止める |
 | 6 stg の確認 | A-02 が WebGPU・WebGL2 の両方で 1 海域を通しで遊ぶ（30 fps の確認を含む） | 止める |
 | 7 prod への配置 | GitHub の手動承認のあと、同じビルド成果物を配置する（再ビルドしない） | ロールバック（11 節） |
+| 8 配置後の外からの確認（stg は 5 のあと、prod は 7 のあと） | 配置した URL に外から実際に要求を出し、応答ヘッダーを確かめる。対象: 本体の `/`・JS・wasm（2 種）・`/config.json`・存在しないパス（404）、素材の実在の 1 件（拡張子の違うものを 1 件ずつ）・素材の存在しないパス（404）。外から取った `/config.json` の中身（`assetOrigin` など）が `deploy/env/<環境>.json` と一致することも照合する（SR-028）。各応答で、定義の一式（本体用・素材用）がそろい値まで一致すること、`Content-Type` が拡張子の表と一致することを確かめる。本体と素材の応答に、定義に無いヘッダーで一式と食い違うもの（例: 緩い `Content-Security-Policy`、`Access-Control-Allow-Origin: *`）が無いことも見る。stg は Access の通過後（サービストークン。A-02 のログイン Cookie は使わない）に行う。ここで 404 に一式が付かなければ、1 節の Transform Rule を本体にも足して再確認する | prod は 11 節のロールバックし、公開を止める判断は A-02 |
 
 - stg のデプロイの管理: 配置のたびに、(1) Pages の API でデプロイの一覧を取得し、全デプロイの URL（過去のものを含む）に認証なしでアクセスして、Access のログイン画面へ移る（開けない）ことを確かめる。開けるものが 1 つでもあれば、そのデプロイを削除して配置を失敗にする。(2) 直近 3 件より古い stg のデプロイを削除する。(3) 月 1 回、A-02 が stg のデプロイと Access の規則の対象を棚卸しする。stg の URL は、ログと監視の設定に出さない。
+- Transform Rule の適用用トークン（「ゾーンの転送ルールの編集」だけ、環境ごとに別。5 節の期限・失効の規則に従う）は、5・7 段階の Rule の適用だけに渡す。
 - 配信先のトークン（AS-08）は 5・7 段階の工程だけに渡し、1〜4 段階には渡さない。権限は該当の Pages プロジェクトと R2 バケットへの書き込みだけ（最小権限）。
 - 公開前の必須確認（権利・名称。要件 9.2 の 29）が済むまで、7 段階は実行しない。承認者が確認の記録（AS-09）を見る手順にする。
 
@@ -196,7 +226,7 @@ D は現在の規模でも採用案より高い（約 800 円。無料枠があ�
 | アプリ（HTML・JS・wasm） | 1. Cloudflare ダッシュボードの Pages → 該当のプロジェクト → Deployments → 1 つ前の本番のデプロイ → 「Rollback to this deployment」 2. 取り込んだコミットを戻すなら `git revert <SHA>` して push（CI が再ビルドして配置。30 分程度） | 手順 1 は数分 | なし（成果物は残る）。ただし古い配信がキャッシュされている間は、利用者の端末に残る |
 | 音声素材（R2） | ハッシュつきの名前で上書きしないため、1 つ前の成果物は 1 つ前の素材を参照している。ロールバックはアプリと同時に済む | 同上 | 素材を削除したあと（保持は 2 世代まで）。権利の問題で削除した素材は戻さない |
 | DB のマイグレーション | 該当なし（DB が無い） | — | — |
-| 設定（`_headers`・環境変数） | Git で管理するのは `deploy/env/<環境>.json` と `_headers` のテンプレートで、`_headers` と `/config.json` は配置のときに生成する。1 つ前のデプロイへ戻すと、そのデプロイが持つ生成済みの `_headers` が戻る。テンプレートの変更は `git revert <SHA>` して再配置。環境変数は Actions の画面で前の値へ戻し、再実行する | 30 分程度 | シークレットの再発行を伴う変更は、古いトークンを失効させたあとは戻せない（新しいトークンを発行する） |
+| 設定（`_headers`・Transform Rule・環境変数） | Git で管理するのは `deploy/env/<環境>.json` と `deploy/response-headers.json`（`_headers` と Transform Rule の元）で、Transform Rule は Pages のロールバックでは戻らないため、`git revert <SHA>` のあと配置の工程（Rulesets API）で再適用する。`_headers` と `/config.json` はビルドの段階（3 節の 3）で生成し、配置のときは生成済みの物を置く。1 つ前のデプロイへ戻すと、そのデプロイが持つ生成済みの `_headers` が戻る。`deploy/response-headers.json` や `deploy/env/<環境>.json` の変更は `git revert <SHA>` して再配置。環境変数は Actions の画面で前の値へ戻し、再実行する | 30 分程度 | シークレットの再発行を伴う変更は、古いトークンを失効させたあとは戻せない（新しいトークンを発行する） |
 | 戻せない変更の扱い | 素材の削除・権利の問題による公開停止は、戻さない。公開を止めるときは Cloudflare の Pages プロジェクトを一時停止し、状況を A-02 が確かめる | — | — |
 
 ## 未解決事項
@@ -210,5 +240,7 @@ D は現在の規模でも採用案より高い（約 800 円。無料枠があ�
 7. wasm の大きさが Pages の 1 ファイルの上限に収まるかは、Design 章で測る（収まらなければ R2 へ移す）。
 9. stg の素材（Access の背後の別オリジン）が `credentials: 'include'` と CORS の組み合わせで取得できるかは未確認。実装の前に stg で確かめ、できなければ同一オリジンの小さい素材に切り替える。web-audio-music は、取得に `credentials: 'include'` を使う前提を承認する必要がある。
 10. 成果物の保存を使うツール・アクションの固定、R2 の上書き・削除を設定で止められるか、2 人目の承認者がいない間の代わりの手当て、配置物の定期照合は、この改訂では扱っていない（threat-model 5 章の 3・8・9・10）。
+13. 応答ヘッダーの一式の手段は、公式の文書を確かめられなかった（`developers.cloudflare.com` に接続できない。許可後に確かめる）。確かめる項目: `_headers` が 404 の応答に付くか、Transform Rules が R2 のカスタムドメインの 4xx を含む応答に付くか、Rules の数の上限、R2 の `Content-Type` の指定と返り方、事業者の既定のヘッダーで外せないものの有無。結果は 3 節の 8 の確認で判定する。
+14. （先送り）SR-002 の HTTP から HTTPS への転送の設定と、security-design-review の他の要設計修正 16 件は、Cloudflare の構築に着手するまで先送りする（ユーザー決定済み）。
 8. （確定）公開前の必須確認（権利・名称）が済むまで、prod のドメインへの公開をしない。
 12. （確定）担当が 1 人の間は、待ち時間と、差分・実行記録を代わりの手当てとする（2 人目の承認者がいない間の代わりの手当て。10 と合わせる）。R2 のトークンの上書き・削除は、設定で止められるなら設定で止める（手順に頼らない。security-policy 4.4）。
