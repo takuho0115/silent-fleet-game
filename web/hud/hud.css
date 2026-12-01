@@ -1,0 +1,267 @@
+:root {
+  --bg: #04090c;
+  --panel: rgba(6, 18, 22, 0.78);
+  --line: #1c4a4a;
+  --amber: #ffb000;
+  --amber-dim: #b88400;
+  --teal: #3ee6c4;
+  --teal-dim: #26a08a;
+  --alert: #ff5a3c;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Noto Sans Mono CJK JP", "DejaVu Sans Mono", monospace;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--teal);
+  font-family: var(--mono);
+  font-size: 13px;
+  overflow: hidden;
+}
+
+#bevy-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: radial-gradient(ellipse at 50% 60%, #07202a 0%, #02070a 80%);
+}
+
+/* 任務中の操作の帯の幅（web-hud 3.8.3。帯は screens.css の .mission-bar で、この幅にそろえる）。 */
+#hud-root {
+  --band-w: 300px;
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  pointer-events: none;
+  display: grid;
+  grid-template-columns: 260px 1fr 340px;
+  grid-template-rows: auto auto 1fr;
+  grid-template-areas:
+    "gauges compass sonar"
+    "gauges .       tactical"
+    "crew   .       orders";
+  gap: 12px;
+  padding: 12px;
+}
+
+.panel {
+  pointer-events: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 10px 12px;
+  box-shadow: inset 0 0 18px rgba(62, 230, 196, 0.06);
+}
+
+.label {
+  color: var(--teal-dim);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.value { color: var(--amber); font-variant-numeric: tabular-nums; }
+.value.big { font-size: 24px; }
+.value.dim { color: var(--amber-dim); }
+
+.compass {
+  grid-area: compass;
+  justify-self: center;
+  width: min(560px, 100%);
+  position: relative;
+}
+.compass-tape {
+  position: relative;
+  height: 34px;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+.compass-tape .tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 8px;
+  background: var(--teal-dim);
+}
+.compass-tape .tick.major { height: 14px; background: var(--teal); }
+.compass-tape .tick span {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 11px;
+  color: var(--teal);
+}
+.compass-tape .tick.target { background: var(--alert); height: 22px; width: 2px; }
+.compass-needle {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  width: 0;
+  height: 0;
+  border-left: 6px solid transparent;
+  border-right: 6px solid transparent;
+  border-top: 9px solid var(--amber);
+  transform: translateX(-50%);
+}
+.compass-readout {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  justify-content: center;
+  padding-top: 6px;
+}
+.compass-readout .value { font-size: 20px; }
+
+.gauges {
+  grid-area: gauges;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gauge { display: grid; grid-template-columns: 1fr auto; align-items: baseline; row-gap: 2px; }
+.gauge .big { grid-column: 1; }
+.gauge .label:nth-child(3) { grid-column: 2; }
+.gauge .value.dim { grid-column: 1 / -1; }
+.gauge.noise { display: block; }
+.bar {
+  height: 10px;
+  margin: 4px 0;
+  border: 1px solid var(--line);
+  background: #02080a;
+}
+.bar-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--teal) 0%, var(--amber) 70%, var(--alert) 100%);
+  transition: width 0.25s linear;
+}
+.mode-badge {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 1px solid var(--teal-dim);
+  color: var(--teal);
+}
+.mode-badge.silent { border-color: var(--amber); color: var(--amber); }
+
+.sonar { grid-area: sonar; align-self: start; }
+.sonar canvas {
+  display: block;
+  width: 100%;
+  height: 70px;
+  margin-top: 4px;
+  background: #010507;
+  border: 1px solid var(--line);
+  image-rendering: pixelated;
+}
+
+.orders {
+  grid-area: orders;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 10px;
+}
+.orders .buttons button { padding: 3px 8px; font-size: 12px; }
+.orders label { display: flex; justify-content: space-between; align-items: center; color: var(--teal); }
+.orders input {
+  width: 150px;
+  padding: 2px 6px;
+  background: #02080a;
+  color: var(--amber);
+  border: 1px solid var(--line);
+  font: inherit;
+}
+.orders input:focus-visible, button:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.order-error { color: var(--alert); min-height: 0; }
+.order-note { color: var(--teal); min-height: 0; }
+.order-note p { margin: 2px 0; }
+.order-range { display: block; color: var(--teal); font-size: 11px; }
+.orders input::placeholder { color: var(--teal-dim); }
+.buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+
+button {
+  font: inherit;
+  color: var(--amber);
+  background: #0b1c20;
+  border: 1px solid var(--amber-dim);
+  padding: 6px 12px;
+  cursor: pointer;
+}
+button:hover { background: #12292e; border-color: var(--amber); }
+button[aria-pressed="true"] { background: var(--amber); color: #1a1000; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:disabled:hover { background: #0b1c20; border-color: var(--amber-dim); }
+.key-hint { margin-left: 6px; color: var(--teal-dim); font-size: 11px; }
+
+/* 3D の映像の中央を空けるため、戦術表示は右の列に小さく置く。 */
+.tactical { grid-area: tactical; align-self: start; padding: 6px 10px; }
+.tactical canvas {
+  display: block;
+  width: 200px;
+  height: 200px;
+  margin: 4px auto 0;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.weapon-stock { display: flex; gap: 12px; margin-top: 4px; }
+.weapon-stock .stock { color: var(--amber); font-variant-numeric: tabular-nums; }
+/* 残りが 0 のときは、色に加えて下線と取り消し線で見分けさせる。 */
+.weapon-stock .stock.depleted { color: var(--alert); text-decoration: line-through underline; }
+.tactical-targets { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; max-height: 56px; overflow-y: auto; }
+/* 目標の一覧のボタンは縦横とも 24 px 以上（WCAG 2.5.8）。 */
+.tactical-targets button { padding: 3px 8px; font-size: 12px; min-width: 24px; min-height: 24px; }
+/* 指定中は、色に加えて太い枠で見分けさせる。 */
+.tactical-targets button.designated { border: 3px double var(--alert); }
+
+/* 無線ログは 460 px まで。幅が狭いときは、画面下の中央の帯に重ならない幅まで縮める（3.8.3）。 */
+.crew {
+  grid-area: crew;
+  width: min(460px, calc(50vw - var(--band-w) / 2 - 24px));
+  max-width: 100%;
+  align-self: end;
+  justify-self: start;
+}
+.crew ol {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  height: 100px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.crew li { line-height: 1.5; color: var(--teal); }
+.crew li .time { color: var(--teal-dim); margin-right: 6px; }
+.crew li .role { color: var(--amber); margin-right: 6px; }
+
+.status {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  color: var(--alert);
+  pointer-events: none;
+}
+/* 代替の BGM の通知は、障害ではなくゲームが続く通知なので、補足の大きさで出す（UX-006）。 */
+.status .minor { color: var(--teal-dim); font-size: 11px; }
+
+/* 幅 900 px 以下は 1 列。DOM の順（針路 → 計器 → ソナー → 戦術表示 → 下令 → 無線ログ）と同じ順に積む。 */
+@media (max-width: 900px) {
+  #hud-root {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    grid-template-areas: "compass" "gauges" "sonar" "tactical" "orders" "crew";
+    pointer-events: auto;
+    /* 画面下の帯の高さ（約 44 px の余白と帯）の分、最後の要素が隠れないように空ける。 */
+    padding-bottom: 72px;
+  }
+  .crew { width: auto; }
+}

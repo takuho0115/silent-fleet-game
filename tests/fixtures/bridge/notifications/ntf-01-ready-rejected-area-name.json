@@ -1,0 +1,36 @@
+{
+  "type": "ready",
+  "protocolVersion": 2,
+  "limits": {
+    "heading": {
+      "min": 0,
+      "max": 360
+    },
+    "depth": {
+      "min": 0,
+      "max": 600
+    },
+    "speed": {
+      "min": -5,
+      "max": 30
+    }
+  },
+  "areas": [
+    {
+      "id": "tokyo-sagami",
+      "name": "",
+      "objective": "北の線を越えて抜ける",
+      "goal": {
+        "kind": "crossing_line",
+        "from": {
+          "eastM": -2000,
+          "northM": 1800
+        },
+        "to": {
+          "eastM": 2000,
+          "northM": 1800
+        }
+      }
+    }
+  ]
+}

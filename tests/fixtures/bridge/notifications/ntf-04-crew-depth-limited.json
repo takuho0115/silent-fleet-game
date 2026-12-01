@@ -1,0 +1,7 @@
+{
+  "type": "crew",
+  "role": "helm",
+  "kind": "depth_limited",
+  "text": "深度 500 には達せません。深度 120 に留めます",
+  "elapsedSeconds": 95.4
+}

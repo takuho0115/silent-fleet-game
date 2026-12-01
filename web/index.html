@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SILENT FLEET: YAMATO</title>
+    <link rel="stylesheet" href="./hud/hud.css" />
+    <link rel="stylesheet" href="./screens/screens.css" />
+  </head>
+  <body>
+    <canvas id="bevy-canvas" tabindex="-1"></canvas>
+
+    <div id="hud-root" tabindex="-1" role="region" aria-label="発令所">
+      <header class="panel compass" aria-label="針路">
+        <div class="compass-tape" id="compass-tape"></div>
+        <div class="compass-needle" aria-hidden="true"></div>
+        <div class="compass-readout">
+          <span class="label">針路</span>
+          <span class="value" id="v-heading">---°</span>
+          <span class="label">目標</span>
+          <span class="value dim" id="t-heading">---°</span>
+        </div>
+      </header>
+
+      <section class="panel gauges" aria-label="計器">
+        <div class="gauge">
+          <span class="label">深度</span>
+          <span class="value big" id="v-depth">--- m</span>
+          <span class="label">目標</span>
+          <span class="value dim" id="t-depth">--- m</span>
+        </div>
+        <div class="gauge">
+          <span class="label">速力</span>
+          <span class="value big" id="v-speed">--.- kt</span>
+          <span class="label">目標</span>
+          <span class="value dim" id="t-speed">--.- kt</span>
+        </div>
+        <div class="gauge">
+          <span class="label">トリム</span>
+          <span class="value big" id="v-pitch">--.-°</span>
+        </div>
+        <div class="gauge noise">
+          <span class="label">自艦放射雑音</span>
+          <div class="bar" role="meter" aria-valuemin="0" aria-valuemax="1" id="noise-meter">
+            <div class="bar-fill" id="noise-fill"></div>
+          </div>
+          <span class="value dim" id="v-noise">0.00</span>
+        </div>
+        <div class="mode-badge" id="mode-badge">通常航行</div>
+      </section>
+
+      <section class="panel sonar" aria-label="ソナー">
+        <span class="label">ソナー ウォーターフォール</span>
+        <canvas id="sonar-canvas" width="320" height="160"></canvas>
+      </section>
+
+      <section class="panel tactical" aria-label="戦術表示">
+        <span class="label">戦術表示</span>
+        <canvas id="tactical-canvas" width="420" height="420"></canvas>
+        <div id="weapon-stock" class="weapon-stock" aria-live="polite"></div>
+        <div id="tactical-targets" class="tactical-targets"></div>
+      </section>
+
+      <form class="panel orders" id="orders" aria-label="下令">
+        <span class="label">下令</span>
+        <label>針路 <input id="in-heading" type="text" inputmode="decimal" maxlength="16" aria-describedby="range-heading order-error" /></label>
+        <span class="range" id="range-heading"></span>
+        <label>深度 <input id="in-depth" type="text" inputmode="decimal" maxlength="16" aria-describedby="range-depth order-error" /></label>
+        <span class="range" id="range-depth"></span>
+        <label>速力 <input id="in-speed" type="text" inputmode="decimal" maxlength="16" aria-describedby="range-speed order-error" /></label>
+        <span class="range" id="range-speed"></span>
+        <p class="order-error" id="order-error" role="alert"></p>
+        <p class="order-note" id="order-note" role="status"></p>
+        <div class="buttons">
+          <button type="submit" id="btn-order">下令</button>
+          <button type="button" id="btn-silent" aria-keyshortcuts="C" aria-pressed="false">静粛航行<span class="key-hint">C</span></button>
+          <button type="button" id="btn-ping" aria-keyshortcuts="Space">ピン<span class="key-hint">Space</span></button>
+          <button type="button" id="btn-torpedo" aria-keyshortcuts="T">魚雷<span class="key-hint">T</span></button>
+          <button type="button" id="btn-decoy" aria-keyshortcuts="V">デコイ<span class="key-hint">V</span></button>
+          <button type="button" id="btn-uqc" aria-keyshortcuts="U">UQC 放送<span class="key-hint">U</span></button>
+        </div>
+      </form>
+
+      <section class="panel crew" aria-label="クルー無線">
+        <span class="label">クルー無線</span>
+        <ol id="crew-log"></ol>
+      </section>
+
+      <div class="status" id="status" role="status"></div>
+    </div>
+
+    <div id="screens" aria-label="任務の画面"></div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

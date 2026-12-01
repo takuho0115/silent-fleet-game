@@ -1,0 +1,576 @@
+== area tokyo-sagami
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(46), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(46)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckHeading, text: ReportText("面舵、針路 090 ヨーソロー") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(1) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(87), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(87)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckDepthHold, text: ReportText("深度 100 を維持します") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(2) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(128), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(128)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckSpeed, text: ReportText("速力 5 ノット、ヨーソロー") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(3) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(169), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(169)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckHeading, text: ReportText("面舵、針路 100 ヨーソロー") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(4) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(210), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(210)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckSilentOn, text: ReportText("静粛航行に移行します") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(252), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(252)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+tally: sonar=Count(1) mission=Count(1) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(292), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(292)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+tally: sonar=Count(1) mission=Count(2) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(333), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(333)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(69.5), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(1) mission=Count(2) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(374), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(374)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(69.5), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+tally: sonar=Count(1) mission=Count(3) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(415), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(415)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(69.5), "state": String("in_progress"), "trigger": String("resume"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(1) mission=Count(4) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(416), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(416)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": Null, "elapsedSeconds": Number(79.5), "state": Null, "trigger": String("return_to_selection"), "type": String("mission_state")}
+last_result: Null
+-- ended (success)
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+tally: sonar=Count(1) mission=Count(5) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(423), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(423)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+-- retried then ended (failure)
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: EnemyCollision })
+tally: sonar=Count(1) mission=Count(6) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(430), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(430)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("ship_lost"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": String("enemy_collision"), "outcome": String("failure"), "tacticsUsed": Array [], "type": String("mission_result")}
+-- back to selection
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(1) mission=Count(7) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(431), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(431)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": Null, "elapsedSeconds": Number(0.0), "state": Null, "trigger": String("return_to_selection"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": String("enemy_collision"), "outcome": String("failure"), "tacticsUsed": Array [], "type": String("mission_result")}
+== area okinawa
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("okinawa") })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(46), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(46)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("okinawa") })
+crew: CrewReport { kind: AckHeading, text: ReportText("面舵、針路 090 ヨーソロー") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(1) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(87), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(87)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("okinawa") })
+crew: CrewReport { kind: AckDepthRise, text: ReportText("深度 100 まで浮上します") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(2) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(128), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(128)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("okinawa") })
+crew: CrewReport { kind: AckSpeed, text: ReportText("速力 5 ノット、ヨーソロー") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(3) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(169), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(169)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("okinawa") })
+crew: CrewReport { kind: AckHeading, text: ReportText("面舵、針路 100 ヨーソロー") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(4) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(210), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(210)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("okinawa") })
+crew: CrewReport { kind: AckSilentOn, text: ReportText("静粛航行に移行します") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(252), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(252)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("okinawa") })
+tally: sonar=Count(1) mission=Count(1) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(292), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(292)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("okinawa"), trigger: Requested })
+tally: sonar=Count(1) mission=Count(2) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(333), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(333)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(69.5), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("okinawa"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(1) mission=Count(2) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(374), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(374)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(69.5), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("okinawa") })
+tally: sonar=Count(1) mission=Count(3) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(415), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(415)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(69.5), "state": String("in_progress"), "trigger": String("resume"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(1) mission=Count(4) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(416), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(416)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": Null, "elapsedSeconds": Number(79.5), "state": Null, "trigger": String("return_to_selection"), "type": String("mission_state")}
+last_result: Null
+-- ended (success)
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("okinawa"), outcome: Success })
+tally: sonar=Count(1) mission=Count(5) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(423), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(423)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+-- retried then ended (failure)
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("okinawa"), outcome: EnemyCollision })
+tally: sonar=Count(1) mission=Count(6) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(430), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(430)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("okinawa"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("ship_lost"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": String("enemy_collision"), "outcome": String("failure"), "tacticsUsed": Array [], "type": String("mission_result")}
+-- back to selection
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(1) mission=Count(7) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(431), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(431)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": Null, "elapsedSeconds": Number(0.0), "state": Null, "trigger": String("return_to_selection"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": String("enemy_collision"), "outcome": String("failure"), "tacticsUsed": Array [], "type": String("mission_result")}
+== area arctic-bering
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("arctic-bering") })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(46), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(46)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("arctic-bering") })
+crew: CrewReport { kind: AckHeading, text: ReportText("面舵、針路 090 ヨーソロー") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(1) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(87), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(87)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("arctic-bering") })
+crew: CrewReport { kind: AckDepthDive, text: ReportText("深度 100 まで潜航します") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(2) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(128), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(128)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("arctic-bering") })
+crew: CrewReport { kind: AckSpeed, text: ReportText("速力 5 ノット、ヨーソロー") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(3) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(169), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(169)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("arctic-bering") })
+crew: CrewReport { kind: AckHeading, text: ReportText("面舵、針路 100 ヨーソロー") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(4) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(210), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(210)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("arctic-bering") })
+crew: CrewReport { kind: AckSilentOn, text: ReportText("静粛航行に移行します") }
+tally: sonar=Count(0) mission=Count(1) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(252), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(252)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("arctic-bering") })
+tally: sonar=Count(1) mission=Count(1) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(292), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(292)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("arctic-bering"), trigger: Requested })
+tally: sonar=Count(1) mission=Count(2) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(333), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(333)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(69.5), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("arctic-bering"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(1) mission=Count(2) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(374), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(374)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(69.5), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("arctic-bering") })
+tally: sonar=Count(1) mission=Count(3) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(415), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(415)
+sink_types_last_frame: [WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(69.5), "state": String("in_progress"), "trigger": String("resume"), "type": String("mission_state")}
+last_result: Null
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(1) mission=Count(4) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(416), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(416)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": Null, "elapsedSeconds": Number(79.5), "state": Null, "trigger": String("return_to_selection"), "type": String("mission_state")}
+last_result: Null
+-- ended (success)
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("arctic-bering") })
+tally: sonar=Count(1) mission=Count(5) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(421), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(421)
+sink_types_last_frame: [WireName("mission_state"), WireName("situation"), WireName("mode"), WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+-- retried then ended (failure)
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("arctic-bering"), outcome: EnemyCollision })
+tally: sonar=Count(1) mission=Count(6) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(423), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(423)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("arctic-bering"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("ship_lost"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": String("enemy_collision"), "outcome": String("failure"), "tacticsUsed": Array [], "type": String("mission_result")}
+-- back to selection
+rejections(+0/1): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(1) mission=Count(7) silent=Count(1)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(424), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(424)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": Null, "elapsedSeconds": Number(0.0), "state": Null, "trigger": String("return_to_selection"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": String("enemy_collision"), "outcome": String("failure"), "tacticsUsed": Array [], "type": String("mission_result")}

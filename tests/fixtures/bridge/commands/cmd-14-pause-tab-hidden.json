@@ -1,0 +1,4 @@
+{
+  "kind": "pause",
+  "trigger": "tab_hidden"
+}

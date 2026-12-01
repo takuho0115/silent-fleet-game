@@ -1,0 +1,26 @@
+{
+  "sfx-decoy-release.wav": {
+    "hash": "3af38bc1debd63a58c8c426098bf5767820c1d1a8f3828bb6c114f2052aebc8e",
+    "bytes": 37420
+  },
+  "sfx-echo.wav": {
+    "hash": "a278991235d1d2c56e4755713bcd21ebfa5aee4c7eda56b6866c13d369ccfbe7",
+    "bytes": 542780
+  },
+  "sfx-ping.wav": {
+    "hash": "b4ad7c2a002112024dcbc7ac7fab432776c96c6b229be9e390e3a1c2e88fafe5",
+    "bytes": 479276
+  },
+  "sfx-propeller.wav": {
+    "hash": "5f474b6b2c3f254cd2d7493093d02602609b97433e7db76f976bfc7e692d1d83",
+    "bytes": 1259776
+  },
+  "sfx-torpedo-hit.wav": {
+    "hash": "639c601e127d9c1bbda5cf68cf3289c800c15fd9ea3ae2c3b42549ad249b25aa",
+    "bytes": 907244
+  },
+  "sfx-torpedo-launch.wav": {
+    "hash": "1a67f16f4248d4d7655204c4e12138d83f43737fc6d6872f77e6dc75f7e64d23",
+    "bytes": 114498
+  }
+}

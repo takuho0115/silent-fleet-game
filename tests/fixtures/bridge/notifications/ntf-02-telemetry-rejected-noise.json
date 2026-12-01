@@ -1,0 +1,15 @@
+{
+  "type": "telemetry",
+  "heading": 123.4,
+  "depth": 87,
+  "speed": 12.3,
+  "pitch": -3.2,
+  "targetHeading": 130,
+  "targetDepth": 100,
+  "targetSpeed": 15,
+  "noise": 1.5,
+  "position": {
+    "eastM": -350,
+    "northM": 640
+  }
+}

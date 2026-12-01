@@ -1,0 +1,62 @@
+{
+  "type": "ready",
+  "protocolVersion": 2,
+  "limits": {
+    "heading": {
+      "min": 0,
+      "max": 360
+    },
+    "depth": {
+      "min": 0,
+      "max": 600
+    },
+    "speed": {
+      "min": -5,
+      "max": 30
+    }
+  },
+  "areas": [
+    {
+      "id": "tokyo-sagami",
+      "name": "東京・相模湾",
+      "objective": "北の線を越えて抜ける",
+      "goal": {
+        "kind": "crossing_line",
+        "from": {
+          "eastM": -2000,
+          "northM": 1800
+        },
+        "to": {
+          "eastM": 2000,
+          "northM": 1800
+        }
+      }
+    },
+    {
+      "id": "okinawa",
+      "name": "沖縄近海",
+      "objective": "包囲の外へ出る",
+      "goal": {
+        "kind": "encirclement_exit",
+        "center": {
+          "eastM": 0,
+          "northM": 0
+        },
+        "radiusM": 3000
+      }
+    },
+    {
+      "id": "arctic-bering",
+      "name": "ベーリング海",
+      "objective": "指定の位置へ浮上する",
+      "goal": {
+        "kind": "surfacing_point",
+        "center": {
+          "eastM": 500,
+          "northM": -800
+        },
+        "radiusM": 200
+      }
+    }
+  ]
+}

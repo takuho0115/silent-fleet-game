@@ -1,0 +1,18 @@
+# Node
+node_modules
+dist
+/build
+web/pkg
+web/wasm/webgpu/
+web/wasm/webgl2/
+
+# スクリーンショット（動作確認用）
+.shots
+
+# 環境変数ファイル
+.env
+.env.*
+!.env.example
+
+# Rust
+/target

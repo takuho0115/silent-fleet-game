@@ -1,0 +1,7 @@
+{
+  "type": "mission_state",
+  "state": "paused",
+  "areaId": "okinawa",
+  "trigger": "pause_requested",
+  "elapsedSeconds": -5
+}

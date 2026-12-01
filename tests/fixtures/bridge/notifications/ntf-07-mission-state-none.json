@@ -1,0 +1,7 @@
+{
+  "type": "mission_state",
+  "state": null,
+  "areaId": null,
+  "trigger": "return_to_selection",
+  "elapsedSeconds": 0
+}

@@ -1,0 +1,7 @@
+{
+  "type": "crew",
+  "role": "xo",
+  "kind": "speed_capped",
+  "text": "静粛航行中のため、速力は 5 ノットに制限します",
+  "elapsedSeconds": 95.4
+}
