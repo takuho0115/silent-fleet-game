@@ -2,58 +2,12 @@
 
 use bevy::prelude::*;
 
-use crate::ocean::LayerStrength as ThermoclineStrength;
 use crate::units::{
-    Bearing, Depth, Distance, Finite, Heading, NoiseLevel, OutOfBounds, OutOfUnit, Position, Speed,
+    Bearing, Depth, Distance, EchoReturn, Heading, LayerStrength, MaskerRole, Masking, NoiseLevel,
+    Position, Speed,
 };
 
-/// 聞き手での音の大きさ。0 以上 1 以下。
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct SignalLevel(f32); // primitive-ok: 型定義に SignalLevel の型が無い
-
-impl SignalLevel {
-    pub fn new(raw: Finite) -> Result<SignalLevel, OutOfUnit> {
-        if (0.0..=1.0).contains(&raw.get()) { Ok(SignalLevel(raw.get())) } else { Err(OutOfUnit) }
-    }
-
-    /// 0〜1 の外は端に丸める。
-    pub fn saturating(raw: Finite) -> SignalLevel {
-        SignalLevel(raw.get().clamp(0.0, 1.0))
-    }
-
-    pub fn get(self) -> f32 { // primitive-ok: 型定義に SignalLevel の型が無い
-        self.0
-    }
-}
-
-/// 探知に要る大きさ。0 より大きく 1 以下。
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct DetectionThreshold(f32); // primitive-ok: 型定義に DetectionThreshold の型が無い
-
-impl DetectionThreshold {
-    /// 下は 0 を含まない最小の値、上は 1 に丸める。
-    pub fn saturating(raw: Finite) -> DetectionThreshold {
-        DetectionThreshold(raw.get().clamp(f32::MIN_POSITIVE, 1.0))
-    }
-
-    pub fn get(self) -> f32 { // primitive-ok: 型定義に DetectionThreshold の型が無い
-        self.0
-    }
-}
-
-/// 後方の死角の半角（度）。0 より大きく 90 以下。
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct BaffleHalfAngle(f32); // primitive-ok: 型定義に BaffleHalfAngle の型が無い
-
-impl BaffleHalfAngle {
-    pub fn new(raw: Finite) -> Result<BaffleHalfAngle, OutOfBounds> {
-        if raw.get() > 0.0 && raw.get() <= 90.0 { Ok(BaffleHalfAngle(raw.get())) } else { Err(OutOfBounds) }
-    }
-
-    pub fn get(self) -> f32 { // primitive-ok: 型定義に BaffleHalfAngle の型が無い
-        self.0
-    }
-}
+pub use crate::units::{BaffleHalfAngle, DetectionThreshold, SignalLevel};
 
 /// 音の種別（要件 9.2 の 13）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,16 +23,27 @@ pub enum SourceKind {
 
 impl SourceKind {
     /// 音響カモフラージュの陰になれる音源（AC-049）。
-    pub fn is_masker(self) -> bool {
-        matches!(self, SourceKind::MerchantShip | SourceKind::Iceberg)
+    pub fn masker_role(self) -> MaskerRole {
+        if matches!(self, SourceKind::MerchantShip | SourceKind::Iceberg) {
+            MaskerRole::Masker
+        } else {
+            MaskerRole::NonMasker
+        }
     }
 
     /// アクティブソナーの反響を返す種別（AC-043）。
-    pub fn returns_echo(self) -> bool {
-        matches!(
+    pub fn returns_echo(self) -> EchoReturn {
+        if matches!(
             self,
-            SourceKind::Submarine | SourceKind::SurfaceShip | SourceKind::MerchantShip | SourceKind::Iceberg
-        )
+            SourceKind::Submarine
+                | SourceKind::SurfaceShip
+                | SourceKind::MerchantShip
+                | SourceKind::Iceberg
+        ) {
+            EchoReturn::Returns
+        } else {
+            EchoReturn::Silent
+        }
     }
 }
 
@@ -124,12 +89,6 @@ pub enum BaffleRelation {
     Inside,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MaskingRelation {
-    NotMasked,
-    Masked,
-}
-
 /// 判定の内訳（F-02 の出力）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DetectionBreakdown {
@@ -138,7 +97,7 @@ pub struct DetectionBreakdown {
     pub required: DetectionThreshold,
     pub layer: LayerRelation,
     pub baffle: BaffleRelation,
-    pub masking: MaskingRelation,
+    pub masking: Masking,
 }
 
 /// 後方の死角。聞き手の真後ろから左右に半角ずつ、最大距離まで。
@@ -150,7 +109,10 @@ pub struct RearBaffle {
 
 impl RearBaffle {
     pub fn new(half_angle: BaffleHalfAngle, max_distance: Distance) -> RearBaffle {
-        RearBaffle { half_angle, max_distance }
+        RearBaffle {
+            half_angle,
+            max_distance,
+        }
     }
 }
 
@@ -164,8 +126,18 @@ pub struct Listener {
 }
 
 impl Listener {
-    pub fn new(preset: ListenerPreset, position: Position, heading: Heading, rear: Option<RearBaffle>) -> Listener {
-        Listener { preset, position, heading, rear }
+    pub fn new(
+        preset: ListenerPreset,
+        position: Position,
+        heading: Heading,
+        rear: Option<RearBaffle>,
+    ) -> Listener {
+        Listener {
+            preset,
+            position,
+            heading,
+            rear,
+        }
     }
 
     pub fn preset(&self) -> ListenerPreset {
@@ -183,7 +155,11 @@ pub struct SoundSource {
 
 impl SoundSource {
     pub fn new(kind: SourceKind, position: Position, noise: NoiseLevel) -> SoundSource {
-        SoundSource { kind, position, noise }
+        SoundSource {
+            kind,
+            position,
+            noise,
+        }
     }
 
     pub fn kind(&self) -> SourceKind {
@@ -203,11 +179,11 @@ impl SoundSource {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Thermocline {
     depth: Depth,
-    strength: ThermoclineStrength,
+    strength: LayerStrength,
 }
 
 impl Thermocline {
-    pub fn new(depth: Depth, strength: ThermoclineStrength) -> Thermocline {
+    pub fn new(depth: Depth, strength: LayerStrength) -> Thermocline {
         Thermocline { depth, strength }
     }
 
@@ -215,7 +191,7 @@ impl Thermocline {
         self.depth
     }
 
-    pub fn strength(self) -> ThermoclineStrength {
+    pub fn strength(self) -> LayerStrength {
         self.strength
     }
 }
@@ -242,8 +218,16 @@ pub struct Environment {
 }
 
 impl Environment {
-    pub fn new(thermocline: Option<Thermocline>, maskers: Vec<Masker>, previous: DetectionState) -> Environment {
-        Environment { thermocline, maskers, previous }
+    pub fn new(
+        thermocline: Option<Thermocline>,
+        maskers: Vec<Masker>,
+        previous: DetectionState,
+    ) -> Environment {
+        Environment {
+            thermocline,
+            maskers,
+            previous,
+        }
     }
 }
 
@@ -269,10 +253,29 @@ pub struct EchoCandidate {
 /// S-01 が出す出来事。距離は載せない（RL-03）。
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub enum DetectionEvent {
-    SourceDetected { listener: Entity, source: Entity, bearing: Bearing },
-    SourceLost { listener: Entity, source: Entity },
-    SourceEnteredBaffle { listener: Entity, source: Entity },
-    SourceLeftBaffle { listener: Entity, source: Entity },
-    SourceMasked { listener: Entity, source: Entity },
-    SourceUnmasked { listener: Entity, source: Entity },
+    SourceDetected {
+        listener: Entity,
+        source: Entity,
+        bearing: Bearing,
+    },
+    SourceLost {
+        listener: Entity,
+        source: Entity,
+    },
+    SourceEnteredBaffle {
+        listener: Entity,
+        source: Entity,
+    },
+    SourceLeftBaffle {
+        listener: Entity,
+        source: Entity,
+    },
+    SourceMasked {
+        listener: Entity,
+        source: Entity,
+    },
+    SourceUnmasked {
+        listener: Entity,
+        source: Entity,
+    },
 }

@@ -16,13 +16,17 @@ use bevy::log::warn;
 use bevy::prelude::*;
 
 use crate::scenario::{self, AreaDefinition};
+use crate::situation::EnemyShip;
 use crate::situation::{FrameFacts, Situation, SituationEvent, TacticSet};
 use crate::submarine::{OwnShip, OwnShipEvent, OwnShipState};
 use crate::terrain::Seabed;
-use crate::situation::EnemyShip;
-use crate::units::{AreaId, FrameDeltaSeconds, HorizontalPosition, MissionClock, Position};
+use crate::units::{
+    Acceptance, Achievement, AreaId, Finite, FrameDeltaSeconds, HorizontalPosition, MissionClock,
+    Position, Presence, Seconds, StartFrame, WireName,
+};
 use crate::weapons::{HitEntity, WeaponsEvent};
 
+pub use crate::units::MissionElapsed;
 pub use judge::{Goal, IceQuery};
 pub use parts::{CoreParts, MissionParts, PartKind, PrepareOutcome};
 
@@ -30,27 +34,6 @@ pub use parts::{CoreParts, MissionParts, PartKind, PrepareOutcome};
 /// C-01 の型定義に無いため、C-11 に置く。
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissionOwned;
-
-/// 所要時間。進行中の間に進んだ時間の合計。一時停止中・待機中は進まない。
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Default)]
-pub struct MissionElapsed(f64); // primitive-ok: 型定義に MissionElapsed の型が無い（設計 3.1 が C-11 の型とする）
-
-impl MissionElapsed {
-    pub const ZERO: MissionElapsed = MissionElapsed(0.0);
-
-    /// 負と有限でない値は 0 にする。
-    pub fn from_secs(raw: f64) -> MissionElapsed { // primitive-ok: 生成関数の入力
-        if raw.is_finite() && raw > 0.0 { MissionElapsed(raw) } else { MissionElapsed::ZERO }
-    }
-
-    pub fn as_secs(self) -> f64 { // primitive-ok: 型定義に MissionElapsed の型が無い
-        self.0
-    }
-
-    fn advanced_by(self, delta: FrameDeltaSeconds) -> MissionElapsed {
-        MissionElapsed(self.0 + f64::from(delta.get()))
-    }
-}
 
 /// 一時停止の契機。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,9 +60,17 @@ pub enum MissionOutcome {
 /// 任務の状態。「任務が無い」は `Option<MissionState>` の「なし」で表す。
 #[derive(Debug, Clone, PartialEq)]
 pub enum MissionState {
-    Running { area: AreaId },
-    Paused { area: AreaId, trigger: PauseTrigger },
-    Ended { area: AreaId, outcome: MissionOutcome },
+    Running {
+        area: AreaId,
+    },
+    Paused {
+        area: AreaId,
+        trigger: PauseTrigger,
+    },
+    Ended {
+        area: AreaId,
+        outcome: MissionOutcome,
+    },
 }
 
 impl MissionState {
@@ -144,15 +135,20 @@ impl MissionRequest {
 }
 
 /// 状態ごとの受け付け可否の表（2.1）。対応表はここ 1 か所に持つ。
-fn accepts(kind: RequestKind, state: Option<&MissionState>) -> bool { // primitive-ok: 真偽の判定結果
-    matches!(
+fn accepts(kind: RequestKind, state: Option<&MissionState>) -> Acceptance {
+    let accepted = matches!(
         (kind, state),
         (RequestKind::Sortie, None)
             | (RequestKind::Retry, Some(MissionState::Ended { .. }))
             | (RequestKind::ReturnToSelection, Some(_))
             | (RequestKind::Pause, Some(MissionState::Running { .. }))
             | (RequestKind::Resume, Some(MissionState::Paused { .. }))
-    )
+    );
+    if accepted {
+        Acceptance::Accepted
+    } else {
+        Acceptance::Refused
+    }
 }
 
 /// 「任務の状態が変わった」（NTF-07 の元）。
@@ -190,11 +186,11 @@ pub enum MissionEvent {
 }
 
 impl MissionEvent {
-    pub fn kind_name(&self) -> &'static str { // primitive-ok: 試験と記録用の名前
+    pub fn kind_name(&self) -> WireName {
         match self {
-            MissionEvent::StateChanged(_) => "mission_state_changed",
-            MissionEvent::ResultFixed(_) => "mission_result_fixed",
-            MissionEvent::Rejected(_) => "request_rejected",
+            MissionEvent::StateChanged(_) => WireName::new_static("mission_state_changed"),
+            MissionEvent::ResultFixed(_) => WireName::new_static("mission_result_fixed"),
+            MissionEvent::Rejected(_) => WireName::new_static("request_rejected"),
         }
     }
 }
@@ -220,10 +216,10 @@ pub enum DevLogCode {
     Se11,
 }
 
-impl DevLogCode {
-    pub fn code(self) -> &'static str { // primitive-ok: 記録の見出し
+impl std::fmt::Display for DevLogCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DevLogCode::Se11 => "SE-11",
+            DevLogCode::Se11 => write!(f, "SE-11"),
         }
     }
 }
@@ -241,7 +237,7 @@ impl DevLog {
 }
 
 fn log_dev(world: &mut World, code: DevLogCode) {
-    warn!("mission: {}", code.code());
+    warn!("mission: {code}");
     if !world.contains_resource::<DevLog>() {
         world.insert_resource(DevLog::default());
     }
@@ -258,11 +254,20 @@ fn own_position(world: &World) -> Option<Position> {
 
 /// 喪失の原因。表の上から（魚雷、海底、敵艦）の優先順位で選ぶ。
 fn loss_cause(world: &World, facts: &FrameFacts<'_>) -> Option<FailureCause> {
-    let torpedo: bool = facts // primitive-ok: 真偽の判定結果
-        .weapons
-        .iter()
-        .any(|event| matches!(event, WeaponsEvent::Hit { hit: HitEntity::OwnShip, .. }));
-    if torpedo {
+    let torpedo: Presence = if facts.weapons.iter().any(|event| {
+        matches!(
+            event,
+            WeaponsEvent::Hit {
+                hit: HitEntity::OwnShip,
+                ..
+            }
+        )
+    }) {
+        Presence::Present
+    } else {
+        Presence::Absent
+    };
+    if torpedo == Presence::Present {
         return Some(FailureCause::EnemyTorpedo);
     }
     let contacts = || {
@@ -289,7 +294,7 @@ pub struct Mission {
     goal: Option<Goal>,
     previous_position: Option<HorizontalPosition>,
     /// 出撃・再挑戦を受けたフレームの F2 は「止まっている」にする（3.5）。
-    fresh_start: bool, // primitive-ok: 真偽の判定結果
+    fresh_start: StartFrame,
 }
 
 impl Default for Mission {
@@ -306,7 +311,7 @@ impl Mission {
             situation: Situation::new(),
             goal: None,
             previous_position: None,
-            fresh_start: false,
+            fresh_start: StartFrame::Continuing,
         }
     }
 
@@ -344,18 +349,27 @@ impl Mission {
     }
 
     fn reject(request: RequestKind, reason: MissionRejectReason, out: &mut Emitted) {
-        out.mission.push(MissionEvent::Rejected(MissionRejected { request, reason }));
+        out.mission
+            .push(MissionEvent::Rejected(MissionRejected { request, reason }));
     }
 
-    fn apply(&mut self, world: &mut World, parts: &mut dyn MissionParts, request: MissionRequest, out: &mut Emitted) {
+    fn apply(
+        &mut self,
+        world: &mut World,
+        parts: &mut dyn MissionParts,
+        request: MissionRequest,
+        out: &mut Emitted,
+    ) {
         let kind: RequestKind = request.kind();
-        if !accepts(kind, self.state.as_ref()) {
+        if accepts(kind, self.state.as_ref()) == Acceptance::Refused {
             Mission::reject(kind, MissionRejectReason::InvalidState, out);
             return;
         }
         match request {
             MissionRequest::Sortie(area) => match scenario::lookup(&area) {
-                Some(definition) => self.start(world, parts, definition, TransitionCause::Sortie, out),
+                Some(definition) => {
+                    self.start(world, parts, definition, TransitionCause::Sortie, out)
+                }
                 None => Mission::reject(kind, MissionRejectReason::UnknownArea, out),
             },
             MissionRequest::Retry => {
@@ -363,7 +377,9 @@ impl Mission {
                     return;
                 };
                 match scenario::lookup(&area) {
-                    Some(definition) => self.start(world, parts, definition, TransitionCause::Retry, out),
+                    Some(definition) => {
+                        self.start(world, parts, definition, TransitionCause::Retry, out)
+                    }
                     None => Mission::reject(kind, MissionRejectReason::UnknownArea, out),
                 }
             }
@@ -372,13 +388,14 @@ impl Mission {
                 let elapsed: MissionElapsed = self.elapsed;
                 self.teardown_world(world, parts);
                 self.clear_progress();
-                out.mission.push(MissionEvent::StateChanged(MissionStateChanged {
-                    from: before,
-                    to: None,
-                    area: None,
-                    cause: TransitionCause::ReturnToSelect,
-                    elapsed,
-                }));
+                out.mission
+                    .push(MissionEvent::StateChanged(MissionStateChanged {
+                        from: before,
+                        to: None,
+                        area: None,
+                        cause: TransitionCause::ReturnToSelect,
+                        elapsed,
+                    }));
             }
             MissionRequest::Pause(trigger) => {
                 if let Some(MissionState::Running { area }) = self.state.clone() {
@@ -388,7 +405,11 @@ impl Mission {
             }
             MissionRequest::Resume => {
                 if let Some(MissionState::Paused { area, .. }) = self.state.clone() {
-                    self.change_state(MissionState::Running { area }, TransitionCause::Resumed, out);
+                    self.change_state(
+                        MissionState::Running { area },
+                        TransitionCause::Resumed,
+                        out,
+                    );
                 }
             }
         }
@@ -396,20 +417,21 @@ impl Mission {
 
     fn change_state(&mut self, to: MissionState, cause: TransitionCause, out: &mut Emitted) {
         let from: Option<MissionState> = self.state.replace(to.clone());
-        out.mission.push(MissionEvent::StateChanged(MissionStateChanged {
-            from,
-            area: Some(to.area().clone()),
-            to: Some(to),
-            cause,
-            elapsed: self.elapsed,
-        }));
+        out.mission
+            .push(MissionEvent::StateChanged(MissionStateChanged {
+                from,
+                area: Some(to.area().clone()),
+                to: Some(to),
+                cause,
+                elapsed: self.elapsed,
+            }));
     }
 
     fn clear_progress(&mut self) {
         self.elapsed = MissionElapsed::ZERO;
         self.goal = None;
         self.previous_position = None;
-        self.fresh_start = false;
+        self.fresh_start = StartFrame::Continuing;
     }
 
     // ---- 準備と片付け（3.4） ----------------------------------------------------------------
@@ -420,7 +442,11 @@ impl Mission {
         for part in parts::CLEANUP_ORDER {
             parts.cleanup_part(world, part);
         }
-        let leftovers: Vec<Entity> = world.iter_entities().filter(|e| e.contains::<MissionOwned>()).map(|e| e.id()).collect();
+        let leftovers: Vec<Entity> = world
+            .iter_entities()
+            .filter(|e| e.contains::<MissionOwned>())
+            .map(|e| e.id())
+            .collect();
         if !leftovers.is_empty() {
             for entity in leftovers {
                 world.despawn(entity);
@@ -443,7 +469,10 @@ impl Mission {
         let area: AreaId = definition.id().clone();
 
         // 資源も実体として存在するので、印を付ける対象から外す。
-        let existing: HashSet<Entity> = world.query_filtered::<Entity, Without<IsResource>>().iter(world).collect();
+        let existing: HashSet<Entity> = world
+            .query_filtered::<Entity, Without<IsResource>>()
+            .iter(world)
+            .collect();
         for part in parts::PREPARE_ORDER {
             if parts.prepare_part(world, part, &area) == PrepareOutcome::Skipped {
                 log_dev(world, DevLogCode::Se11);
@@ -462,26 +491,29 @@ impl Mission {
         let start: HorizontalPosition = definition.own_start().position();
         self.goal = Some(Goal::from_figure(definition.achievement_figure(), start));
         self.previous_position = Some(own_position(world).map_or(start, |p| p.horizontal()));
-        self.fresh_start = true;
+        self.fresh_start = StartFrame::Fresh;
         let to: MissionState = MissionState::Running { area: area.clone() };
         self.state = Some(to.clone());
-        out.mission.push(MissionEvent::StateChanged(MissionStateChanged {
-            from,
-            to: Some(to),
-            area: Some(area),
-            cause,
-            elapsed: MissionElapsed::ZERO,
-        }));
+        out.mission
+            .push(MissionEvent::StateChanged(MissionStateChanged {
+                from,
+                to: Some(to),
+                area: Some(area),
+                cause,
+                elapsed: MissionElapsed::ZERO,
+            }));
     }
 
     // ---- F2: 任務の時計 ---------------------------------------------------------------------
 
     /// 進行中のときだけ「進む」にして、進んだ時間を所要時間に足す。出撃・再挑戦を受けたフレームは止める。
     pub fn decide_clock(&mut self, delta: FrameDeltaSeconds) -> MissionClock {
-        let fresh: bool = std::mem::take(&mut self.fresh_start); // primitive-ok: 真偽の判定結果
+        let fresh: StartFrame = std::mem::replace(&mut self.fresh_start, StartFrame::Continuing);
         match self.state {
-            Some(MissionState::Running { .. }) if !fresh => {
-                self.elapsed = self.elapsed.advanced_by(delta);
+            Some(MissionState::Running { .. }) if fresh == StartFrame::Continuing => {
+                self.elapsed = self
+                    .elapsed
+                    .advance(Seconds::saturating(Finite::or_zero(delta.get())));
                 MissionClock::Running(delta)
             }
             _ => MissionClock::Stopped,
@@ -492,7 +524,12 @@ impl Mission {
 
     /// F3 のあとに呼ぶ。C-10 の集計（F4）を先に行い、喪失、達成の順に判定する（F5）。
     /// `ice` は C-03 の氷盤の下面の深度の照会。海洋環境が無いときは「なし」を渡し、浮上位置の判定を飛ばす。
-    pub fn finish_frame(&mut self, world: &mut World, facts: &FrameFacts<'_>, ice: Option<&IceQuery<'_>>) -> Emitted {
+    pub fn finish_frame(
+        &mut self,
+        world: &mut World,
+        facts: &FrameFacts<'_>,
+        ice: Option<&IceQuery<'_>>,
+    ) -> Emitted {
         let mut out: Emitted = Emitted::default();
         let Some(MissionState::Running { area }) = self.state.clone() else {
             return out;
@@ -506,11 +543,16 @@ impl Mission {
         let outcome: Option<MissionOutcome> = match loss_cause(world, facts) {
             Some(cause) => Some(MissionOutcome::Failure { cause }),
             None => {
-                let previous: HorizontalPosition = self.previous_position.unwrap_or_else(|| position.horizontal());
-                let achieved: bool = self // primitive-ok: 真偽の判定結果
-                    .goal
-                    .is_some_and(|goal| goal.achieved(previous, position, ice));
-                achieved.then_some(MissionOutcome::Success)
+                let previous: HorizontalPosition = self
+                    .previous_position
+                    .unwrap_or_else(|| position.horizontal());
+                let achieved: Achievement = self.goal.map_or(Achievement::NotYet, |goal| {
+                    goal.achieved(previous, position, ice)
+                });
+                match achieved {
+                    Achievement::Achieved => Some(MissionOutcome::Success),
+                    Achievement::NotYet => None,
+                }
             }
         };
         self.previous_position = Some(position.horizontal());
@@ -522,8 +564,11 @@ impl Mission {
 
     /// 結果の確定。所要時間を固定し、使った戦術を載せ、結果を先に、状態の変化を後に出す。
     fn fix(&mut self, area: AreaId, outcome: MissionOutcome, out: &mut Emitted) {
-        let result: MissionResult =
-            MissionResult { outcome, elapsed: self.elapsed, tactics: self.situation.tactics() };
+        let result: MissionResult = MissionResult {
+            outcome,
+            elapsed: self.elapsed,
+            tactics: self.situation.tactics(),
+        };
         out.mission.push(MissionEvent::ResultFixed(result));
         let cause: TransitionCause = match outcome {
             MissionOutcome::Success => TransitionCause::Achieved,

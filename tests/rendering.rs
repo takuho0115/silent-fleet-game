@@ -14,7 +14,7 @@ use silent_fleet::submarine::model::{
 };
 use silent_fleet::units::{
     BladeCount, BladeSkew, Depth, Distance, Finite, FogVisibility, FrameDeltaSeconds, HullDiameter,
-    HullLength, Speed, Trim,
+    HullLength, Radians, SignedMetres, Speed, Trim, UnitFraction,
 };
 
 const EPS: f32 = 1e-4;
@@ -37,6 +37,18 @@ fn fin(v: f32) -> Finite {
 
 fn fds(v: f32) -> FrameDeltaSeconds {
     FrameDeltaSeconds::new(fin32(v)).expect("テスト用の時間は 0〜1")
+}
+
+fn sm(v: f32) -> SignedMetres {
+    SignedMetres::from_finite(fin32(v))
+}
+
+fn uf(v: f32) -> UnitFraction {
+    UnitFraction::from_raw_clamped(v)
+}
+
+fn deg(v: f32) -> Radians {
+    Radians::from_degrees(fin32(v))
 }
 
 fn spd(v: f32) -> Speed {
@@ -69,9 +81,9 @@ fn blade_skew(deg: f32) -> BladeSkew {
 #[test]
 fn transmittance_is_one_at_zero_distance() {
     let t = transmittance(dist(0.0), d(0.0));
-    assert!((t.red - 1.0).abs() < EPS);
-    assert!((t.green - 1.0).abs() < EPS);
-    assert!((t.blue - 1.0).abs() < EPS);
+    assert!((t.red.get() - 1.0).abs() < EPS);
+    assert!((t.green.get() - 1.0).abs() < EPS);
+    assert!((t.blue.get() - 1.0).abs() < EPS);
 }
 
 // AC-071 霧: 同じ距離では赤から先に吸収され、青が最後に残る（水の光学の順序）
@@ -89,16 +101,16 @@ fn green_transmittance_is_five_percent_at_default_visibility() {
     let vis = FogVisibility::from_raw_clamped(800.0);
     let t = transmittance(vis.as_distance(), d(0.0));
     // 海面付近は消散が 1.6 倍のため、視程の定義は消散係数の比で確かめる（判断を委ねる: 海面の補正をどう数えるか）
-    assert!(t.green < 0.05 * 1.6 && t.green > 0.0);
+    assert!(t.green.get() < 0.05 * 1.6 && t.green.get() > 0.0);
 }
 
 // 設計 3.1.2: 消散係数の比は赤：緑：青 = 1/110 : 1/267 : 1/650
 #[test]
 fn extinction_ratio_matches_design_constants() {
     let w = water_state(d(300.0));
-    let r = w.extinction.red;
-    let g = w.extinction.green;
-    let b = w.extinction.blue;
+    let r: f32 = w.extinction.red.get();
+    let g: f32 = w.extinction.green.get();
+    let b: f32 = w.extinction.blue.get();
     assert!((g / r - 110.0 / 267.0).abs() < 1e-3);
     assert!((b / r - 110.0 / 650.0).abs() < 1e-3);
 }
@@ -109,16 +121,19 @@ fn extinction_ratio_matches_design_constants() {
 // 設計 3.1.2: 浅いほど濁る。海面付近の消散は 1.6 倍（視程約 500 m）
 #[test]
 fn surface_extinction_is_1_6_times_deeper_water() {
-    let surface = water_state(d(0.0)).extinction.green;
-    let deep = water_state(d(300.0)).extinction.green;
-    assert!((surface / deep - 1.6).abs() < 0.05, "判断を委ねる: 1.6 倍の基準深度");
+    let surface: f32 = water_state(d(0.0)).extinction.green.get();
+    let deep: f32 = water_state(d(300.0)).extinction.green.get();
+    assert!(
+        (surface / deep - 1.6).abs() < 0.05,
+        "判断を委ねる: 1.6 倍の基準深度"
+    );
 }
 
 // 設計 3.1.2: 完全な闇にしない。深度 600 m でも環境光に下限がある
 #[test]
 fn ambient_light_never_reaches_zero_at_600_m() {
     let w = water_state(d(600.0));
-    assert!(w.ambient_brightness > 0.0);
+    assert!(w.ambient_brightness.get() > 0.0);
 }
 
 // 設計 3.1.2: 色と光の値は深度の連続関数（段差を作らない）
@@ -129,8 +144,14 @@ fn water_state_is_continuous_over_depth() {
     let mut m = 0.01_f32;
     while m <= 600.0 {
         let cur = water_state(d(m));
-        assert!((cur.extinction.red - prev.extinction.red).abs() < 1e-2, "深度 {m} m で段差");
-        assert!((cur.ambient_brightness - prev.ambient_brightness).abs() < 1e-2, "深度 {m} m で段差");
+        assert!(
+            (cur.extinction.red.get() - prev.extinction.red.get()).abs() < 1e-2,
+            "深度 {m} m で段差"
+        );
+        assert!(
+            (cur.ambient_brightness.get() - prev.ambient_brightness.get()).abs() < 1e-2,
+            "深度 {m} m で段差"
+        );
         prev = cur;
         m += 0.01;
     }
@@ -215,8 +236,11 @@ fn optical_strengths_stay_in_unit_interval() {
 #[test]
 fn hull_profile_ends() {
     let p = hull_profile(hull_length(110.0), hull_diameter(10.5)).unwrap();
-    assert!(p.radius_at(0.0).abs() < 1e-3, "艦首の先端は 0");
-    assert!((p.radius_at(110.0) - 0.6).abs() < 1e-3, "艦尾端は r_end = 0.6 m");
+    assert!(p.radius_at(sm(0.0)).get().abs() < 1e-3, "艦首の先端は 0");
+    assert!(
+        (p.radius_at(sm(110.0)).get() - 0.6).abs() < 1e-3,
+        "艦尾端は r_end = 0.6 m"
+    );
 }
 
 // AC-073 船体: 平行部（16〜62 m）は最大半径 R = 5.25 m で一定。境界の 16 m と 62 m もちょうど R
@@ -224,7 +248,7 @@ fn hull_profile_ends() {
 fn hull_profile_parallel_section_is_max_radius() {
     let p = hull_profile(hull_length(110.0), hull_diameter(10.5)).unwrap();
     for x in [16.0_f32, 30.0, 62.0] {
-        assert!((p.radius_at(x) - 5.25).abs() < 1e-3, "x={x} m");
+        assert!((p.radius_at(sm(x)).get() - 5.25).abs() < 1e-3, "x={x} m");
     }
 }
 
@@ -233,9 +257,9 @@ fn hull_profile_parallel_section_is_max_radius() {
 fn hull_profile_slope_is_continuous_at_joins() {
     let p = hull_profile(hull_length(110.0), hull_diameter(10.5)).unwrap();
     for join in [16.0_f32, 62.0] {
-        let h = 1e-2;
-        let left = (p.radius_at(join) - p.radius_at(join - h)) / h;
-        let right = (p.radius_at(join + h) - p.radius_at(join)) / h;
+        let h: f32 = 1e-2;
+        let left = (p.radius_at(sm(join)).get() - p.radius_at(sm(join - h)).get()) / h;
+        let right = (p.radius_at(sm(join + h)).get() - p.radius_at(sm(join)).get()) / h;
         assert!((left - right).abs() < 0.05, "x={join} m で傾きが折れている");
     }
 }
@@ -255,8 +279,8 @@ fn hull_dimensions_clamp_to_design_range() {
 #[test]
 fn hull_profile_has_design_resolution() {
     let p = hull_profile(hull_length(110.0), hull_diameter(10.5)).unwrap();
-    assert_eq!(p.axial_samples(), 220);
-    assert_eq!(p.circumferential_segments(), 96);
+    assert_eq!(p.axial_samples().get(), 220);
+    assert_eq!(p.circumferential_segments().get(), 96);
 }
 
 // ---------------------------------------------------------------------------
@@ -266,19 +290,23 @@ fn hull_profile_has_design_resolution() {
 // AC-073 X 舵: 4 枚が 45°・135°・225°・315° に並ぶ（上から見て X 字）
 #[test]
 fn fins_sit_at_x_angles() {
-    let fins = fin_planform(12.0, 4.0, 55.0).unwrap();
-    let mut angles: Vec<f32> = fins.iter().map(|f| f.angle_deg).collect();
+    let fins = fin_planform(dist(12.0), dist(4.0), deg(55.0)).unwrap();
+    let mut angles: Vec<f32> = fins.iter().map(|f| f.angle.get().to_degrees()).collect();
     angles.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    assert_eq!(angles, vec![45.0, 135.0, 225.0, 315.0]);
+    // 角度は度ではなくラジアンで持つため、度へ戻した値は 1e-5 程度の丸めの差が出る。
+    assert_eq!(angles.len(), 4);
+    for (got, want) in angles.iter().zip([45.0_f32, 135.0, 225.0, 315.0]) {
+        assert!((got - want).abs() < 1e-3, "{got} と {want}");
+    }
 }
 
 // AC-073 X 舵: 先端の半径は 5.3 m、比 FinTipRatio は 0.95〜1.05（先端が最大径の外にはみ出しすぎない）
 #[test]
 fn fin_tip_ratio_within_bounds() {
-    let fins = fin_planform(12.0, 4.0, 55.0).unwrap();
+    let fins = fin_planform(dist(12.0), dist(4.0), deg(55.0)).unwrap();
     for f in &fins {
-        assert!((f.tip_radius - 5.3).abs() < 1e-3);
-        let ratio = f.tip_radius / 5.25;
+        assert!((f.tip_radius.get() - 5.3).abs() < 1e-3);
+        let ratio = f.tip_radius.get() / 5.25;
         assert!((0.95..=1.05).contains(&ratio));
     }
 }
@@ -286,7 +314,7 @@ fn fin_tip_ratio_within_bounds() {
 // 設計 3.3.4(2): 4 枚はすべて同じ形で、先端どうしの距離が 0 より大きい（交わらない）
 #[test]
 fn fin_tips_do_not_intersect() {
-    let fins = fin_planform(12.0, 4.0, 55.0).unwrap();
+    let fins = fin_planform(dist(12.0), dist(4.0), deg(55.0)).unwrap();
     for i in 0..fins.len() {
         for j in (i + 1)..fins.len() {
             let dist = (fins[i].tip_point() - fins[j].tip_point()).length();
@@ -298,20 +326,20 @@ fn fin_tips_do_not_intersect() {
 // 設計 3.3.4(2): 台形（付け根の弦 12 m、先端の弦 4 m）と前縁後退角 55°
 #[test]
 fn fin_planform_dimensions() {
-    let f = &fin_planform(12.0, 4.0, 55.0).unwrap()[0];
-    assert!((f.root_chord - 12.0).abs() < EPS);
-    assert!((f.tip_chord - 4.0).abs() < EPS);
-    assert!((f.sweep_deg - 55.0).abs() < EPS);
-    assert!((f.tip_leading_x - 96.8).abs() < 1e-3);
-    assert!((f.tip_trailing_x - 100.8).abs() < 1e-3);
+    let f = &fin_planform(dist(12.0), dist(4.0), deg(55.0)).unwrap()[0];
+    assert!((f.root_chord.get() - 12.0).abs() < EPS);
+    assert!((f.tip_chord.get() - 4.0).abs() < EPS);
+    assert!((f.sweep.get() - 55.0_f32.to_radians()).abs() < EPS);
+    assert!((f.tip_leading_x.get() - 96.8).abs() < 1e-3);
+    assert!((f.tip_trailing_x.get() - 100.8).abs() < 1e-3);
 }
 
 // 設計 3.3.4(2): 厚み比は付け根 10%、先端 8%（境界の両端）
 #[test]
 fn fin_thickness_ratio_root_and_tip() {
-    let f = &fin_planform(12.0, 4.0, 55.0).unwrap()[0];
-    assert!((f.thickness_root - 0.10).abs() < EPS);
-    assert!((f.thickness_tip - 0.08).abs() < EPS);
+    let f = &fin_planform(dist(12.0), dist(4.0), deg(55.0)).unwrap()[0];
+    assert!((f.thickness_root.get() - 0.10).abs() < EPS);
+    assert!((f.thickness_tip.get() - 0.08).abs() < EPS);
 }
 
 // 異常系: 舵の先端比が 1.05 を超える寸法は拒否する（InvalidGeometry の元）
@@ -356,39 +384,42 @@ fn blade_skew_range_boundaries() {
 #[test]
 fn blade_skew_grows_toward_tip() {
     let s = propeller_blade_sections(blade_count(7), blade_skew(45.0)).unwrap();
-    assert!(s.skew_deg_at(0.0).abs() < EPS, "付け根");
-    assert!((s.skew_deg_at(1.0) - 45.0).abs() < 1e-3, "翼端");
+    assert!(s.skew_at(uf(0.0)).get().abs() < EPS, "付け根");
+    assert!(
+        (s.skew_at(uf(1.0)).get() - 45.0_f32.to_radians()).abs() < 1e-5,
+        "翼端"
+    );
 }
 
 // 設計 3.3.4(3): 半径 r/R = 0.2〜1.0 の分布の表の値（弦長・ピッチ・厚み）の入口と出口
 #[test]
 fn blade_distribution_matches_table_at_ends() {
     let s = propeller_blade_sections(blade_count(7), blade_skew(45.0)).unwrap();
-    let root = s.at_radius_ratio(0.2);
-    assert!((root.chord_over_dp - 0.17).abs() < EPS);
-    assert!((root.pitch_over_dp - 0.90).abs() < EPS);
-    let tip = s.at_radius_ratio(1.0);
-    assert!((tip.chord_over_dp - 0.07).abs() < EPS);
-    assert!((tip.thickness_over_dp - 0.002).abs() < EPS);
+    let root = s.at_radius_ratio(uf(0.2));
+    assert!((root.chord_over_dp.get() - 0.17).abs() < EPS);
+    assert!((root.pitch_over_dp.get() - 0.90).abs() < EPS);
+    let tip = s.at_radius_ratio(uf(1.0));
+    assert!((tip.chord_over_dp.get() - 0.07).abs() < EPS);
+    assert!((tip.thickness_over_dp.get() - 0.002).abs() < EPS);
 }
 
 // 設計 3.3.4(3): ピッチ角は atan(P / (2π r))
 #[test]
 fn pitch_angle_formula() {
     let s = propeller_blade_sections(blade_count(7), blade_skew(45.0)).unwrap();
-    let sec = s.at_radius_ratio(0.5);
+    let sec = s.at_radius_ratio(uf(0.5));
     let r = 0.5 * 3.4; // 半径 = 比 × Dp/2
-    let expected = (sec.pitch_over_dp * 6.8 / (2.0 * std::f32::consts::PI * r)).atan();
-    assert!((sec.pitch_angle_rad - expected).abs() < 1e-3);
+    let expected = (sec.pitch_over_dp.get() * 6.8 / (2.0 * std::f32::consts::PI * r)).atan();
+    assert!((sec.pitch_angle.get() - expected).abs() < 1e-3);
 }
 
 // 設計 3.3.4(3): 分割は半径方向 24・弦方向 32、ハブ半径 0.6 m
 #[test]
 fn propeller_mesh_resolution_and_hub() {
     let s = propeller_blade_sections(blade_count(7), blade_skew(45.0)).unwrap();
-    assert_eq!(s.radial_segments(), 24);
-    assert_eq!(s.chord_segments(), 32);
-    assert!((s.hub_radius() - 0.6).abs() < EPS);
+    assert_eq!(s.radial_segments().get(), 24);
+    assert_eq!(s.chord_segments().get(), 32);
+    assert!((s.hub_radius().get() - 0.6).abs() < EPS);
 }
 
 // ---------------------------------------------------------------------------
@@ -399,7 +430,7 @@ fn propeller_mesh_resolution_and_hub() {
 #[test]
 fn prop_rotates_at_120_rpm_at_30_kt() {
     let step = propeller_angle_step(spd(30.0), fds(1.0));
-    assert!((step - 720.0_f32.to_radians()).abs() < 1e-2);
+    assert!((step.get() - 720.0_f32.to_radians()).abs() < 1e-2);
 }
 
 // AC-074: 5 kt で 20 rpm（比例関係）
@@ -407,23 +438,23 @@ fn prop_rotates_at_120_rpm_at_30_kt() {
 fn prop_rotates_proportionally_at_5_kt() {
     let step = propeller_angle_step(spd(5.0), fds(1.0));
     let expected = 20.0_f32 * 360.0 / 60.0; // 20 rpm → 120°/s
-    assert!((step - expected.to_radians()).abs() < 1e-2);
+    assert!((step.get() - expected.to_radians()).abs() < 1e-2);
 }
 
 // AC-074: 0 kt で停止、後進は逆回り（−5 kt で −20 rpm）
 #[test]
 fn prop_stops_at_zero_and_reverses_astern() {
     let dt = fds(1.0);
-    assert!(propeller_angle_step(spd(0.0), dt).abs() < EPS);
+    assert!(propeller_angle_step(spd(0.0), dt).get().abs() < EPS);
     let astern = propeller_angle_step(spd(-5.0), dt);
-    assert!((astern + 120.0_f32.to_radians()).abs() < 1e-2);
+    assert!((astern.get() + 120.0_f32.to_radians()).abs() < 1e-2);
 }
 
 // 設計 3.3.3: 60 fps で 1 フレームに 12°（120 rpm の上限。ワゴンホイール効果の回避）
 #[test]
 fn prop_step_per_frame_at_60fps_is_12_degrees_at_max() {
     let step = propeller_angle_step(spd(30.0), fds(1.0 / 60.0));
-    assert!((step - 12.0_f32.to_radians()).abs() < 1e-3);
+    assert!((step.get() - 12.0_f32.to_radians()).abs() < 1e-3);
 }
 
 // 設計 3.3.5「速力が有限でない」は、Speed が Finite からしか作れないので型で排除済み。テストは置かない。
@@ -503,7 +534,10 @@ fn camera_never_rises_above_sea_margin() {
 fn camera_pushed_away_from_seabed_within_two_metres() {
     use silent_fleet::camera::constrain_camera;
     let pose = constrain_camera(d(300.0), Some(d(301.0)), None);
-    assert!(pose.depth.get() <= 299.0 + 1e-3, "海底から 2 m 以内は押し戻す");
+    assert!(
+        pose.depth.get() <= 299.0 + 1e-3,
+        "海底から 2 m 以内は押し戻す"
+    );
     // 海底から十分離れていれば動かさない（2 m ちょうどの扱いは設計が決めていないため、3 m で確かめる）
     let far = constrain_camera(d(300.0), Some(d(303.0)), None);
     assert!((far.depth.get() - 300.0).abs() < 1e-3);
@@ -514,7 +548,10 @@ fn camera_pushed_away_from_seabed_within_two_metres() {
 fn camera_pushed_away_from_ice_underside_within_two_metres() {
     use silent_fleet::camera::constrain_camera;
     let pose = constrain_camera(d(50.0), None, Some(d(49.0)));
-    assert!(pose.depth.get() >= 51.0 - 1e-3, "氷盤の下面から 2 m 以内は離れる向きへ");
+    assert!(
+        pose.depth.get() >= 51.0 - 1e-3,
+        "氷盤の下面から 2 m 以内は離れる向きへ"
+    );
     let far = constrain_camera(d(50.0), None, Some(d(40.0)));
     assert!((far.depth.get() - 50.0).abs() < 1e-3);
 }
@@ -531,10 +568,13 @@ fn camera_not_pushed_where_no_ice_underside() {
 #[test]
 fn camera_offset_is_behind_right_quarter_at_default_distance() {
     use silent_fleet::camera::camera_pose_offset;
-    let off = camera_pose_offset(0.0);
-    assert!((off.horizontal_deg - 28.0).abs() < EPS, "針路の後ろから右へ 28°");
-    assert!((off.elevation_deg - 14.0).abs() < EPS);
-    assert!((off.distance_m - 150.0).abs() < EPS);
+    let off = camera_pose_offset();
+    assert!(
+        (off.horizontal_deg.get() - 28.0).abs() < EPS,
+        "針路の後ろから右へ 28°"
+    );
+    assert!((off.elevation_deg.get() - 14.0).abs() < EPS);
+    assert!((off.distance_m.get() - 150.0).abs() < EPS);
 }
 
 // AC-072 仰角の生成関数: 0〜90° の範囲（境界。範囲外は丸める）
@@ -555,12 +595,24 @@ fn field_of_view_clamps_to_20_90() {
     assert_eq!(FieldOfView::default().get(), 45.0);
 }
 
+// AC-040 FR-014: 等深線の既定値は 50 m 間隔、5 本ごとに太線（線の描画そのものは官能試験）。
+// 実装に要る公開 API: terrain::material::{ContourExtension::default().params}
+#[test]
+fn contour_defaults_are_50m_interval_with_major_line_every_5() {
+    use silent_fleet::terrain::material::{CONTOUR_INTERVAL_M, ContourExtension, major_line_every};
+    assert_eq!(CONTOUR_INTERVAL_M.get(), 50.0);
+    assert_eq!(major_line_every().get(), 5);
+    let p = ContourExtension::default().params;
+    assert_eq!(p.x, 50.0);
+    assert_eq!(p.z, 5.0);
+}
+
 // ---------------------------------------------------------------------------
 // テストを置かなかったもの（設計が決めていない、または見た目で確かめるもの）
 // ---------------------------------------------------------------------------
 // - U-R2: 艦の寸法の置き場所（C-16 と C-18 が同じ値を読む）。設計が未解決のため、置き場所の名前を決められない
 // - 氷盤の下の光芒の減衰（3.1.6）: 関数の形が設計に無い
-// - AC-040 等深線: requirements は 50 m 間隔・5 本ごとの太線（プロトタイプの値）、rendering.md 3.1.6 は 20 m と 100 m。食い違い。シェーダーの中の処理で単体テストできない
+// - AC-040 等深線の描画: シェーダーの中の処理で単体テストできない（設定値は上で確かめる）
 // - AC-072 カメラ: 海面の余裕 1.5 m・海底の押し戻し 2 m の関数名が設計に無い。カメラの純関数の名前は tests が決める
 // - AC-073 自艦の外観: 「金属の反射・濡れたつや」は見た目のため官能試験
 // - AC-099 / AC-100: 被写界深度の有無は Cargo feature で決まる。ビルドの出力で確かめる（assembly 側のテストを参照）

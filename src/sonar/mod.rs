@@ -13,74 +13,65 @@ use bevy::log::warn;
 use bevy::prelude::*;
 
 use crate::acoustics::{
-    DetectionEvent, Listener, SoundSource, SourceKind, active_echo_candidates, listeners_with_baffle_containing,
-    observe,
+    DetectionEvent, Listener, SoundSource, SourceKind, active_echo_candidates,
+    listeners_with_baffle_containing, observe,
 };
 use crate::submarine::OwnShip;
 use crate::units::{
-    Bearing, Depth, Distance, EstimatedPosition, Finite, Heading, HorizontalPosition, KNOT_TO_MPS, MissionClock, Seconds,
-    Speed, TargetId,
+    AngleSpan, Bearing, Count, Depth, Detection, Distance, EstimatedPosition, Finite, Heading,
+    HorizontalPosition, KNOT_TO_MPS, MetersPerSecond, MissionClock, Seconds, Speed, TargetId,
+    UnitFraction,
 };
 
-pub use values::{
-    DetectionOrigin, EchoDelay, EstimateConfidence, EstimatedSpeed, SonarEvent, TargetEstimate, TargetKind,
-    TrackedTarget,
-};
+pub use crate::units::{EchoDelay, EstimateConfidence, EstimatedSpeed};
+pub use values::{DetectionOrigin, SonarEvent, TargetEstimate, TargetKind, TrackedTarget};
 
-/// 音速（m/s）。反響の遅れの計算に使う。
-const SPEED_OF_SOUND: f32 = 1500.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 最初の推定が出るまでの観測時間（秒）。
-const FIRST_ESTIMATE_TIME: f32 = 20.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 推定の精度が上限になるまでの観測時間（秒）。
-const FULL_ESTIMATE_TIME: f32 = 90.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 推定を報告する間隔（秒）。
-const ESTIMATE_REPORT_INTERVAL: f32 = 30.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 種別の特定までの観測時間（秒）。
-const IDENTIFICATION_TIME: f32 = 8.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 反響した目標を探知中に残す時間（秒）。
-const ECHO_HOLD: f32 = 10.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
+/// 音速。反響の遅れの計算に使う。
+const SPEED_OF_SOUND: MetersPerSecond = MetersPerSecond::from_const(1500.0);
+/// 最初の推定が出るまでの観測時間。
+const FIRST_ESTIMATE_TIME: Seconds = Seconds::from_const(20.0);
+/// 推定の精度が上限になるまでの観測時間。
+const FULL_ESTIMATE_TIME: Seconds = Seconds::from_const(90.0);
+/// 推定を報告する間隔。
+const ESTIMATE_REPORT_INTERVAL: Seconds = Seconds::from_const(30.0);
+/// 種別の特定までの観測時間。
+const IDENTIFICATION_TIME: Seconds = Seconds::from_const(8.0);
+/// 反響した目標を探知中に残す時間。
+const ECHO_HOLD: Seconds = Seconds::from_const(10.0);
 /// 反響の時点の確からしさ。
-const ECHO_CONFIDENCE: f32 = 0.8; // primitive-ok: 型定義に ソナーの定数 の型が無い
+const ECHO_CONFIDENCE: EstimateConfidence = EstimateConfidence::from_const(0.8);
 /// 再探知のとき観測時間に掛ける割合。
-const RESUME_RATIO: f32 = 0.5; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 自艦に向かう魚雷とみなす角度（度）。
-const INBOUND_ANGLE: f32 = 25.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
+const RESUME_RATIO: UnitFraction = UnitFraction::from_const(0.5);
+/// 自艦に向かう魚雷とみなす角度。
+const INBOUND_ANGLE: AngleSpan = AngleSpan::from_const(25.0);
 /// 探知中の一覧の最大数。
-const MAX_TRACKED_TARGETS: usize = 32; // primitive-ok: 型定義に ソナーの定数 の型が無い
+const MAX_TRACKED_TARGETS: Count = Count::from_const(32);
 /// 反響の距離の誤差の割合の上限。
-const ECHO_DISTANCE_ERROR: f32 = 0.02; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 反響の方位の誤差の上限（度）。
-const ECHO_BEARING_ERROR_DEG: f32 = 1.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 動いたとみなす最小の水平移動（m）。止まっている目標の針路を決めない。
-const MIN_MOVE_M: f32 = 0.01; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 時計の丸め誤差の許容（秒）。反響の予定の時刻の比較に使う。
-const DUE_TOLERANCE_S: f32 = 1e-3; // primitive-ok: 型定義に ソナーの定数 の型が無い
+const ECHO_DISTANCE_ERROR: UnitFraction = UnitFraction::from_const(0.02);
+/// 反響の方位の誤差の上限。
+const ECHO_BEARING_ERROR: AngleSpan = AngleSpan::from_const(1.0);
+/// 動いたとみなす最小の水平移動。止まっている目標の針路を決めない。
+const MIN_MOVE_M: Distance = Distance::from_const(0.01);
+/// 時計の丸め誤差の許容。反響の予定の時刻の比較に使う。
+const DUE_TOLERANCE_S: Seconds = Seconds::from_const(1e-3);
 /// 距離の誤差の割合（信頼度 0 / 1）。
-const DISTANCE_ERROR_AT_ZERO: f32 = 0.50; // primitive-ok: 型定義に ソナーの定数 の型が無い
-const DISTANCE_ERROR_AT_ONE: f32 = 0.08; // primitive-ok: 型定義に ソナーの定数 の型が無い
-/// 針路の誤差（度。信頼度 0 / 1）。
-const COURSE_ERROR_AT_ZERO: f32 = 60.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
-const COURSE_ERROR_AT_ONE: f32 = 8.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
+const DISTANCE_ERROR_AT_ZERO: UnitFraction = UnitFraction::from_const(0.50);
+const DISTANCE_ERROR_AT_ONE: UnitFraction = UnitFraction::from_const(0.08);
+/// 針路の誤差（信頼度 0 / 1）。
+const COURSE_ERROR_AT_ZERO: AngleSpan = AngleSpan::from_const(60.0);
+const COURSE_ERROR_AT_ONE: AngleSpan = AngleSpan::from_const(8.0);
 /// 速力の誤差（kt。信頼度 0 / 1）。
-const SPEED_ERROR_AT_ZERO: f32 = 6.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
-const SPEED_ERROR_AT_ONE: f32 = 1.0; // primitive-ok: 型定義に ソナーの定数 の型が無い
+const SPEED_ERROR_AT_ZERO: Speed = Speed::from_const(6.0);
+const SPEED_ERROR_AT_ONE: Speed = Speed::from_const(1.0);
 
 /// 信頼度に応じて誤差の大きさを直線で補間する。
 macro_rules! error_magnitude {
     ($confidence:expr, $at_zero:expr, $at_one:expr) => {
-        $at_zero + ($at_one - $at_zero) * $confidence.get()
+        $at_zero.get() + ($at_one.get() - $at_zero.get()) * $confidence.get()
     };
 }
 
 // ---- 小さな補助 -------------------------------------------------------------------
-
-fn zero() -> Finite {
-    Finite::new(0.0).unwrap_or_else(|_| unreachable!("0 is finite"))
-}
-
-fn zero_seconds() -> Seconds {
-    Seconds::new(zero()).unwrap_or_else(|_| unreachable!("0 is not negative"))
-}
 
 /// 時間の長さの足し引き。負になる引き算は 0 で止める。
 trait SecondsMath: Sized {
@@ -91,25 +82,17 @@ trait SecondsMath: Sized {
 
 impl SecondsMath for Seconds {
     fn advanced(self, by: Seconds) -> Seconds {
-        let sum = Finite::new(self.get() + by.get()).unwrap_or_else(|_| zero());
-        Seconds::new(sum).unwrap_or_else(|_| zero_seconds())
+        self + by
     }
 
     fn reduced(self, by: Seconds) -> Seconds {
-        let rest = Finite::new((self.get() - by.get()).max(0.0)).unwrap_or_else(|_| zero());
-        Seconds::new(rest).unwrap_or_else(|_| zero_seconds())
+        self.saturating_sub(by)
     }
 
     /// 再探知のとき `RESUME_RATIO` 倍にする。
     fn resumed(self) -> Seconds {
-        let scaled = Finite::new(self.get() * RESUME_RATIO).unwrap_or_else(|_| zero());
-        Seconds::new(scaled).unwrap_or_else(|_| zero_seconds())
+        Seconds::saturating(Finite::or_zero(self.get() * RESUME_RATIO.get()))
     }
-}
-
-/// 時間の定数（秒）を `Seconds` にする。
-fn seconds_from(constant: Finite) -> Seconds {
-    Seconds::new(constant).unwrap_or_else(|_| zero_seconds())
 }
 
 /// 誤差の向きを決める種。反響も推定も、一覧に入れた目標の ID から決める（上限で入れなかった目標は反響を返さない）。
@@ -137,13 +120,14 @@ fn error_direction(seed: Seed, channel: Channel) -> Finite {
     x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     x ^= x >> 31;
     let unit = (x >> 40) as f32 / 16_777_215.0;
-    Finite::new(unit * 2.0 - 1.0).unwrap_or_else(|_| zero())
+    Finite::or_zero(unit * 2.0 - 1.0)
 }
 
 // ---- 状態 -------------------------------------------------------------------------
 
+/// 目標の追跡の状態。探知中か、失探で保持だけしているか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Presence {
+enum TrackState {
     Tracking,
     Lost,
 }
@@ -164,7 +148,7 @@ enum Identification {
 #[derive(Debug, Clone)]
 struct Record {
     source: Entity,
-    presence: Presence,
+    presence: TrackState,
     bearing: Bearing,
     kind: TargetKind,
     origin: DetectionOrigin,
@@ -223,7 +207,7 @@ pub struct SonarState {
 impl Default for SonarState {
     fn default() -> SonarState {
         SonarState {
-            elapsed: zero_seconds(),
+            elapsed: Seconds::ZERO,
             last_id: None,
             records: BTreeMap::new(),
             by_source: HashMap::new(),
@@ -253,13 +237,20 @@ fn place_of(transform: &Transform) -> Option<(HorizontalPosition, Depth)> {
 
 /// 自艦から見た音源の方位・距離。方位と距離は Q-02、水平の距離だけ深度差から求める。
 fn sight(world: &World, own: Entity, source: Entity) -> Option<Sighting> {
-    let observation = observe(world, own, source, zero_seconds())?;
+    let observation = observe(world, own, source, Seconds::ZERO)?;
     let (own_xy, own_depth) = place_of(world.get::<Transform>(own)?)?;
     let (source_xy, source_depth) = place_of(world.get::<Transform>(source)?)?;
     let down = source_depth.get() - own_depth.get();
-    let flat = (observation.distance.get().powi(2) - down.powi(2)).max(0.0).sqrt();
+    let flat = (observation.distance.get().powi(2) - down.powi(2))
+        .max(0.0)
+        .sqrt();
     let horizontal = Distance::new(Finite::new(flat).ok()?).ok()?;
-    Some(Sighting { bearing: observation.bearing, horizontal, own: own_xy, source: source_xy })
+    Some(Sighting {
+        bearing: observation.bearing,
+        horizontal,
+        own: own_xy,
+        source: source_xy,
+    })
 }
 
 fn kind_of_source(world: &World, source: Entity) -> Option<SourceKind> {
@@ -277,12 +268,20 @@ fn target_kind(kind: SourceKind) -> TargetKind {
 }
 
 fn own_listener(world: &mut World) -> Option<Entity> {
-    world.query_filtered::<Entity, (With<OwnShip>, With<Listener>)>().iter(world).next()
+    world
+        .query_filtered::<Entity, (With<OwnShip>, With<Listener>)>()
+        .iter(world)
+        .next()
 }
 
 impl SonarState {
-    fn tracking_count(&self) -> usize { // primitive-ok: 一覧の件数
-        self.records.values().filter(|r| r.presence == Presence::Tracking).count()
+    fn tracking_count(&self) -> Count {
+        Count::of_len(
+            self.records
+                .values()
+                .filter(|r| r.presence == TrackState::Tracking)
+                .count(),
+        )
     }
 
     fn next_id(&mut self) -> Option<TargetId> {
@@ -293,20 +292,25 @@ impl SonarState {
 
     /// 音源を探知中の一覧に入れる。再探知は同じ ID に戻して観測時間を `RESUME_RATIO` 倍にして続ける。
     /// 上限を超えるときは入れない（SE-11）。
-    fn admit(&mut self, source: Entity, origin: DetectionOrigin, bearing: Bearing) -> Option<TargetId> {
-        let full = self.tracking_count() >= MAX_TRACKED_TARGETS;
+    fn admit(
+        &mut self,
+        source: Entity,
+        origin: DetectionOrigin,
+        bearing: Bearing,
+    ) -> Option<TargetId> {
+        let full = self.tracking_count().get() >= MAX_TRACKED_TARGETS.get();
         if let Some(id) = self.by_source.get(&source).copied() {
             let record = self.records.get_mut(&id)?;
-            if record.presence == Presence::Lost {
+            if record.presence == TrackState::Lost {
                 if full {
                     warn!("sonar: tracked target list is full; dropped a re-detected target");
                     return None;
                 }
-                record.presence = Presence::Tracking;
+                record.presence = TrackState::Tracking;
                 record.observed = record.observed.resumed();
                 record.origin = origin;
                 record.bearing = bearing;
-                record.hold = zero_seconds();
+                record.hold = Seconds::ZERO;
             }
             return Some(id);
         }
@@ -320,16 +324,16 @@ impl SonarState {
             id,
             Record {
                 source,
-                presence: Presence::Tracking,
+                presence: TrackState::Tracking,
                 bearing,
                 kind: TargetKind::Unidentified,
                 origin,
                 estimate: TargetEstimate::default(),
                 fix: Fix::PassiveOnly,
                 identification: Identification::Pending,
-                observed: zero_seconds(),
-                hold: zero_seconds(),
-                next_report: seconds_from(Finite::new(FIRST_ESTIMATE_TIME).unwrap_or_else(|_| zero())),
+                observed: Seconds::ZERO,
+                hold: Seconds::ZERO,
+                next_report: FIRST_ESTIMATE_TIME,
             },
         );
         Some(id)
@@ -337,15 +341,20 @@ impl SonarState {
 
     /// 探知を失う。ID・音源の対応・観測時間は残し、推定値は再探知まで公開しない。
     fn lose(&mut self, id: TargetId, out: &mut Vec<SonarEvent>) {
-        let Some(record) = self.records.get_mut(&id) else { return };
-        if record.presence == Presence::Lost {
+        let Some(record) = self.records.get_mut(&id) else {
+            return;
+        };
+        if record.presence == TrackState::Lost {
             return;
         }
-        out.push(SonarEvent::TargetLost { target: id, position: record.estimate.position });
-        record.presence = Presence::Lost;
+        out.push(SonarEvent::TargetLost {
+            target: id,
+            position: record.estimate.position,
+        });
+        record.presence = TrackState::Lost;
         record.estimate = TargetEstimate::default();
         record.fix = Fix::PassiveOnly;
-        record.hold = zero_seconds();
+        record.hold = Seconds::ZERO;
         self.motions.remove(&record.source);
     }
 
@@ -359,12 +368,14 @@ impl SonarState {
     }
 
     fn confidence(record: &Record) -> EstimateConfidence {
-        let ratio = (record.observed.get() / FULL_ESTIMATE_TIME).min(1.0);
+        let ratio = (record.observed.get() / FULL_ESTIMATE_TIME.get()).min(1.0);
         let raw = match record.fix {
-            Fix::Echoed => ratio.max(ECHO_CONFIDENCE),
+            Fix::Echoed => ratio.max(ECHO_CONFIDENCE.get()),
             Fix::PassiveOnly => ratio,
         };
-        EstimateConfidence::saturating(Finite::new(raw).unwrap_or_else(|_| zero()))
+        // 0〜1 の外へは出ない（上の計算で保つ）。外れても 0 として扱う。
+        EstimateConfidence::new(Finite::or_zero(raw.clamp(0.0, 1.0)))
+            .unwrap_or(EstimateConfidence::from_const(0.0))
     }
 
     /// 真の位置の履歴から動き（針路・速力・距離の変化）を更新する。
@@ -374,15 +385,26 @@ impl SonarState {
         let Some(before) = self.motions.get(&source).copied() else {
             self.motions.insert(
                 source,
-                Motion { last: now, course: None, speed: Speed::new(zero()), range, range_before: range },
+                Motion {
+                    last: now,
+                    course: None,
+                    speed: Speed::new(Finite::from_const(0.0)),
+                    range,
+                    range_before: range,
+                },
             );
             return;
         };
         let east = now.east().get() - before.last.east().get();
         let north = now.north().get() - before.last.north().get();
         let moved = east.hypot(north);
-        let mut motion = Motion { last: now, range, range_before: before.range, ..before };
-        if moved > MIN_MOVE_M {
+        let mut motion = Motion {
+            last: now,
+            range,
+            range_before: before.range,
+            ..before
+        };
+        if moved > MIN_MOVE_M.get() {
             if let Ok(degrees) = Finite::new(east.atan2(north).to_degrees()) {
                 motion.course = Some(Heading::wrap(degrees));
             }
@@ -398,21 +420,27 @@ impl SonarState {
 
     /// 方位・動き・推定を現在の真の位置から作り直す。誤差の向きは ID から決めた固定の値で、フレームごとにぶれない。
     fn refresh(&mut self, world: &World, own: Entity, id: TargetId, dt: Seconds) {
-        let Some(source) = self.records.get(&id).map(|r| r.source) else { return };
+        let Some(source) = self.records.get(&id).map(|r| r.source) else {
+            return;
+        };
         let Some(sighting) = sight(world, own, source) else {
             warn!("sonar: could not read the position of a tracked source");
             return;
         };
         self.track_motion(source, &sighting, dt);
         let motion = self.motions.get(&source).copied();
-        let Some(record) = self.records.get_mut(&id) else { return };
+        let Some(record) = self.records.get_mut(&id) else {
+            return;
+        };
         record.bearing = sighting.bearing;
         let confidence = SonarState::confidence(record);
-        let full = record.observed.get() >= FIRST_ESTIMATE_TIME;
+        let full = record.observed.get() >= FIRST_ESTIMATE_TIME.get();
         let position = (full || record.fix == Fix::Echoed)
             .then(|| {
-                let magnitude = error_magnitude!(confidence, DISTANCE_ERROR_AT_ZERO, DISTANCE_ERROR_AT_ONE);
-                let scale = 1.0 + error_direction(Seed::Target(id), Channel::Distance).get() * magnitude;
+                let magnitude =
+                    error_magnitude!(confidence, DISTANCE_ERROR_AT_ZERO, DISTANCE_ERROR_AT_ONE);
+                let scale =
+                    1.0 + error_direction(Seed::Target(id), Channel::Distance).get() * magnitude;
                 let range = sighting.horizontal.get() * scale;
                 let radians = sighting.bearing.get().to_radians();
                 let east = Finite::new(sighting.own.east().get() + radians.sin() * range).ok()?;
@@ -421,17 +449,21 @@ impl SonarState {
             })
             .flatten();
         let (course, speed) = if full {
-            let course_magnitude = error_magnitude!(confidence, COURSE_ERROR_AT_ZERO, COURSE_ERROR_AT_ONE);
-            let speed_magnitude = error_magnitude!(confidence, SPEED_ERROR_AT_ZERO, SPEED_ERROR_AT_ONE);
+            let course_magnitude =
+                error_magnitude!(confidence, COURSE_ERROR_AT_ZERO, COURSE_ERROR_AT_ONE);
+            let speed_magnitude =
+                error_magnitude!(confidence, SPEED_ERROR_AT_ZERO, SPEED_ERROR_AT_ONE);
             let base_course = motion.and_then(|m| m.course).map_or(0.0, Heading::get);
             let base_speed = motion.map_or(0.0, |m| m.speed.get());
             let course = Finite::new(
-                base_course + error_direction(Seed::Target(id), Channel::Course).get() * course_magnitude,
+                base_course
+                    + error_direction(Seed::Target(id), Channel::Course).get() * course_magnitude,
             )
             .ok()
             .map(Heading::wrap);
             let speed = Finite::new(
-                base_speed + error_direction(Seed::Target(id), Channel::Speed).get() * speed_magnitude,
+                base_speed
+                    + error_direction(Seed::Target(id), Channel::Speed).get() * speed_magnitude,
             )
             .ok()
             .map(EstimatedSpeed::saturating);
@@ -439,7 +471,11 @@ impl SonarState {
         } else {
             (None, None)
         };
-        record.estimate = TargetEstimate { position, course, speed };
+        record.estimate = TargetEstimate {
+            position,
+            course,
+            speed,
+        };
     }
 }
 
@@ -472,11 +508,15 @@ pub fn request_ping(world: &mut World) {
 
 /// C-04 の `run_detection` のあとに呼ぶ。「進む」フレームだけ動き、出来事を返す。
 /// 出来事は `Messages<SonarEvent>` があればそこへも書く。
-pub fn run_sonar(world: &mut World, clock: MissionClock, detections: &[DetectionEvent]) -> Vec<SonarEvent> {
+pub fn run_sonar(
+    world: &mut World,
+    clock: MissionClock,
+    detections: &[DetectionEvent],
+) -> Vec<SonarEvent> {
     let MissionClock::Running(delta) = clock else {
         return Vec::new();
     };
-    let dt = Finite::new(delta.get()).ok().and_then(|raw| Seconds::new(raw).ok()).unwrap_or_else(zero_seconds);
+    let dt = Seconds::saturating(Finite::or_zero(delta.get()));
     let mut state = world.remove_resource::<SonarState>().unwrap_or_default();
     let mut out: Vec<SonarEvent> = Vec::new();
 
@@ -519,14 +559,22 @@ fn emit_pings(world: &mut World, state: &mut SonarState, own: Entity, out: &mut 
         let candidates = active_echo_candidates(world, own);
         let illuminators = listeners_with_baffle_containing(world, own);
         for candidate in candidates {
-            let Ok(raw) = Finite::new(2.0 * candidate.distance.get() / SPEED_OF_SOUND) else { continue };
-            let Ok(delay) = EchoDelay::new(raw) else { continue };
-            let Ok(delay_raw) = Finite::new(delay.get()) else { continue };
-            let rear =
-                if illuminators.contains(&candidate.source) { RearMark::Illuminating } else { RearMark::Plain };
+            let Ok(raw) = Finite::new(2.0 * candidate.distance.get() / SPEED_OF_SOUND.get()) else {
+                continue;
+            };
+            let Ok(delay) = EchoDelay::new(raw) else {
+                continue;
+            };
+            let rear = if illuminators.contains(&candidate.source) {
+                RearMark::Illuminating
+            } else {
+                RearMark::Plain
+            };
             state.plans.push(EchoPlan {
                 source: candidate.source,
-                due: state.elapsed.advanced(seconds_from(delay_raw)),
+                due: state
+                    .elapsed
+                    .advanced(Seconds::saturating(Finite::or_zero(delay.get()))),
                 bearing: candidate.bearing,
                 distance: candidate.distance,
                 rear,
@@ -536,16 +584,30 @@ fn emit_pings(world: &mut World, state: &mut SonarState, own: Entity, out: &mut 
 }
 
 /// 探知中の目標の観測時間・保持・方位・推定・種別の特定・報告を進める。
-fn advance_targets(world: &World, state: &mut SonarState, own: Entity, dt: Seconds, out: &mut Vec<SonarEvent>) {
-    let ids: Vec<TargetId> =
-        state.records.iter().filter(|(_, r)| r.presence == Presence::Tracking).map(|(id, _)| *id).collect();
+fn advance_targets(
+    world: &World,
+    state: &mut SonarState,
+    own: Entity,
+    dt: Seconds,
+    out: &mut Vec<SonarEvent>,
+) {
+    let ids: Vec<TargetId> = state
+        .records
+        .iter()
+        .filter(|(_, r)| r.presence == TrackState::Tracking)
+        .map(|(id, _)| *id)
+        .collect();
     for id in ids {
-        let Some(source) = state.records.get(&id).map(|r| r.source) else { continue };
+        let Some(source) = state.records.get(&id).map(|r| r.source) else {
+            continue;
+        };
         if world.get_entity(source).is_err() {
             state.vanish(id, out);
             continue;
         }
-        let Some(record) = state.records.get_mut(&id) else { continue };
+        let Some(record) = state.records.get_mut(&id) else {
+            continue;
+        };
         record.observed = record.observed.advanced(dt);
         record.hold = record.hold.reduced(dt);
         if record.origin == DetectionOrigin::ActiveEcho && record.hold.get() <= 0.0 {
@@ -553,16 +615,26 @@ fn advance_targets(world: &World, state: &mut SonarState, own: Entity, dt: Secon
             continue;
         }
         state.refresh(world, own, id, dt);
-        let Some(record) = state.records.get_mut(&id) else { continue };
-        if record.identification == Identification::Pending && record.observed.get() >= IDENTIFICATION_TIME {
+        let Some(record) = state.records.get_mut(&id) else {
+            continue;
+        };
+        if record.identification == Identification::Pending
+            && record.observed.get() >= IDENTIFICATION_TIME.get()
+        {
             record.identification = Identification::Done;
-            record.kind = kind_of_source(world, source).map_or(TargetKind::Unidentified, target_kind);
-            out.push(SonarEvent::TargetAcquired { target: id, bearing: record.bearing, kind: record.kind });
+            record.kind =
+                kind_of_source(world, source).map_or(TargetKind::Unidentified, target_kind);
+            out.push(SonarEvent::TargetAcquired {
+                target: id,
+                bearing: record.bearing,
+                kind: record.kind,
+            });
         }
-        if record.observed.get() >= FIRST_ESTIMATE_TIME && record.observed.get() >= record.next_report.get() {
+        if record.observed.get() >= FIRST_ESTIMATE_TIME.get()
+            && record.observed.get() >= record.next_report.get()
+        {
             out.push(SonarEvent::EstimateUpdated { target: id });
-            let interval = seconds_from(Finite::new(ESTIMATE_REPORT_INTERVAL).unwrap_or_else(|_| zero()));
-            record.next_report = record.next_report.advanced(interval);
+            record.next_report = record.next_report.advanced(ESTIMATE_REPORT_INTERVAL);
         }
     }
 }
@@ -577,7 +649,11 @@ fn apply_detections(
 ) {
     for event in detections {
         match *event {
-            DetectionEvent::SourceDetected { listener, source, bearing } if listener == own => {
+            DetectionEvent::SourceDetected {
+                listener,
+                source,
+                bearing,
+            } if listener == own => {
                 if world.get_entity(source).is_err() {
                     continue;
                 }
@@ -591,7 +667,7 @@ fn apply_detections(
                             if let Some(record) = state.records.get_mut(&id) {
                                 record.origin = DetectionOrigin::Passive;
                             }
-                            state.refresh(world, own, id, zero_seconds());
+                            state.refresh(world, own, id, Seconds::ZERO);
                         }
                     }
                     None => warn!("sonar: detected source has no sound source component"),
@@ -602,8 +678,12 @@ fn apply_detections(
                     state.motions.remove(&source);
                     continue;
                 }
-                let Some(id) = state.by_source.get(&source).copied() else { continue };
-                let Some(record) = state.records.get_mut(&id) else { continue };
+                let Some(id) = state.by_source.get(&source).copied() else {
+                    continue;
+                };
+                let Some(record) = state.records.get_mut(&id) else {
+                    continue;
+                };
                 if record.origin == DetectionOrigin::Passive && record.hold.get() > 0.0 {
                     record.origin = DetectionOrigin::ActiveEcho;
                 } else if record.origin == DetectionOrigin::Passive {
@@ -617,9 +697,10 @@ fn apply_detections(
 
 /// R-01 の処理 4。時刻になった予定の反響を戻し、印のある予定は続けて照射の判定を出す。
 fn deliver_echoes(world: &World, state: &mut SonarState, own: Entity, out: &mut Vec<SonarEvent>) {
-    let now = state.elapsed.get() + DUE_TOLERANCE_S;
-    let (due, waiting): (Vec<EchoPlan>, Vec<EchoPlan>) =
-        std::mem::take(&mut state.plans).into_iter().partition(|plan| plan.due.get() <= now);
+    let now = state.elapsed.get() + DUE_TOLERANCE_S.get();
+    let (due, waiting): (Vec<EchoPlan>, Vec<EchoPlan>) = std::mem::take(&mut state.plans)
+        .into_iter()
+        .partition(|plan| plan.due.get() <= now);
     state.plans = waiting;
     for plan in due {
         if world.get_entity(plan.source).is_err() {
@@ -630,17 +711,22 @@ fn deliver_echoes(world: &World, state: &mut SonarState, own: Entity, out: &mut 
         };
         if let Some(record) = state.records.get_mut(&id) {
             record.fix = Fix::Echoed;
-            record.hold = seconds_from(Finite::new(ECHO_HOLD).unwrap_or_else(|_| zero()));
+            record.hold = ECHO_HOLD;
         }
-        state.refresh(world, own, id, zero_seconds());
-        let distance_error = error_direction(Seed::Target(id), Channel::EchoDistance).get() * ECHO_DISTANCE_ERROR;
-        let bearing_error = error_direction(Seed::Target(id), Channel::EchoBearing).get() * ECHO_BEARING_ERROR_DEG;
-        let distance = Finite::new(plan.distance.get() * (1.0 + distance_error))
-            .ok()
-            .and_then(|raw| Distance::new(raw).ok())
-            .unwrap_or(plan.distance);
-        let bearing = Finite::new(plan.bearing.get() + bearing_error).ok().map_or(plan.bearing, Bearing::wrap);
-        out.push(SonarEvent::EchoReturned { target: id, bearing, distance });
+        state.refresh(world, own, id, Seconds::ZERO);
+        let distance_error = error_direction(Seed::Target(id), Channel::EchoDistance).get()
+            * ECHO_DISTANCE_ERROR.get();
+        let bearing_error = error_direction(Seed::Target(id), Channel::EchoBearing).get()
+            * ECHO_BEARING_ERROR.get();
+        let distance = Distance::saturating(Finite::or_zero(
+            plan.distance.get() * (1.0 + distance_error),
+        ));
+        let bearing = Bearing::wrap(Finite::or_zero(plan.bearing.get() + bearing_error));
+        out.push(SonarEvent::EchoReturned {
+            target: id,
+            bearing,
+            distance,
+        });
         if plan.rear == RearMark::Illuminating {
             out.push(SonarEvent::RearIlluminationJudged { target: id });
         }
@@ -648,7 +734,13 @@ fn deliver_echoes(world: &World, state: &mut SonarState, own: Entity, out: &mut 
 }
 
 /// 探知中の魚雷が自艦に向かっているかを判定する。1 本につき 1 回。針路が決まるまで（最初の判定）は出さない。
-fn judge_torpedoes(world: &World, state: &mut SonarState, own: Entity, dt: Seconds, out: &mut Vec<SonarEvent>) {
+fn judge_torpedoes(
+    world: &World,
+    state: &mut SonarState,
+    own: Entity,
+    dt: Seconds,
+    out: &mut Vec<SonarEvent>,
+) {
     let torpedoes: Vec<Entity> = state.torpedoes.iter().copied().collect();
     for torpedo in torpedoes {
         if world.get_entity(torpedo).is_err() {
@@ -656,44 +748,59 @@ fn judge_torpedoes(world: &World, state: &mut SonarState, own: Entity, dt: Secon
             state.motions.remove(&torpedo);
             continue;
         }
-        let Some(sighting) = sight(world, own, torpedo) else { continue };
+        let Some(sighting) = sight(world, own, torpedo) else {
+            continue;
+        };
         state.track_motion(torpedo, &sighting, dt);
         if state.notified.contains(&torpedo) {
             continue;
         }
-        let Some(motion) = state.motions.get(&torpedo).copied() else { continue };
-        let Some(course) = motion.course else { continue };
-        let Ok(back) = Finite::new(sighting.bearing.get() + 180.0) else { continue };
+        let Some(motion) = state.motions.get(&torpedo).copied() else {
+            continue;
+        };
+        let Some(course) = motion.course else {
+            continue;
+        };
+        let Ok(back) = Finite::new(sighting.bearing.get() + 180.0) else {
+            continue;
+        };
         let to_own = Heading::wrap(back);
         let closing = motion.range.get() < motion.range_before.get();
-        if closing && course.delta_to(to_own).get().abs() <= INBOUND_ANGLE {
+        if closing && course.delta_to(to_own).magnitude() <= INBOUND_ANGLE {
             state.notified.insert(torpedo);
-            out.push(SonarEvent::TorpedoInbound { bearing: sighting.bearing });
+            out.push(SonarEvent::TorpedoInbound {
+                bearing: sighting.bearing,
+            });
         }
     }
 }
 
 // ---- 照会 Q-05〜Q-07 ---------------------------------------------------------------------
 
-/// Q-05 探知中か（反響の保持中を含む）。一覧に無い ID は `false`。
-pub fn is_tracking(world: &World, id: TargetId) -> bool { // primitive-ok: 真偽の判定結果
-    world
+/// Q-05 探知中か（反響の保持中を含む）。一覧に無い ID は `NotDetected`。
+pub fn is_tracking(world: &World, id: TargetId) -> Detection {
+    let tracked = world
         .get_resource::<SonarState>()
         .and_then(|state| state.records.get(&id))
-        .is_some_and(|record| record.presence == Presence::Tracking)
+        .is_some_and(|record| record.presence == TrackState::Tracking);
+    if tracked {
+        Detection::Detected
+    } else {
+        Detection::NotDetected
+    }
 }
 
 /// Q-06 探知中のときだけ音源の実体。失探中・未知の ID は `None`。
 pub fn source_of(world: &World, id: TargetId) -> Option<Entity> {
     let record = world.get_resource::<SonarState>()?.records.get(&id)?;
-    (record.presence == Presence::Tracking).then_some(record.source)
+    (record.presence == TrackState::Tracking).then_some(record.source)
 }
 
 /// Q-07 探知中の目標のときだけ `TargetId`。実体の番号から ID を作らず、対応表で引く。
 pub fn target_of(world: &World, source: Entity) -> Option<TargetId> {
     let state = world.get_resource::<SonarState>()?;
     let id = *state.by_source.get(&source)?;
-    (state.records.get(&id)?.presence == Presence::Tracking).then_some(id)
+    (state.records.get(&id)?.presence == TrackState::Tracking).then_some(id)
 }
 
 /// 探知中の目標の一覧。C-08・C-14 が読む。
@@ -704,7 +811,7 @@ pub fn tracked_targets(world: &World) -> Vec<TrackedTarget> {
     state
         .records
         .iter()
-        .filter(|(_, record)| record.presence == Presence::Tracking)
+        .filter(|(_, record)| record.presence == TrackState::Tracking)
         .map(|(id, record)| TrackedTarget {
             id: *id,
             bearing: record.bearing,

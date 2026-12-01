@@ -5,52 +5,63 @@
 
 use bevy::prelude::*;
 
+use crate::acoustics::DetectionEvent;
+use crate::bridge::commands::CommandRejectReason;
 use crate::bridge::crew::{self, CrewReport};
 use crate::bridge::events::{
-    BroadcastNotice, ContactNotice, EstimateNotice, Notification, PingPhase, StateTrigger, TacticalFrame,
-    TelemetryFrame, WeaponNotice,
+    BroadcastNotice, ContactNotice, EstimateNotice, Notification, PingPhase, StateTrigger,
+    TacticalFrame, TelemetryFrame, WeaponNotice,
 };
-use crate::bridge::commands::CommandRejectReason;
 use crate::mission::{Emitted, MissionElapsed, MissionEvent, MissionState};
-use crate::situation::{enemy_hears_own, FrameFacts, SituationEvent, SituationLevel};
+use crate::situation::{FrameFacts, SituationEvent, SituationLevel, enemy_hears_own};
 use crate::sonar::{SonarEvent, TrackedTarget};
 use crate::submarine::{OwnShip, OwnShipEvent, OwnShipState};
-use crate::acoustics::DetectionEvent;
-use crate::units::{Finite, HorizontalOffset, HorizontalPosition, Seconds, TargetId};
+use crate::units::PairRole;
+use crate::units::{
+    Announcement, Designation, Finite, HorizontalOffset, HorizontalPosition, IntervalDue, Seconds,
+    StartNotice, TargetId,
+};
 use crate::uqc::UqcEvent;
 use crate::weapons::{DecoyStock, HitEntity, TorpedoSide, TorpedoStock, WeaponsEvent};
 
-/// NTF-02 の間隔（実時間、秒）。
-pub const TELEMETRY_INTERVAL_SECONDS: f32 = 0.1; // primitive-ok: 設計 3.3 の間隔
-/// NTF-06 の間隔（実時間、秒）。
-pub const TACTICAL_INTERVAL_SECONDS: f32 = 0.5; // primitive-ok: 設計 3.3 の間隔
-/// f32 の足し算の丸め誤差の許容（秒）。0.0999 + 0.0001 が間隔に届くようにする。
-const CLOCK_TOLERANCE_SECONDS: f32 = 1e-5; // primitive-ok: 実時間の比較の許容差
+/// NTF-02 の間隔（実時間）。
+pub const TELEMETRY_INTERVAL: Seconds = Seconds::from_const(0.1);
+/// NTF-06 の間隔（実時間）。
+pub const TACTICAL_INTERVAL: Seconds = Seconds::from_const(0.5);
+/// 足し算の丸め誤差の許容。0.0999 + 0.0001 が間隔に届くようにする。
+const CLOCK_TOLERANCE: Seconds = Seconds::from_const(1e-5);
 
 /// 実時間で数える間隔。1 回で複数回分遅れても、出すのは 1 回だけ。
 #[derive(Debug, Clone, Copy)]
 struct IntervalClock {
-    interval: f32, // primitive-ok: 設計 3.3 の間隔
-    stored: f32,   // primitive-ok: 実時間の合計
+    interval: Seconds,
+    stored: Seconds,
 }
 
 impl IntervalClock {
-    fn new(interval: f32) -> IntervalClock { // primitive-ok: 設計 3.3 の間隔
-        IntervalClock { interval, stored: 0.0 }
+    fn new(interval: Seconds) -> IntervalClock {
+        IntervalClock {
+            interval,
+            stored: Seconds::ZERO,
+        }
     }
 
     fn reset(&mut self) {
-        self.stored = 0.0;
+        self.stored = Seconds::ZERO;
     }
 
-    fn tick(&mut self, dt: Seconds) -> bool { // primitive-ok: 真偽の判定結果
-        self.stored += dt.get();
-        if self.stored + CLOCK_TOLERANCE_SECONDS < self.interval {
-            return false;
+    fn tick(&mut self, dt: Seconds) -> IntervalDue {
+        self.stored = self.stored + dt;
+        let reached: Seconds = self.stored + CLOCK_TOLERANCE;
+        let periods = reached.count_intervals(self.interval);
+        if periods.is_zero() {
+            return IntervalDue::NotYet;
         }
-        let periods: f32 = ((self.stored + CLOCK_TOLERANCE_SECONDS) / self.interval).floor(); // primitive-ok: 計算の途中値
-        self.stored = (self.stored - periods * self.interval).max(0.0);
-        true
+        // 過ぎた回数の分だけ間隔を引く（1 回で複数回分遅れても、出すのは 1 回）。
+        for _ in 0..periods.get() {
+            self.stored = self.stored.saturating_sub(self.interval);
+        }
+        IntervalDue::Due
     }
 }
 
@@ -67,7 +78,10 @@ pub struct PublishView<'a> {
 
 /// 自艦の状態を World から読む。自艦の実体が無いときは「なし」。
 pub fn own_ship_state(world: &World) -> Option<&OwnShipState> {
-    world.iter_entities().find(|entity| entity.contains::<OwnShip>()).and_then(|entity| entity.get::<OwnShipState>())
+    world
+        .iter_entities()
+        .find(|entity| entity.contains::<OwnShip>())
+        .and_then(|entity| entity.get::<OwnShipState>())
 }
 
 fn relative(estimate: HorizontalPosition, own: HorizontalPosition) -> Option<HorizontalOffset> {
@@ -80,9 +94,9 @@ fn relative(estimate: HorizontalPosition, own: HorizontalPosition) -> Option<Hor
 #[derive(Resource, Debug)]
 pub struct Publisher {
     outbox: Vec<Notification>,
-    ready_sent: bool, // primitive-ok: 真偽の状態
-    start_pending: bool, // primitive-ok: 真偽の状態
-    broadcast_collapse_announced: bool, // primitive-ok: 真偽の状態
+    ready_sent: Announcement,
+    start_pending: StartNotice,
+    broadcast_collapse_announced: Announcement,
     announced_level: Option<SituationLevel>,
     telemetry_clock: IntervalClock,
     tactical_clock: IntervalClock,
@@ -99,12 +113,12 @@ impl Publisher {
     pub fn new() -> Publisher {
         Publisher {
             outbox: Vec::new(),
-            ready_sent: false,
-            start_pending: false,
-            broadcast_collapse_announced: false,
+            ready_sent: Announcement::NotYet,
+            start_pending: StartNotice::Clear,
+            broadcast_collapse_announced: Announcement::NotYet,
             announced_level: None,
-            telemetry_clock: IntervalClock::new(TELEMETRY_INTERVAL_SECONDS),
-            tactical_clock: IntervalClock::new(TACTICAL_INTERVAL_SECONDS),
+            telemetry_clock: IntervalClock::new(TELEMETRY_INTERVAL),
+            tactical_clock: IntervalClock::new(TACTICAL_INTERVAL),
             last_tactical: None,
         }
     }
@@ -132,10 +146,10 @@ impl Publisher {
     // ---- F3 の出来事 ----------------------------------------------------------------------
 
     pub fn on_own_ship(&mut self, events: &[OwnShipEvent], elapsed: MissionElapsed) {
+        for report in crew::from_own_ship_batch(events) {
+            self.push_report(report, elapsed);
+        }
         for event in events {
-            if let Some(report) = crew::from_own_ship(event) {
-                self.push_report(report, elapsed);
-            }
             if let OwnShipEvent::ModeChanged(mode) = event {
                 self.outbox.push(Notification::Mode(*mode));
             }
@@ -143,14 +157,25 @@ impl Publisher {
     }
 
     /// 聞き手が敵艦で音源が自艦のものだけを報告にする。印は C-05 の「自艦である」と C-10 の「敵艦である」。
-    pub fn on_detections(&mut self, world: &World, events: &[DetectionEvent], elapsed: MissionElapsed) {
-        let enemy_to_own = |listener: Entity, source: Entity| enemy_hears_own(world, listener, source);
+    pub fn on_detections(
+        &mut self,
+        world: &World,
+        events: &[DetectionEvent],
+        elapsed: MissionElapsed,
+    ) {
+        let enemy_to_own = |listener: Entity, source: Entity| {
+            enemy_hears_own(world, listener, source) == PairRole::EnemyHearsOwn
+        };
         for event in events {
             match *event {
-                DetectionEvent::SourceDetected { listener, source, .. } if enemy_to_own(listener, source) => {
+                DetectionEvent::SourceDetected {
+                    listener, source, ..
+                } if enemy_to_own(listener, source) => {
                     self.push_report(crew::detected_by_enemy(), elapsed);
                 }
-                DetectionEvent::SourceEnteredBaffle { listener, source } if enemy_to_own(listener, source) => {
+                DetectionEvent::SourceEnteredBaffle { listener, source }
+                    if enemy_to_own(listener, source) =>
+                {
                     self.push_report(crew::baffle_entered(), elapsed);
                 }
                 _ => {}
@@ -162,7 +187,9 @@ impl Publisher {
         for event in events {
             match event {
                 SonarEvent::PingEmitted => self.outbox.push(Notification::Ping(PingPhase::Sent)),
-                SonarEvent::EchoReturned { .. } => self.outbox.push(Notification::Ping(PingPhase::Echo)),
+                SonarEvent::EchoReturned { .. } => {
+                    self.outbox.push(Notification::Ping(PingPhase::Echo))
+                }
                 _ => {}
             }
             if let Some(report) = crew::from_sonar(event) {
@@ -177,12 +204,20 @@ impl Publisher {
                 self.push_report(report, elapsed);
             }
             let notice: Option<WeaponNotice> = match event {
-                WeaponsEvent::TorpedoFired { side: TorpedoSide::OwnShip, .. } => Some(WeaponNotice::TorpedoLaunched),
+                WeaponsEvent::TorpedoFired {
+                    side: TorpedoSide::OwnShip,
+                    ..
+                } => Some(WeaponNotice::TorpedoLaunched),
                 WeaponsEvent::DecoyDeployed => Some(WeaponNotice::DecoyDeployed),
-                WeaponsEvent::Hit { hit: HitEntity::Contact(_), side: TorpedoSide::OwnShip, .. } => {
-                    Some(WeaponNotice::TorpedoHit)
-                }
-                WeaponsEvent::Hit { hit: HitEntity::OwnShip, .. } => Some(WeaponNotice::OwnShipHit),
+                WeaponsEvent::Hit {
+                    hit: HitEntity::Contact(_),
+                    side: TorpedoSide::OwnShip,
+                    ..
+                } => Some(WeaponNotice::TorpedoHit),
+                WeaponsEvent::Hit {
+                    hit: HitEntity::OwnShip,
+                    ..
+                } => Some(WeaponNotice::OwnShipHit),
                 _ => None,
             };
             if let Some(notice) = notice {
@@ -199,14 +234,21 @@ impl Publisher {
             for single in event.iter() {
                 match single {
                     UqcEvent::BroadcastStarted => {
-                        self.broadcast_collapse_announced = false;
-                        self.outbox.push(Notification::Broadcast(BroadcastNotice::Started));
+                        self.broadcast_collapse_announced = Announcement::NotYet;
+                        self.outbox
+                            .push(Notification::Broadcast(BroadcastNotice::Started));
                     }
-                    UqcEvent::ReachedEnemy { .. } if !self.broadcast_collapse_announced => {
-                        self.broadcast_collapse_announced = true;
-                        self.outbox.push(Notification::Broadcast(BroadcastNotice::MoraleCollapseStarted));
+                    UqcEvent::ReachedEnemy { .. }
+                        if self.broadcast_collapse_announced == Announcement::NotYet =>
+                    {
+                        self.broadcast_collapse_announced = Announcement::Announced;
+                        self.outbox.push(Notification::Broadcast(
+                            BroadcastNotice::MoraleCollapseStarted,
+                        ));
                     }
-                    UqcEvent::BroadcastEnded => self.outbox.push(Notification::Broadcast(BroadcastNotice::Ended)),
+                    UqcEvent::BroadcastEnded => self
+                        .outbox
+                        .push(Notification::Broadcast(BroadcastNotice::Ended)),
                     _ => {}
                 }
             }
@@ -214,7 +256,12 @@ impl Publisher {
     }
 
     /// F3 のあとに、同じフレームの出来事を、下令の拒否・C-05・C-04・C-07・C-08・C-09 の順に出す。
-    pub fn on_simulation(&mut self, world: &World, facts: &FrameFacts<'_>, elapsed: MissionElapsed) {
+    pub fn on_simulation(
+        &mut self,
+        world: &World,
+        facts: &FrameFacts<'_>,
+        elapsed: MissionElapsed,
+    ) {
         self.on_own_ship(facts.own_ship, elapsed);
         self.on_detections(world, facts.detections, elapsed);
         self.on_sonar(facts.sonar, elapsed);
@@ -231,11 +278,11 @@ impl Publisher {
                 MissionEvent::StateChanged(change) => {
                     let trigger: StateTrigger = StateTrigger::from_cause(change.cause);
                     if matches!(trigger, StateTrigger::Sortie | StateTrigger::Retry) {
-                        self.start_pending = true;
+                        self.start_pending = StartNotice::Pending;
                         self.announced_level = None;
                     }
                     if change.to.is_none() {
-                        self.start_pending = false;
+                        self.start_pending = StartNotice::Clear;
                         self.announced_level = None;
                     }
                     self.outbox.push(Notification::MissionState {
@@ -244,11 +291,13 @@ impl Publisher {
                         elapsed: change.elapsed,
                     });
                 }
-                MissionEvent::ResultFixed(result) => self.outbox.push(Notification::MissionResult {
-                    outcome: result.outcome,
-                    elapsed: result.elapsed,
-                    tactics: result.tactics,
-                }),
+                MissionEvent::ResultFixed(result) => {
+                    self.outbox.push(Notification::MissionResult {
+                        outcome: result.outcome,
+                        elapsed: result.elapsed,
+                        tactics: result.tactics,
+                    })
+                }
                 MissionEvent::Rejected(_) => {}
             }
         }
@@ -265,7 +314,8 @@ impl Publisher {
     // ---- 状態から作る通知 ------------------------------------------------------------------
 
     fn tactical_frame(view: &PublishView<'_>) -> TacticalFrame {
-        let own: Option<HorizontalPosition> = view.own_ship.map(|state| state.position().horizontal());
+        let own: Option<HorizontalPosition> =
+            view.own_ship.map(|state| state.position().horizontal());
         let contacts: Vec<ContactNotice> = view
             .tracked
             .iter()
@@ -280,15 +330,24 @@ impl Publisher {
                     course: target.estimate.course,
                     speed: target.estimate.speed,
                 },
-                designated: view.designated == Some(target.id),
+                designated: if view.designated == Some(target.id) {
+                    Designation::Designated
+                } else {
+                    Designation::NotDesignated
+                },
             })
             .collect();
-        TacticalFrame { contacts, torpedo_stock: view.torpedo_stock, decoy_stock: view.decoy_stock }
+        TacticalFrame {
+            contacts,
+            torpedo_stock: view.torpedo_stock,
+            decoy_stock: view.decoy_stock,
+        }
     }
 
     fn push_telemetry(&mut self, view: &PublishView<'_>) {
         if let Some(state) = view.own_ship {
-            self.outbox.push(Notification::Telemetry(TelemetryFrame::from_state(state)));
+            self.outbox
+                .push(Notification::Telemetry(TelemetryFrame::from_state(state)));
         }
     }
 
@@ -299,7 +358,7 @@ impl Publisher {
 
     /// 任務の開始時の一括（NTF-03、NTF-02、NTF-06）を出したことにして、以後の変化の基準にする。
     pub fn mark_start_published(&mut self, view: &PublishView<'_>) {
-        self.start_pending = false;
+        self.start_pending = StartNotice::Clear;
         self.telemetry_clock.reset();
         self.tactical_clock.reset();
         self.last_tactical = Some(Publisher::tactical_frame(view));
@@ -307,15 +366,18 @@ impl Publisher {
 
     /// 1 フレームの終わりに呼ぶ。起動後の最初の NTF-01、任務の開始時の一括、実時間の間隔の通知、変化した NTF-06 を出す。
     pub fn flush(&mut self, view: &PublishView<'_>, real_delta: Seconds) {
-        if !self.ready_sent {
-            self.ready_sent = true;
+        if self.ready_sent == Announcement::NotYet {
+            self.ready_sent = Announcement::Announced;
             self.outbox.push(Notification::ready_from_scenario());
         }
-        if !matches!(view.state, Some(MissionState::Running { .. } | MissionState::Paused { .. })) {
+        if !matches!(
+            view.state,
+            Some(MissionState::Running { .. } | MissionState::Paused { .. })
+        ) {
             return;
         }
-        if self.start_pending {
-            self.start_pending = false;
+        if self.start_pending == StartNotice::Pending {
+            self.start_pending = StartNotice::Clear;
             if let Some(state) = view.own_ship {
                 self.outbox.push(Notification::Mode(state.mode()));
             }
@@ -325,12 +387,12 @@ impl Publisher {
             self.tactical_clock.reset();
             return;
         }
-        if self.telemetry_clock.tick(real_delta) {
+        if self.telemetry_clock.tick(real_delta) == IntervalDue::Due {
             self.push_telemetry(view);
         }
         let frame: TacticalFrame = Publisher::tactical_frame(view);
-        let due: bool = self.tactical_clock.tick(real_delta); // primitive-ok: 真偽の判定結果
-        if due || self.last_tactical.as_ref() != Some(&frame) {
+        let due: IntervalDue = self.tactical_clock.tick(real_delta);
+        if due == IntervalDue::Due || self.last_tactical.as_ref() != Some(&frame) {
             self.push_tactical(frame);
         }
     }
@@ -340,16 +402,28 @@ impl Publisher {
 mod tests {
     use super::*;
 
-    fn seconds(raw: f32) -> Seconds { // primitive-ok: 試験用の値
-        Seconds::new(Finite::new(raw).unwrap_or_else(|_| unreachable!("有限"))).unwrap_or_else(|_| unreachable!("0 以上"))
+    fn seconds(raw: Finite) -> Seconds {
+        Seconds::new(raw).unwrap_or_else(|_| unreachable!("0 以上"))
     }
 
     #[test]
     fn interval_fires_once_even_when_many_periods_pass() {
-        let mut clock: IntervalClock = IntervalClock::new(0.1);
-        assert!(!clock.tick(seconds(0.0999)));
-        assert!(clock.tick(seconds(0.0001)));
-        assert!(clock.tick(seconds(0.45)));
-        assert!(!clock.tick(seconds(0.01)));
+        let mut clock: IntervalClock = IntervalClock::new(TELEMETRY_INTERVAL);
+        assert_eq!(
+            clock.tick(seconds(Finite::from_const(0.0999))),
+            IntervalDue::NotYet
+        );
+        assert_eq!(
+            clock.tick(seconds(Finite::from_const(0.0001))),
+            IntervalDue::Due
+        );
+        assert_eq!(
+            clock.tick(seconds(Finite::from_const(0.45))),
+            IntervalDue::Due
+        );
+        assert_eq!(
+            clock.tick(seconds(Finite::from_const(0.01))),
+            IntervalDue::NotYet
+        );
     }
 }

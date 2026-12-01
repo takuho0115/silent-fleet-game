@@ -4,8 +4,8 @@
 use proptest::prelude::*;
 use silent_fleet::units::{
     AreaId, Bearing, DecoyId, Depth, Distance, EstimatedPosition, Finite, FrameDeltaSeconds,
-    Heading, HorizontalOffset, HorizontalPosition, MissionClock, NoiseLevel, Position, Seconds,
-    Speed, TargetId, TorpedoId, VesselId, KNOT_TO_MPS,
+    Heading, HorizontalOffset, HorizontalPosition, KNOT_TO_MPS, MissionClock, NoiseLevel, Position,
+    Seconds, Speed, TargetId, TorpedoId, VesselId,
 };
 
 fn f(v: f32) -> Finite {
@@ -88,31 +88,56 @@ fn heading_wrap_tiny_negative_never_reaches_360() {
 // FR-004 AC-012 正常系: 右回りが正
 #[test]
 fn heading_delta_350_to_10_is_plus_20() {
-    assert_eq!(Heading::wrap(f(350.0)).delta_to(Heading::wrap(f(10.0))).get(), 20.0);
+    assert_eq!(
+        Heading::wrap(f(350.0))
+            .delta_to(Heading::wrap(f(10.0)))
+            .get(),
+        20.0
+    );
 }
 
 // FR-004 AC-012 正常系: 左回りは負
 #[test]
 fn heading_delta_10_to_350_is_minus_20() {
-    assert_eq!(Heading::wrap(f(10.0)).delta_to(Heading::wrap(f(350.0))).get(), -20.0);
+    assert_eq!(
+        Heading::wrap(f(10.0))
+            .delta_to(Heading::wrap(f(350.0)))
+            .get(),
+        -20.0
+    );
 }
 
 // FR-004 AC-012 境界値: 180 ちょうどは +180（−180 超 180 以下の上端）
 #[test]
 fn heading_delta_0_to_180_is_plus_180() {
-    assert_eq!(Heading::wrap(f(0.0)).delta_to(Heading::wrap(f(180.0))).get(), 180.0);
+    assert_eq!(
+        Heading::wrap(f(0.0))
+            .delta_to(Heading::wrap(f(180.0)))
+            .get(),
+        180.0
+    );
 }
 
 // FR-004 AC-012 境界値: 180 を少し超えたら反対回り（−179）
 #[test]
 fn heading_delta_181_is_minus_179() {
-    assert_eq!(Heading::wrap(f(0.0)).delta_to(Heading::wrap(f(181.0))).get(), -179.0);
+    assert_eq!(
+        Heading::wrap(f(0.0))
+            .delta_to(Heading::wrap(f(181.0)))
+            .get(),
+        -179.0
+    );
 }
 
 // FR-004 AC-012 境界値: 同じ針路の差は 0
 #[test]
 fn heading_delta_to_self_is_zero() {
-    assert_eq!(Heading::wrap(f(123.0)).delta_to(Heading::wrap(f(123.0))).get(), 0.0);
+    assert_eq!(
+        Heading::wrap(f(123.0))
+            .delta_to(Heading::wrap(f(123.0)))
+            .get(),
+        0.0
+    );
 }
 
 // ---- Bearing ----
@@ -266,7 +291,10 @@ fn ids_are_ordered() {
 // FR-003 AC-009 正常系
 #[test]
 fn area_id_accepts_design_ids() {
-    assert_eq!(AreaId::parse("tokyo-sagami").unwrap().as_str(), "tokyo-sagami");
+    assert_eq!(
+        AreaId::parse("tokyo-sagami").unwrap().as_str(),
+        "tokyo-sagami"
+    );
     assert!(AreaId::parse("okinawa").is_ok());
     assert!(AreaId::parse("arctic-bering").is_ok());
     assert!(AreaId::parse("a1-9").is_ok());

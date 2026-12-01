@@ -5,7 +5,10 @@ use crate::units::{Distance, VesselId};
 
 impl Uqc {
     /// 届いたかは開始の 1 回だけで決まる。放送中に範囲へ入った受け手には何も出さない。
-    pub fn evaluate_receivers_for_test(&self, _receivers: &[(VesselId, Distance)]) -> Vec<UqcEvent> {
+    pub fn evaluate_receivers_for_test(
+        &self,
+        _receivers: &[(VesselId, Distance)],
+    ) -> Vec<UqcEvent> {
         Vec::new()
     }
 

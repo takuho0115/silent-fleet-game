@@ -8,13 +8,14 @@ use bevy::post_process::bloom::Bloom;
 use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
 
-use super::{backend_of, EffectQuality, EffectSettings};
+use super::{EffectQuality, EffectSettings, backend_of};
 use crate::app::ActiveBackend;
 use crate::camera::MainCamera;
+use crate::units::{Enablement, UnitFraction};
 
-const BLOOM_INTENSITY: f32 = 0.15; // primitive-ok: 設計の値
-const VIGNETTE_INTENSITY: f32 = 0.25; // primitive-ok: 設計の値
-const CHROMATIC_ABERRATION: f32 = 0.004; // primitive-ok: 設計の値
+const BLOOM_INTENSITY: UnitFraction = UnitFraction::from_const(0.15);
+const VIGNETTE_INTENSITY: UnitFraction = UnitFraction::from_const(0.25);
+const CHROMATIC_ABERRATION: UnitFraction = UnitFraction::from_const(0.004);
 
 pub(super) fn apply_post(
     mut commands: Commands,
@@ -33,15 +34,24 @@ pub(super) fn apply_post(
     let profile = settings.profile(backend_of(backend.as_deref()));
     let mut entity = commands.entity(camera);
     entity.insert((Hdr, Tonemapping::BlenderFilmic));
-    if profile.bloom {
-        entity.insert(Bloom { intensity: BLOOM_INTENSITY, ..Bloom::NATURAL });
+    if profile.bloom == Enablement::Enabled {
+        entity.insert(Bloom {
+            intensity: BLOOM_INTENSITY.get(),
+            ..Bloom::NATURAL
+        });
     } else {
         entity.remove::<Bloom>();
     }
-    if profile.lens_effects {
+    if profile.lens_effects == Enablement::Enabled {
         entity.insert((
-            Vignette { intensity: VIGNETTE_INTENSITY, ..default() },
-            ChromaticAberration { intensity: CHROMATIC_ABERRATION, ..default() },
+            Vignette {
+                intensity: VIGNETTE_INTENSITY.get(),
+                ..default()
+            },
+            ChromaticAberration {
+                intensity: CHROMATIC_ABERRATION.get(),
+                ..default()
+            },
         ));
     } else {
         entity.remove::<(Vignette, ChromaticAberration)>();
@@ -49,7 +59,7 @@ pub(super) fn apply_post(
     #[cfg(feature = "dof")]
     {
         use bevy::post_process::dof::DepthOfField;
-        if profile.depth_of_field {
+        if profile.depth_of_field == Enablement::Enabled {
             entity.insert(DepthOfField::default());
         } else {
             entity.remove::<DepthOfField>();
@@ -63,11 +73,13 @@ pub(super) fn update_focus(
     ship: Query<&Transform, (With<crate::submarine::OwnShip>, Without<MainCamera>)>,
     mut camera: Query<(&Transform, &mut bevy::post_process::dof::DepthOfField), With<MainCamera>>,
 ) {
+    use crate::units::{Distance, Finite};
     let (Ok(ship), Ok((eye, mut dof))) = (ship.single(), camera.single_mut()) else {
         return;
     };
-    let distance: f32 = eye.translation.distance(ship.translation); // primitive-ok: 計算の途中
+    let distance = eye.translation.distance(ship.translation);
     if distance.is_finite() {
-        dof.focal_distance = distance.max(1.0);
+        let focal: Distance = Distance::saturating(Finite::or_zero(distance.max(1.0)));
+        dof.focal_distance = focal.get();
     }
 }

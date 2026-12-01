@@ -21,17 +21,22 @@
 
 use proptest::prelude::*;
 
+use silent_fleet::bridge::Harness as BridgeHarness; // push_command → 1 フレーム → 出来事の受け取りまでの薄い組み立て
 use silent_fleet::bridge::commands::{CommandRejectReason, HudItem};
 use silent_fleet::bridge::crew::{
-    baffle_entered, detected_by_enemy, thermocline_crossed_down, thermocline_crossed_up,
-    acknowledge_depth, acknowledge_heading, arrived_depth, arrived_heading, arrived_speed,
-    contact_lost, contact_new, depth_limited, echo_returned, report_text_for_test, tma_updated,
-    CrewRole, ReportKind, ReportText,
+    CrewRole, ReportKind, ReportText, acknowledge_depth, acknowledge_heading, arrived_depth,
+    arrived_heading, arrived_speed, baffle_entered, contact_lost, contact_new, depth_limited,
+    detected_by_enemy, echo_returned, report_text_for_test, thermocline_crossed_down,
+    thermocline_crossed_up, tma_updated,
 };
-use silent_fleet::bridge::Harness as BridgeHarness; // push_command → 1 フレーム → 出来事の受け取りまでの薄い組み立て
-use silent_fleet::mission::{MissionState, PauseTrigger};
-use silent_fleet::situation::TacticKind;
-use silent_fleet::units::{Bearing, Depth, Distance, Finite, Heading, Speed, TargetId};
+use silent_fleet::mission::{DevLogCode, FailureCause, MissionElapsed, MissionState, PauseTrigger};
+use silent_fleet::situation::{SituationLevel, TacticKind};
+use silent_fleet::submarine::control::TargetValue;
+use silent_fleet::units::{
+    Acceptance, AreaId, Bearing, Count, DecoyStock, Depth, Distance, Finite, Heading,
+    HorizontalPosition, Presence, ProtocolVersion, Seconds, Speed, TargetId, TorpedoStock,
+    WireJson, WireName,
+};
 
 fn fin(v: f64) -> Finite {
     Finite::new(v as f32).expect("テスト用の値は有限")
@@ -54,6 +59,38 @@ fn dst(v: u32) -> Distance {
 fn tid(n: u32) -> TargetId {
     TargetId::new(n).expect("テスト用の ID は 1 以上")
 }
+fn wj(raw: &str) -> WireJson {
+    WireJson::new(raw.to_owned())
+}
+fn nm(raw: &str) -> WireName {
+    WireName::parse(raw).expect("テスト用の名前は形が正しい")
+}
+fn area(raw: &str) -> AreaId {
+    AreaId::parse(raw).expect("テスト用の海域 ID は形が正しい")
+}
+fn secs(v: f64) -> Seconds {
+    Seconds::new(fin(v)).expect("テスト用の時間は 0 以上")
+}
+fn pos(east: f32, north: f32) -> HorizontalPosition {
+    HorizontalPosition::from_const(east, north)
+}
+fn count(n: usize) -> Count {
+    Count::from_const(n)
+}
+
+// 下令の項目の目標値を f64 で読む（針路・深度・速力の目標）
+fn target_f64(h: &mut BridgeHarness, item: &str) -> f64 {
+    let item = match item {
+        "heading" => HudItem::Heading,
+        "depth" => HudItem::Depth,
+        _ => HudItem::Speed,
+    };
+    match h.target_of(item).expect("進行中は自艦がいる") {
+        TargetValue::Heading(v) => f64::from(v.get()),
+        TargetValue::Depth(v) => f64::from(v.get()),
+        TargetValue::Speed(v) => f64::from(v.get()),
+    }
+}
 
 const MAX_COMMAND_BYTES: usize = 1024; // 2.2
 const PENDING_LIMIT: usize = 64; // 2.2
@@ -66,17 +103,25 @@ const PENDING_LIMIT: usize = 64; // 2.2
 #[test]
 fn unreadable_json_is_unknown_kind() {
     let mut h = BridgeHarness::running();
-    h.push_raw("{ not json");
+    h.push_raw(wj("{ not json"));
     assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind]);
 }
 
 // 2.2 AC-019: kind が文字列でない、大文字小文字が違う → unknown_kind
 #[test]
 fn kind_must_be_known_snake_case_string() {
-    for raw in [r#"{"kind": 1}"#, r#"{"kind": "Heading", "value": 1}"#, r#"{"kind": "no_such"}"#] {
+    for raw in [
+        r#"{"kind": 1}"#,
+        r#"{"kind": "Heading", "value": 1}"#,
+        r#"{"kind": "no_such"}"#,
+    ] {
         let mut h = BridgeHarness::running();
-        h.push_raw(raw);
-        assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind], "{raw}");
+        h.push_raw(wj(raw));
+        assert_eq!(
+            h.rejections(),
+            vec![CommandRejectReason::UnknownKind],
+            "{raw}"
+        );
     }
 }
 
@@ -86,10 +131,10 @@ fn size_limit_boundary_is_1024_bytes() {
     let pad = |n: usize| format!(r#"{{"kind": "ping", "pad": "{}"}}"#, "a".repeat(n));
     let base = pad(0).len();
     let mut ok = BridgeHarness::running();
-    ok.push_raw(&pad(MAX_COMMAND_BYTES - base));
+    ok.push_raw(wj(&pad(MAX_COMMAND_BYTES - base)));
     assert!(ok.rejections().is_empty());
     let mut ng = BridgeHarness::running();
-    ng.push_raw(&pad(MAX_COMMAND_BYTES - base + 1));
+    ng.push_raw(wj(&pad(MAX_COMMAND_BYTES - base + 1)));
     assert_eq!(ng.rejections(), vec![CommandRejectReason::UnknownKind]);
 }
 
@@ -98,10 +143,10 @@ fn size_limit_boundary_is_1024_bytes() {
 fn queue_holds_64_and_drops_the_rest() {
     let mut h = BridgeHarness::running();
     for _ in 0..(PENDING_LIMIT + 1) {
-        h.push_raw(r#"{"kind": "ping"}"#);
+        h.push_raw(wj(r#"{"kind": "ping"}"#));
     }
-    assert_eq!(h.queued_len(), PENDING_LIMIT);
-    assert_eq!(h.dev_log_codes().last().map(String::as_str), Some("SE-11"));
+    assert_eq!(h.queued_len(), count(PENDING_LIMIT));
+    assert_eq!(h.dev_log_codes().last().cloned(), Some(DevLogCode::Se11));
 }
 
 // 2.2 / 4.2 判定の順 ①種類 ②数値: 値が NaN（JSON では null）→ not_finite
@@ -113,8 +158,12 @@ fn value_null_or_missing_is_not_finite() {
         r#"{"kind": "heading", "value": "130"}"#,
     ] {
         let mut h = BridgeHarness::running();
-        h.push_raw(raw);
-        assert_eq!(h.rejections(), vec![CommandRejectReason::NotFinite], "{raw}");
+        h.push_raw(wj(raw));
+        assert_eq!(
+            h.rejections(),
+            vec![CommandRejectReason::NotFinite],
+            "{raw}"
+        );
     }
 }
 
@@ -122,7 +171,7 @@ fn value_null_or_missing_is_not_finite() {
 #[test]
 fn non_integer_where_integer_required_is_not_finite() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "designate_target", "targetId": 1.5}"#);
+    h.push_raw(wj(r#"{"kind": "designate_target", "targetId": 1.5}"#));
     assert_eq!(h.rejections(), vec![CommandRejectReason::NotFinite]);
 }
 
@@ -130,7 +179,7 @@ fn non_integer_where_integer_required_is_not_finite() {
 #[test]
 fn numeric_check_precedes_state_check() {
     let mut h = BridgeHarness::standby();
-    h.push_raw(r#"{"kind": "heading", "value": null}"#);
+    h.push_raw(wj(r#"{"kind": "heading", "value": null}"#));
     assert_eq!(h.rejections(), vec![CommandRejectReason::NotFinite]);
 }
 
@@ -138,24 +187,27 @@ fn numeric_check_precedes_state_check() {
 #[test]
 fn range_rounding_happens_after_state_check() {
     let mut h = BridgeHarness::standby();
-    h.push_raw(r#"{"kind": "heading", "value": -10}"#);
-    assert_eq!(h.rejections(), vec![CommandRejectReason::MissionStateMismatch]);
+    h.push_raw(wj(r#"{"kind": "heading", "value": -10}"#));
+    assert_eq!(
+        h.rejections(),
+        vec![CommandRejectReason::MissionStateMismatch]
+    );
 }
 
 // 2.2 値を使わない下令（ping）は、ほかのフィールドが何であっても受け付ける（引き継ぐチェック 5）
 #[test]
 fn valueless_command_ignores_extra_fields() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "ping", "value": "garbage", "x": [1,2]}"#);
+    h.push_raw(wj(r#"{"kind": "ping", "value": "garbage", "x": [1,2]}"#));
     assert!(h.rejections().is_empty());
-    assert_eq!(h.forwarded_to_sonar(), 1); // C-07 へ「アクティブソナーの発信」
+    assert_eq!(h.forwarded_to_sonar(), count(1)); // C-07 へ「アクティブソナーの発信」
 }
 
 // 1.1 未知のフィールドは受け側が無視する
 #[test]
 fn unknown_fields_are_ignored() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "heading", "value": 130, "extra": true}"#);
+    h.push_raw(wj(r#"{"kind": "heading", "value": 130, "extra": true}"#));
     assert!(h.rejections().is_empty());
 }
 
@@ -175,9 +227,333 @@ fn range_rounding_boundaries_and_acknowledged_values() {
     ];
     for (item, input, expected) in cases {
         let mut h = BridgeHarness::running();
-        h.push_raw(&format!(r#"{{"kind": "{item}", "value": {input}}}"#));
-        assert!((h.target_of(item) - expected).abs() < 1e-9, "{item} {input}");
-        assert!(h.last_ack_text().contains(&format_rounded(item, expected)));
+        h.push_raw(wj(&format!(r#"{{"kind": "{item}", "value": {input}}}"#)));
+        // 値は f32 で持つので、f64 の期待値との差は f32 の丸め（1e-3 未満）まで許す
+        assert!(
+            (target_f64(&mut h, item) - expected).abs() < 1e-3,
+            "{item} {input}"
+        );
+        // 範囲外のときは ack_* の代わりに *_adjusted が出る（3.4）。どちらでも本文は丸めた後の値を書く
+        let text = h
+            .crew_reports()
+            .last()
+            .expect("復唱があるはず")
+            .report_text()
+            .as_str()
+            .to_owned();
+        assert!(
+            text.contains(&format_rounded(item, expected)),
+            "{item} {input}: {text}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 調整報告 5 種（3.4）  AC-017 AC-084 AC-027。判定は C-05 の TargetUpdated の RangeAdjustment だけ（U-B10）
+// 実装に要る公開 API: ReportKind::{HeadingAdjusted, DepthAdjusted, SpeedAdjusted}（wire_name は
+// heading_adjusted / depth_adjusted / speed_adjusted）、submarine::control::RangeAdjustment、
+// OwnShipEvent::TargetUpdated の adjustment フィールド
+// ---------------------------------------------------------------------------
+
+fn crew_kinds(h: &mut BridgeHarness) -> Vec<String> {
+    h.crew_reports()
+        .iter()
+        .map(|r| r.kind().wire_name().as_str().to_owned())
+        .collect()
+}
+
+// AC-017: 範囲外の針路 370 は heading_adjusted（折り返し後の針路 010 を復唱）。ack_heading は出ない
+#[test]
+fn heading_370_reports_heading_adjusted_instead_of_ack() {
+    let mut h = BridgeHarness::running();
+    h.push_raw(wj(r#"{"kind": "heading", "value": 370}"#));
+    assert_eq!(crew_kinds(&mut h), vec!["heading_adjusted"]);
+    let text = h.crew_reports()[0].report_text().as_str().to_owned();
+    assert!(
+        text.contains("10") && text.contains("範囲外のため折り返しました"),
+        "{text}"
+    );
+}
+
+// AC-017: 範囲外の深度 700 は depth_adjusted（丸めた後の 600）。ack_depth_* は出ない
+#[test]
+fn depth_700_reports_depth_adjusted_instead_of_ack() {
+    let mut h = BridgeHarness::running();
+    h.push_raw(wj(r#"{"kind": "depth", "value": 700}"#));
+    assert_eq!(crew_kinds(&mut h), vec!["depth_adjusted"]);
+    assert_eq!(
+        h.crew_reports()[0].report_text().as_str(),
+        "範囲外のため、深度 600 に調整して受け付けました"
+    );
+}
+
+// AC-017: 範囲外の速力 40 は speed_adjusted（丸めた後の 30）。ack_speed は出ない
+#[test]
+fn speed_40_reports_speed_adjusted_instead_of_ack() {
+    let mut h = BridgeHarness::running();
+    h.push_raw(wj(r#"{"kind": "speed", "value": 40}"#));
+    assert_eq!(crew_kinds(&mut h), vec!["speed_adjusted"]);
+    assert_eq!(
+        h.crew_reports()[0].report_text().as_str(),
+        "範囲外のため、速力 30 ノットに調整して受け付けました"
+    );
+}
+
+// AC-017 境界: 範囲内（端ちょうどを含む）は *_adjusted を出さず、通常の ack_* だけ
+#[test]
+fn in_range_orders_report_ack_not_adjusted() {
+    for (raw, want_prefix) in [
+        (r#"{"kind": "heading", "value": 0}"#, "ack_heading"),
+        (r#"{"kind": "heading", "value": 359}"#, "ack_heading"),
+        (r#"{"kind": "depth", "value": 0}"#, "ack_depth"),
+        (r#"{"kind": "depth", "value": 600}"#, "ack_depth"),
+        (r#"{"kind": "speed", "value": -5}"#, "ack_speed"),
+        (r#"{"kind": "speed", "value": 30}"#, "ack_speed"),
+    ] {
+        let mut h = BridgeHarness::running();
+        h.push_raw(wj(raw));
+        let kinds = crew_kinds(&mut h);
+        assert_eq!(kinds.len(), 1, "{raw}: {kinds:?}");
+        assert!(kinds[0].starts_with(want_prefix), "{raw}: {kinds:?}");
+    }
+}
+
+// AC-017 境界: ちょうど外側（針路 360・-0.1 は折り返す。深度 600.1・-0.1、速力 30.1・-5.1 は丸める）は *_adjusted
+#[test]
+fn just_outside_range_reports_adjusted() {
+    for (raw, want) in [
+        (r#"{"kind": "heading", "value": 360}"#, "heading_adjusted"),
+        (r#"{"kind": "heading", "value": -0.1}"#, "heading_adjusted"),
+        (r#"{"kind": "depth", "value": 600.1}"#, "depth_adjusted"),
+        (r#"{"kind": "depth", "value": -0.1}"#, "depth_adjusted"),
+        (r#"{"kind": "speed", "value": 30.1}"#, "speed_adjusted"),
+        (r#"{"kind": "speed", "value": -5.1}"#, "speed_adjusted"),
+    ] {
+        let mut h = BridgeHarness::running();
+        h.push_raw(wj(raw));
+        assert_eq!(crew_kinds(&mut h), vec![want], "{raw}");
+    }
+}
+
+// 3.4 / OS-REQ-04: キー操作の増減（adjust）は常に範囲内なので *_adjusted は出ない。
+// 針路 355 から増で 5 へ折り返す・速力 30 から増で頭打ちでも、通常の復唱
+#[test]
+fn adjust_steps_never_report_adjusted() {
+    let mut h = BridgeHarness::running();
+    h.push_raw(wj(r#"{"kind": "heading", "value": 355}"#));
+    h.push_raw(wj(r#"{"kind": "speed", "value": 30}"#));
+    h.push_raw(wj(r#"{"kind": "depth", "value": 600}"#));
+    h.push_raw(wj(
+        r#"{"kind": "adjust", "item": "heading", "direction": "increase"}"#,
+    ));
+    h.push_raw(wj(
+        r#"{"kind": "adjust", "item": "speed", "direction": "increase"}"#,
+    ));
+    h.push_raw(wj(
+        r#"{"kind": "adjust", "item": "depth", "direction": "increase"}"#,
+    ));
+    let kinds = crew_kinds(&mut h);
+    assert_eq!(kinds.len(), 6, "{kinds:?}");
+    assert!(kinds.iter().all(|k| !k.ends_with("_adjusted")), "{kinds:?}");
+    assert!(
+        kinds[3..].iter().all(|k| k.starts_with("ack_")),
+        "{kinds:?}"
+    );
+}
+
+// 3.4 規則: 調整した下令では ack_* を二重に出さない（針路 370 の報告は 1 件）
+#[test]
+fn adjusted_order_does_not_also_emit_ack() {
+    let mut h = BridgeHarness::running();
+    h.push_raw(wj(r#"{"kind": "heading", "value": 370}"#));
+    h.push_raw(wj(r#"{"kind": "depth", "value": 700}"#));
+    h.push_raw(wj(r#"{"kind": "speed", "value": 40}"#));
+    assert_eq!(
+        crew_kinds(&mut h),
+        vec!["heading_adjusted", "depth_adjusted", "speed_adjusted"]
+    );
+}
+
+// 3.4 順序: 速力の丸め（speed_adjusted）と静粛航行の制限（speed_capped）が同じ下令で重なるときは
+// speed_adjusted、speed_capped の順（静粛航行中に速力 40）
+#[test]
+fn speed_adjusted_precedes_speed_capped_in_silent() {
+    let mut h = BridgeHarness::running();
+    h.push_raw(wj(r#"{"kind": "silent", "enabled": true}"#));
+    let before = h.crew_reports().len();
+    h.push_raw(wj(r#"{"kind": "speed", "value": 40}"#));
+    let kinds: Vec<String> = crew_kinds(&mut h).split_off(before);
+    assert_eq!(kinds, vec!["speed_adjusted", "speed_capped"]);
+}
+
+// 3.4 順序: 深度の丸め（depth_adjusted）と海底・氷盤の留め（depth_limited）は depth_adjusted、depth_limited の順。
+// depth_limited の要求値は丸めた後の値（C-05 の DepthTargetHeld.requested）
+#[test]
+fn depth_adjusted_precedes_depth_limited_with_rounded_request() {
+    use silent_fleet::bridge::crew::from_own_ship;
+    use silent_fleet::submarine::OwnShipEvent;
+    use silent_fleet::submarine::control::{
+        HoldCause, OrderRanges, RangeAdjustment, TargetItem, TargetValue,
+    };
+    // 下令 700 m → 丸めて 600 m（Clamped）→ 海底が 120 m までしか許さない
+    let (requested, adjustment) = OrderRanges::depth(fin(700.0));
+    assert_eq!(adjustment, RangeAdjustment::Clamped);
+    let events = [
+        OwnShipEvent::TargetUpdated {
+            item: TargetItem::Depth,
+            new_target: TargetValue::Depth(dp(120.0)),
+            current: TargetValue::Depth(dp(50.0)),
+            adjustment,
+        },
+        OwnShipEvent::DepthTargetHeld {
+            requested,
+            held: dp(120.0),
+            cause: HoldCause::Seabed,
+        },
+    ];
+    let reports: Vec<_> = events.iter().filter_map(from_own_ship).collect();
+    let kinds: Vec<String> = reports
+        .iter()
+        .map(|r| r.kind().wire_name().as_str().to_owned())
+        .collect();
+    assert_eq!(kinds, vec!["depth_adjusted", "depth_limited"]);
+    assert_eq!(
+        reports[1].report_text().as_str(),
+        "深度 600 には達せません。深度 120 に留めます"
+    );
+}
+
+// 3.4（UX-V12）: 深度 9999 を丸めて 600、海底が 139 m までしか許さない組み合わせ。
+// TargetUpdated.new_target は留めた後の 139 だが、depth_adjusted の本文は丸めた後の 600 を言う
+#[test]
+fn batch_depth_adjusted_text_uses_rounded_value_not_seabed_held_value() {
+    use silent_fleet::bridge::crew::from_own_ship_batch;
+    use silent_fleet::submarine::OwnShipEvent;
+    use silent_fleet::submarine::control::{
+        HoldCause, OrderRanges, RangeAdjustment, TargetItem, TargetValue,
+    };
+    let (requested, adjustment) = OrderRanges::depth(fin(9999.0));
+    assert_eq!(adjustment, RangeAdjustment::Clamped);
+    let events = [
+        OwnShipEvent::TargetUpdated {
+            item: TargetItem::Depth,
+            new_target: TargetValue::Depth(dp(139.0)),
+            current: TargetValue::Depth(dp(50.0)),
+            adjustment,
+        },
+        OwnShipEvent::DepthTargetHeld {
+            requested,
+            held: dp(139.0),
+            cause: HoldCause::Seabed,
+        },
+    ];
+    let reports = from_own_ship_batch(&events);
+    let kinds: Vec<String> = reports
+        .iter()
+        .map(|r| r.kind().wire_name().as_str().to_owned())
+        .collect();
+    assert_eq!(kinds, vec!["depth_adjusted", "depth_limited"]);
+    assert_eq!(
+        reports[0].report_text().as_str(),
+        "範囲外のため、深度 600 に調整して受け付けました"
+    );
+    assert_eq!(
+        reports[1].report_text().as_str(),
+        "深度 600 には達せません。深度 139 に留めます"
+    );
+}
+
+// 3.4: C-13 は TargetUpdated 1 つ（項目・値・RangeAdjustment）から報告を選ぶ。from_own_ship の表
+#[test]
+fn from_own_ship_selects_report_by_item_and_adjustment() {
+    use silent_fleet::bridge::crew::from_own_ship;
+    use silent_fleet::submarine::OwnShipEvent;
+    use silent_fleet::submarine::control::{OrderRanges, RangeAdjustment, TargetItem, TargetValue};
+    let upd = |item: TargetItem, new: TargetValue, cur: TargetValue, adj: RangeAdjustment| {
+        OwnShipEvent::TargetUpdated {
+            item,
+            new_target: new,
+            current: cur,
+            adjustment: adj,
+        }
+    };
+    let hv = |d: f64| TargetValue::Heading(hd(d));
+    let dv = |m: f64| TargetValue::Depth(dp(m));
+    let sv = |k: f64| TargetValue::Speed(OrderRanges::speed(fin(k)).0);
+    let rows = [
+        (
+            upd(
+                TargetItem::Heading,
+                hv(10.0),
+                hv(0.0),
+                RangeAdjustment::Wrapped,
+            ),
+            "heading_adjusted",
+        ),
+        (
+            upd(
+                TargetItem::Depth,
+                dv(600.0),
+                dv(50.0),
+                RangeAdjustment::Clamped,
+            ),
+            "depth_adjusted",
+        ),
+        (
+            upd(
+                TargetItem::Speed,
+                sv(30.0),
+                sv(0.0),
+                RangeAdjustment::Clamped,
+            ),
+            "speed_adjusted",
+        ),
+        (
+            upd(
+                TargetItem::Speed,
+                sv(12.0),
+                sv(0.0),
+                RangeAdjustment::InRange,
+            ),
+            "ack_speed",
+        ),
+    ];
+    for (event, want) in rows {
+        let report = from_own_ship(&event).expect("報告になるはず");
+        assert_eq!(report.kind().wire_name(), want, "{event:?}");
+        assert_eq!(report.role(), CrewRole::Helm);
+    }
+    // 範囲内の針路・深度は ack_*（深度は現在値との大小で dive / rise / hold）
+    let h = from_own_ship(&upd(
+        TargetItem::Heading,
+        hv(90.0),
+        hv(0.0),
+        RangeAdjustment::InRange,
+    ))
+    .unwrap();
+    assert_eq!(h.kind(), ReportKind::AckHeading);
+    let d = from_own_ship(&upd(
+        TargetItem::Depth,
+        dv(100.0),
+        dv(50.0),
+        RangeAdjustment::InRange,
+    ))
+    .unwrap();
+    assert_eq!(d.kind(), ReportKind::AckDepthDive);
+}
+
+// 3.4: 調整報告 3 種の wire_name（ブラウザ側との約束）と役職（操舵）
+#[test]
+fn adjusted_report_kinds_wire_names_and_roles() {
+    for (kind, wire) in [
+        (ReportKind::HeadingAdjusted, "heading_adjusted"),
+        (ReportKind::DepthAdjusted, "depth_adjusted"),
+        (ReportKind::SpeedAdjusted, "speed_adjusted"),
+    ] {
+        assert_eq!(kind.wire_name(), wire);
+        assert_eq!(kind.role(), CrewRole::Helm);
+        assert_eq!(kind.acceptance(), Acceptance::Accepted);
+        assert_eq!(ReportKind::from_wire(&nm(wire)), Some(kind));
     }
 }
 
@@ -185,7 +561,9 @@ fn range_rounding_boundaries_and_acknowledged_values() {
 #[test]
 fn input_fault_all_blank_ignores_items() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "input_fault", "fault": "all_blank", "items": ["depth"]}"#);
+    h.push_raw(wj(
+        r#"{"kind": "input_fault", "fault": "all_blank", "items": ["depth"]}"#,
+    ));
     assert_eq!(h.rejections(), vec![CommandRejectReason::InputBlank]);
 }
 
@@ -193,10 +571,14 @@ fn input_fault_all_blank_ignores_items() {
 #[test]
 fn input_fault_not_numeric_carries_items_in_fixed_order() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "input_fault", "fault": "not_numeric", "items": ["speed", "heading"]}"#);
+    h.push_raw(wj(
+        r#"{"kind": "input_fault", "fault": "not_numeric", "items": ["speed", "heading"]}"#,
+    ));
     assert_eq!(
         h.rejections(),
-        vec![CommandRejectReason::InputNotNumeric { items: vec![HudItem::Heading, HudItem::Speed] }]
+        vec![CommandRejectReason::InputNotNumeric {
+            items: vec![HudItem::Heading, HudItem::Speed]
+        }]
     );
 }
 
@@ -204,7 +586,9 @@ fn input_fault_not_numeric_carries_items_in_fixed_order() {
 #[test]
 fn input_fault_not_numeric_without_items_is_rejected() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "input_fault", "fault": "not_numeric", "items": []}"#);
+    h.push_raw(wj(
+        r#"{"kind": "input_fault", "fault": "not_numeric", "items": []}"#,
+    ));
     assert!(!h.rejections().is_empty());
 }
 
@@ -212,28 +596,31 @@ fn input_fault_not_numeric_without_items_is_rejected() {
 #[test]
 fn out_of_range_is_adjusted_not_rejected() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "speed", "value": 99}"#);
+    h.push_raw(wj(r#"{"kind": "speed", "value": 99}"#));
     assert!(h.rejections().is_empty());
-    assert_eq!(h.target_of("speed"), 30.0);
+    assert_eq!(target_f64(&mut h, "speed"), 30.0);
 }
 
 // 4.2: 下令は積まれた順にすべて取り出し、時間を進める処理より前に効く（RL-08）
 #[test]
 fn queued_commands_applied_in_order_before_clock_step() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "pause", "trigger": "tab_hidden"}"#);
-    h.push_raw(r#"{"kind": "heading", "value": 90}"#);
-    h.frame_with_delta_secs(1.0);
-    assert!(matches!(h.mission_state(), Some(MissionState::Paused { .. })));
-    assert_eq!(h.elapsed_secs(), 0.0);
+    h.push_raw(wj(r#"{"kind": "pause", "trigger": "tab_hidden"}"#));
+    h.push_raw(wj(r#"{"kind": "heading", "value": 90}"#));
+    h.frame_with_delta_secs(secs(1.0));
+    assert!(matches!(
+        h.mission_state(),
+        Some(MissionState::Paused { .. })
+    ));
+    assert_eq!(h.elapsed_secs(), MissionElapsed::ZERO);
 }
 
 // 4.2: 同じフレームの先の下令が状態を変えても、後の下令は新しい状態で判定する（積まれた順）
 #[test]
 fn later_command_judged_by_state_changed_by_earlier_one() {
     let mut h = BridgeHarness::standby();
-    h.push_raw(r#"{"kind": "sortie", "areaId": "okinawa"}"#);
-    h.push_raw(r#"{"kind": "heading", "value": 90}"#);
+    h.push_raw(wj(r#"{"kind": "sortie", "areaId": "okinawa"}"#));
+    h.push_raw(wj(r#"{"kind": "heading", "value": 90}"#));
     h.drain();
     assert!(h.rejections().is_empty());
 }
@@ -242,7 +629,7 @@ fn later_command_judged_by_state_changed_by_earlier_one() {
 #[test]
 fn pause_trigger_must_be_listed_value() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "pause", "trigger": "manual"}"#);
+    h.push_raw(wj(r#"{"kind": "pause", "trigger": "manual"}"#));
     assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind]);
 }
 
@@ -253,18 +640,29 @@ fn pause_trigger_must_be_listed_value() {
 fn adjust_all_pairs_item_direction_state() {
     let items = ["heading", "depth", "speed", "roll"];
     let directions = ["increase", "decrease", "sideways"];
-    let states = [StateKind::Standby, StateKind::Running, StateKind::Paused, StateKind::Ended];
+    let states = [
+        StateKind::Standby,
+        StateKind::Running,
+        StateKind::Paused,
+        StateKind::Ended,
+    ];
     // 16 件: k ごとに item = k mod 4、direction = k mod 3、state = (k / 4) mod 4
     let rows: Vec<(usize, usize, usize)> = (0..16).map(|k| (k % 4, k % 3, (k / 4) % 4)).collect();
     assert_all_pairs_covered(&rows, &[items.len(), directions.len(), states.len()]);
     for (i, d, s) in rows {
         let mut h = BridgeHarness::in_state(states[s]);
-        h.push_raw(&format!(r#"{{"kind": "adjust", "item": "{}", "direction": "{}"}}"#, items[i], directions[d]));
+        h.push_raw(wj(&format!(
+            r#"{{"kind": "adjust", "item": "{}", "direction": "{}"}}"#,
+            items[i], directions[d]
+        )));
         let valid = i < 3 && d < 2;
         match (valid, states[s]) {
             (false, _) => assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind]),
             (true, StateKind::Running) => assert!(h.rejections().is_empty()),
-            (true, _) => assert_eq!(h.rejections(), vec![CommandRejectReason::MissionStateMismatch]),
+            (true, _) => assert_eq!(
+                h.rejections(),
+                vec![CommandRejectReason::MissionStateMismatch]
+            ),
         }
     }
 }
@@ -288,22 +686,30 @@ fn crew_commands_only_accepted_while_running() {
     let fault = r#"{"kind": "input_fault", "fault": "all_blank"}"#;
     for state in [StateKind::Standby, StateKind::Paused, StateKind::Ended] {
         let mut h = BridgeHarness::in_state(state);
-        h.push_raw(fault);
-        assert_eq!(h.rejections(), vec![CommandRejectReason::MissionStateMismatch], "{state:?}");
+        h.push_raw(wj(fault));
+        assert_eq!(
+            h.rejections(),
+            vec![CommandRejectReason::MissionStateMismatch],
+            "{state:?}"
+        );
     }
     let mut running = BridgeHarness::running();
-    running.push_raw(fault);
+    running.push_raw(wj(fault));
     assert_eq!(running.rejections(), vec![CommandRejectReason::InputBlank]);
     for state in [StateKind::Standby, StateKind::Paused, StateKind::Ended] {
         for raw in crew {
             let mut h = BridgeHarness::in_state(state);
-            h.push_raw(raw);
-            assert_eq!(h.rejections(), vec![CommandRejectReason::MissionStateMismatch], "{state:?} {raw}");
+            h.push_raw(wj(raw));
+            assert_eq!(
+                h.rejections(),
+                vec![CommandRejectReason::MissionStateMismatch],
+                "{state:?} {raw}"
+            );
         }
     }
     for raw in crew {
         let mut h = BridgeHarness::running();
-        h.push_raw(raw);
+        h.push_raw(wj(raw));
         assert!(h.rejections().is_empty(), "{raw}");
     }
 }
@@ -318,12 +724,17 @@ fn mission_commands_pass_through_c12_in_every_state() {
         r#"{"kind": "pause", "trigger": "requested"}"#,
         r#"{"kind": "resume"}"#,
     ];
-    for state in [StateKind::Standby, StateKind::Running, StateKind::Paused, StateKind::Ended] {
+    for state in [
+        StateKind::Standby,
+        StateKind::Running,
+        StateKind::Paused,
+        StateKind::Ended,
+    ] {
         for raw in mission {
             let mut h = BridgeHarness::in_state(state);
-            h.push_raw(raw);
+            h.push_raw(wj(raw));
             assert!(h.rejections().is_empty(), "{state:?} {raw}");
-            assert_eq!(h.forwarded_to_mission(), 1);
+            assert_eq!(h.forwarded_to_mission(), count(1));
         }
     }
 }
@@ -331,9 +742,14 @@ fn mission_commands_pass_through_c12_in_every_state() {
 // 2.5 表: CMD-17（素材の可否）はどの状態でも受け付ける
 #[test]
 fn broadcast_asset_accepted_in_every_state() {
-    for state in [StateKind::Standby, StateKind::Running, StateKind::Paused, StateKind::Ended] {
+    for state in [
+        StateKind::Standby,
+        StateKind::Running,
+        StateKind::Paused,
+        StateKind::Ended,
+    ] {
         let mut h = BridgeHarness::in_state(state);
-        h.push_raw(r#"{"kind": "broadcast_asset", "available": false}"#);
+        h.push_raw(wj(r#"{"kind": "broadcast_asset", "available": false}"#));
         assert!(h.rejections().is_empty());
     }
 }
@@ -342,16 +758,16 @@ fn broadcast_asset_accepted_in_every_state() {
 #[test]
 fn silent_enabled_must_be_boolean() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "silent", "enabled": 1}"#);
+    h.push_raw(wj(r#"{"kind": "silent", "enabled": 1}"#));
     assert!(!h.rejections().is_empty());
-    assert_eq!(h.silent_forwarded(), 0);
+    assert_eq!(h.silent_forwarded(), Count::ZERO);
 }
 
 // 2.3 CMD-07 B-02: targetId に負の整数。拒否されることだけ確かめる（理由は判断委ね）
 #[test]
 fn designate_target_negative_is_rejected() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "designate_target", "targetId": -1}"#);
+    h.push_raw(wj(r#"{"kind": "designate_target", "targetId": -1}"#));
     assert!(!h.rejections().is_empty());
 }
 
@@ -359,7 +775,7 @@ fn designate_target_negative_is_rejected() {
 #[test]
 fn c11_rejections_produce_no_crew_report() {
     let mut h = BridgeHarness::standby();
-    h.push_raw(r#"{"kind": "pause", "trigger": "requested"}"#); // C-11 が DE-13 で拒否する
+    h.push_raw(wj(r#"{"kind": "pause", "trigger": "requested"}"#)); // C-11 が DE-13 で拒否する
     assert!(h.crew_reports().is_empty());
 }
 
@@ -371,43 +787,79 @@ fn c11_rejections_produce_no_crew_report() {
 #[test]
 fn ack_heading_text_turns_and_bearing_digits() {
     let right = acknowledge_heading(hd(100.0), hd(130.0)); // 引数は (現在の針路, 目標針路)
-    assert_eq!(right.text(), "面舵、針路 130 ヨーソロー");
+    assert_eq!(right.report_text().as_str(), "面舵、針路 130 ヨーソロー");
     let left = acknowledge_heading(hd(300.0), hd(250.0));
-    assert_eq!(left.text(), "取舵、針路 250 ヨーソロー");
+    assert_eq!(left.report_text().as_str(), "取舵、針路 250 ヨーソロー");
     // 北をまたぐ最短は右回り（350 → 10 は +20°）
-    assert!(acknowledge_heading(hd(350.0), hd(10.0)).text().starts_with("面舵"));
-    assert!(acknowledge_heading(hd(10.0), hd(350.0)).text().starts_with("取舵"));
+    assert!(
+        acknowledge_heading(hd(350.0), hd(10.0))
+            .report_text()
+            .as_str()
+            .starts_with("面舵")
+    );
+    assert!(
+        acknowledge_heading(hd(10.0), hd(350.0))
+            .report_text()
+            .as_str()
+            .starts_with("取舵")
+    );
 }
 
 // AC-017 境界: 359.6° は折り返して 360 と書かない（桁数は設計が決めていない）
 #[test]
 fn heading_359_6_is_never_written_as_360() {
     let r = acknowledge_heading(hd(0.0), hd(359.6));
-    assert!(!r.text().contains("360"));
+    assert!(!r.report_text().as_str().contains("360"));
 }
 
 // AC-013 3.4: 深度の契機は現在値との大小で潜航・浮上・維持
 #[test]
 fn ack_depth_chooses_dive_rise_or_hold() {
     // 引数は (現在の深度, 目標深度)
-    assert_eq!(acknowledge_depth(dp(50.0), dp(100.0)).kind(), ReportKind::AckDepthDive);
-    assert_eq!(acknowledge_depth(dp(100.0), dp(50.0)).kind(), ReportKind::AckDepthRise);
-    assert_eq!(acknowledge_depth(dp(80.0), dp(80.0)).kind(), ReportKind::AckDepthHold);
-    assert_eq!(acknowledge_depth(dp(100.0), dp(200.0)).text(), "深度 200 まで潜航します");
+    assert_eq!(
+        acknowledge_depth(dp(50.0), dp(100.0)).kind(),
+        ReportKind::AckDepthDive
+    );
+    assert_eq!(
+        acknowledge_depth(dp(100.0), dp(50.0)).kind(),
+        ReportKind::AckDepthRise
+    );
+    assert_eq!(
+        acknowledge_depth(dp(80.0), dp(80.0)).kind(),
+        ReportKind::AckDepthHold
+    );
+    assert_eq!(
+        acknowledge_depth(dp(100.0), dp(200.0))
+            .report_text()
+            .as_str(),
+        "深度 200 まで潜航します"
+    );
 }
 
 // AC-022 3.4: 「到達」は C-05 の出来事 1 件につき報告 1 件（役職は操舵）
 #[test]
 fn arrived_reports_are_helm_and_per_item() {
     let reports = [
-        (arrived_heading(hd(130.0)), ReportKind::ArrivedHeading, "針路 130 に達しました"),
-        (arrived_depth(dp(200.0)), ReportKind::ArrivedDepth, "深度 200 に達しました"),
-        (arrived_speed(spd(15.0)), ReportKind::ArrivedSpeed, "速力 15 ノットに達しました"),
+        (
+            arrived_heading(hd(130.0)),
+            ReportKind::ArrivedHeading,
+            "針路 130 に達しました",
+        ),
+        (
+            arrived_depth(dp(200.0)),
+            ReportKind::ArrivedDepth,
+            "深度 200 に達しました",
+        ),
+        (
+            arrived_speed(spd(15.0)),
+            ReportKind::ArrivedSpeed,
+            "速力 15 ノットに達しました",
+        ),
     ];
     for (r, kind, text) in reports {
         assert_eq!(r.kind(), kind);
         assert_eq!(r.role(), CrewRole::Helm);
-        assert_eq!(r.text(), text);
+        assert_eq!(r.report_text().as_str(), text);
     }
 }
 
@@ -435,7 +887,7 @@ fn detected_by_enemy_report_kind_role_and_text() {
     let r = detected_by_enemy();
     assert_eq!(r.kind(), ReportKind::DetectedByEnemy);
     assert_eq!(r.role(), CrewRole::Sonar);
-    assert_eq!(r.text(), "敵に探知されました");
+    assert_eq!(r.report_text().as_str(), "敵に探知されました");
 }
 
 // AC-086 3.4: サーモクラインの通過は、向きごとの種類と本文（役職はソナー）
@@ -444,11 +896,14 @@ fn thermocline_crossing_reports_per_direction() {
     let down = thermocline_crossed_down();
     assert_eq!(down.kind(), ReportKind::ThermoclineCrossedDown);
     assert_eq!(down.role(), CrewRole::Sonar);
-    assert_eq!(down.text(), "サーモクラインを下へ抜けました");
+    assert_eq!(
+        down.report_text().as_str(),
+        "サーモクラインを下へ抜けました"
+    );
     let up = thermocline_crossed_up();
     assert_eq!(up.kind(), ReportKind::ThermoclineCrossedUp);
     assert_eq!(up.role(), CrewRole::Sonar);
-    assert_eq!(up.text(), "サーモクラインを上へ抜けました");
+    assert_eq!(up.report_text().as_str(), "サーモクラインを上へ抜けました");
 }
 
 // AC-087 3.4: 敵艦の後方の死角に入った報告は、ソナー役の baffle_entered
@@ -457,7 +912,7 @@ fn baffle_entered_report_kind_role_and_text() {
     let r = baffle_entered();
     assert_eq!(r.kind(), ReportKind::BaffleEntered);
     assert_eq!(r.role(), CrewRole::Sonar);
-    assert_eq!(r.text(), "敵艦の後方の死角に入りました");
+    assert_eq!(r.report_text().as_str(), "敵艦の後方の死角に入りました");
 }
 
 // 3.4 AC-019: 「復唱できません」で始まる報告は、rejected_* の 5 つだけ（プロパティでも確かめる）
@@ -467,7 +922,7 @@ fn only_five_rejected_kinds_start_with_refusal_phrase() {
     for kind in ReportKind::ALL {
         let report = report_text_for_test(kind);
         let starts = report.as_str().starts_with("復唱できません");
-        assert_eq!(starts, kind.is_rejection(), "{kind:?}");
+        assert_eq!(starts, kind.acceptance() == Acceptance::Refused, "{kind:?}");
         if starts {
             rejection_count += 1;
         }
@@ -479,22 +934,29 @@ fn only_five_rejected_kinds_start_with_refusal_phrase() {
 #[test]
 fn partial_blank_produces_no_report() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "heading", "value": 90}"#);
-    assert!(h.crew_reports().iter().all(|r| !r.text().starts_with("復唱できません")));
+    h.push_raw(wj(r#"{"kind": "heading", "value": 90}"#));
+    assert!(
+        h.crew_reports()
+            .iter()
+            .all(|r| !r.report_text().as_str().starts_with("復唱できません"))
+    );
 }
 
 // 3.4 AC-084: 留めた深度は「要求値」と「留めた値」の両方を本文に書く
 #[test]
 fn depth_limited_text_has_both_values() {
     let r = depth_limited(dp(500.0), dp(120.0)); // 引数は (要求値, 留めた値)
-    assert_eq!(r.text(), "深度 500 には達せません。深度 120 に留めます");
+    assert_eq!(
+        r.report_text().as_str(),
+        "深度 500 には達せません。深度 120 に留めます"
+    );
 }
 
 // 3.4 FR-011: 種別が特定できない目標は「音源」と書く（方位は 3 桁）。種別の列挙名は設計が決めていない（U-B2）
 #[test]
 fn contact_text_for_unidentified_class_says_sound_source() {
     let r = contact_new(brg(45.0), None);
-    assert_eq!(r.text(), "方位 045、音源を探知しました");
+    assert_eq!(r.report_text().as_str(), "方位 045、音源を探知しました");
 }
 
 // 3.4: 文言に内部の名前（列挙名や例外の文言）を出さない（RL-02）
@@ -511,10 +973,14 @@ fn report_text_contains_no_internal_names() {
 // C-13 の本文の長さ（ReportText は 1〜120 文字）。値の型の生成関数の境界（型の制約チェック）
 #[test]
 fn report_text_length_boundary_one_to_120() {
-    assert!(ReportText::new(&"あ".repeat(120)).is_ok());
-    assert!(ReportText::new(&"あ".repeat(121)).is_err());
-    assert!(ReportText::new("").is_err());
-    assert!(ReportText::new("あ").is_ok());
+    // 生成関数 compose は、範囲の外の長さを「了解」に置き換える（空の報告を出さない）。内側はそのまま通る
+    assert_eq!(
+        ReportText::compose("あ".repeat(120)).as_str(),
+        "あ".repeat(120)
+    );
+    assert_eq!(ReportText::compose("あ".repeat(121)).as_str(), "了解");
+    assert_eq!(ReportText::compose(String::new()).as_str(), "了解");
+    assert_eq!(ReportText::compose("あ".to_owned()).as_str(), "あ");
 }
 
 // ---------------------------------------------------------------------------
@@ -534,13 +1000,13 @@ fn mission_result_precedes_mission_state_ended_in_same_frame() {
 #[test]
 fn sortie_state_notification_precedes_first_crew_report() {
     let mut h = BridgeHarness::standby_with_sink();
-    h.sortie_and_drain("okinawa");
+    h.sortie_and_drain(area("okinawa"));
     // 最初の報告を出すため、出撃のあとに針路を下令する（出撃そのものは報告を出さない）
-    h.push_raw(r#"{"kind": "heading", "value": 90}"#);
+    h.push_raw(wj(r#"{"kind": "heading", "value": 90}"#));
     h.drain();
     let types = h.sink_types_since_sortie();
-    let state_idx = types.iter().position(|t| t == "mission_state").unwrap();
-    let crew_idx = types.iter().position(|t| t == "crew").unwrap();
+    let state_idx = types.iter().position(|t| *t == "mission_state").unwrap();
+    let crew_idx = types.iter().position(|t| *t == "crew").unwrap();
     assert!(state_idx < crew_idx);
 }
 
@@ -548,10 +1014,10 @@ fn sortie_state_notification_precedes_first_crew_report() {
 #[test]
 fn mission_start_emits_initial_mode_situation_telemetry_tactical_once() {
     let mut h = BridgeHarness::standby_with_sink();
-    h.sortie_and_drain("tokyo-sagami");
+    h.sortie_and_drain(area("tokyo-sagami"));
     let types = h.sink_types_since_sortie();
     for t in ["mode", "situation", "telemetry", "tactical"] {
-        assert_eq!(types.iter().filter(|x| *x == t).count(), 1, "{t}");
+        assert_eq!(types.iter().filter(|x| **x == t).count(), 1, "{t}");
     }
     assert!(h.last_tactical_contacts().is_empty());
 }
@@ -560,47 +1026,47 @@ fn mission_start_emits_initial_mode_situation_telemetry_tactical_once() {
 #[test]
 fn telemetry_interval_is_0_1_seconds_without_catch_up_burst() {
     let mut h = BridgeHarness::running_with_sink();
-    h.advance_real_time(0.0999);
-    assert_eq!(h.sink_count("telemetry"), 0);
-    h.advance_real_time(0.0001);
-    assert_eq!(h.sink_count("telemetry"), 1);
-    h.advance_real_time(0.45); // 4 回分遅れても 1 回
-    assert_eq!(h.sink_count("telemetry"), 2);
+    h.advance_real_time(secs(0.0999));
+    assert_eq!(h.sink_count(&nm("telemetry")), Count::ZERO);
+    h.advance_real_time(secs(0.0001));
+    assert_eq!(h.sink_count(&nm("telemetry")), count(1));
+    h.advance_real_time(secs(0.45)); // 4 回分遅れても 1 回
+    assert_eq!(h.sink_count(&nm("telemetry")), count(2));
 }
 
 // 3.3 NTF-02: 一時停止中も出し続ける。任務なし・終了では出さない
 #[test]
 fn telemetry_continues_while_paused_and_stops_when_ended_or_standby() {
     let mut paused = BridgeHarness::paused_with_sink();
-    paused.advance_real_time(0.5);
-    assert!(paused.sink_count("telemetry") > 0);
+    paused.advance_real_time(secs(0.5));
+    assert!(paused.sink_count(&nm("telemetry")) > Count::ZERO);
     let mut ended = BridgeHarness::ended_with_sink();
-    ended.advance_real_time(0.5);
-    assert_eq!(ended.sink_count("telemetry"), 0);
+    ended.advance_real_time(secs(0.5));
+    assert_eq!(ended.sink_count(&nm("telemetry")), Count::ZERO);
     let mut standby = BridgeHarness::standby_with_sink();
-    standby.advance_real_time(0.5);
-    assert_eq!(standby.sink_count("telemetry"), 0);
+    standby.advance_real_time(secs(0.5));
+    assert_eq!(standby.sink_count(&nm("telemetry")), Count::ZERO);
 }
 
 // 3.3 NTF-06: 0.5 秒ごと。一覧・指定・残りが変わったフレームは間隔を待たず出す
 #[test]
 fn tactical_interval_0_5_seconds_and_immediate_on_change() {
     let mut h = BridgeHarness::running_with_sink();
-    h.advance_real_time(0.4999);
-    assert_eq!(h.sink_count("tactical"), 0);
-    h.advance_real_time(0.0001);
-    assert_eq!(h.sink_count("tactical"), 1);
-    h.designate_contact(12);
-    h.advance_real_time(0.0);
-    assert_eq!(h.sink_count("tactical"), 2);
+    h.advance_real_time(secs(0.4999));
+    assert_eq!(h.sink_count(&nm("tactical")), Count::ZERO);
+    h.advance_real_time(secs(0.0001));
+    assert_eq!(h.sink_count(&nm("tactical")), count(1));
+    h.designate_contact(tid(12));
+    h.advance_real_time(secs(0.0));
+    assert_eq!(h.sink_count(&nm("tactical")), count(2));
 }
 
 // 3.2 NTF-06 / RL-03: 目標の一覧は C-07 の探知中の一覧からだけ作る（C-06 の艦艇の位置を読まない）
 #[test]
 fn tactical_contacts_come_only_from_sonar_tracks() {
     let mut h = BridgeHarness::running_with_sink();
-    h.add_hidden_enemy_at(100.0, 100.0); // 探知していない敵艦（引数は eastM, northM）
-    h.advance_real_time(0.5);
+    h.add_hidden_enemy_at(pos(100.0, 100.0)); // 探知していない敵艦（引数は eastM, northM）
+    h.advance_real_time(secs(0.5));
     assert!(h.last_tactical_contacts().is_empty());
 }
 
@@ -608,13 +1074,19 @@ fn tactical_contacts_come_only_from_sonar_tracks() {
 #[test]
 fn estimate_position_converted_relative_to_own_ship() {
     let mut h = BridgeHarness::running_with_sink();
-    h.set_own_position(-350.0, 640.0);
-    h.set_estimate(800.0, 1200.0);
-    h.advance_real_time(0.5);
+    h.set_own_position(pos(-350.0, 640.0));
+    h.set_estimate(pos(800.0, 1200.0));
+    h.advance_real_time(secs(0.5));
     let c = h.last_tactical_contacts()[0].clone();
-    assert_eq!((c.estimate_position.east_m, c.estimate_position.north_m), (1150.0, 560.0));
+    assert_eq!(
+        (
+            c.estimate_position.east_m.get(),
+            c.estimate_position.north_m.get()
+        ),
+        (1150.0, 560.0)
+    );
     h.clear_estimate();
-    h.advance_real_time(0.5);
+    h.advance_real_time(secs(0.5));
     assert!(h.last_tactical_contacts()[0].estimate.is_none());
 }
 
@@ -622,60 +1094,92 @@ fn estimate_position_converted_relative_to_own_ship() {
 #[test]
 fn telemetry_position_is_absolute_own_ship() {
     let mut h = BridgeHarness::running_with_sink();
-    h.set_own_position(-350.0, 640.0);
-    h.advance_real_time(0.1);
-    assert_eq!(h.last_telemetry_position(), (-350.0, 640.0));
+    h.set_own_position(pos(-350.0, 640.0));
+    h.advance_real_time(secs(0.1));
+    assert_eq!(h.last_telemetry_position(), pos(-350.0, 640.0));
 }
 
 // 4.4 NTF-06 の torpedoStock / decoyStock は C-08 の残り（0 以上 4 以下）をそのまま載せる
 #[test]
 fn tactical_stocks_match_weapons_state() {
     let mut h = BridgeHarness::running_with_sink();
-    h.set_stocks(4, 0); // (魚雷の残り, デコイの残り)
-    h.advance_real_time(0.5);
-    assert_eq!(h.last_tactical_stocks(), (4, 0));
+    h.set_stocks(TorpedoStock::saturating(4), DecoyStock::saturating(0)); // (魚雷の残り, デコイの残り)
+    h.advance_real_time(secs(0.5));
+    assert_eq!(
+        h.last_tactical_stocks(),
+        (TorpedoStock::saturating(4), DecoyStock::saturating(0))
+    );
 }
 
 // 4.4 NTF-01 の goal: 達成条件の図形の種類ごとに、kind と各フィールドの名前が決まっている（3.2 の表）
 #[test]
 fn ready_goal_shapes_map_to_documented_kinds() {
     let areas = BridgeHarness::ready_areas();
-    let line = areas.iter().find(|a| a.id == "tokyo-sagami").unwrap();
-    assert_eq!(line.goal_kind(), "crossing_line");
-    assert!(line.goal_has_fields(&["from", "to"]));
-    let enc = areas.iter().find(|a| a.id == "okinawa").unwrap();
-    assert_eq!(enc.goal_kind(), "encirclement_exit");
-    assert!(enc.goal_has_fields(&["center", "radiusM"]));
-    let arc = areas.iter().find(|a| a.id == "arctic-bering").unwrap();
-    assert_eq!(arc.goal_kind(), "surfacing_point");
+    let line = areas
+        .iter()
+        .find(|a| a.id == Some(area("tokyo-sagami")))
+        .unwrap();
+    assert_eq!(line.goal_kind(), Some(nm("crossing_line")));
+    assert_eq!(
+        line.goal_has_fields(&[nm("from"), nm("to")]),
+        Presence::Present
+    );
+    let enc = areas
+        .iter()
+        .find(|a| a.id == Some(area("okinawa")))
+        .unwrap();
+    assert_eq!(enc.goal_kind(), Some(nm("encirclement_exit")));
+    assert_eq!(
+        enc.goal_has_fields(&[nm("center"), nm("radiusM")]),
+        Presence::Present
+    );
+    let arc = areas
+        .iter()
+        .find(|a| a.id == Some(area("arctic-bering")))
+        .unwrap();
+    assert_eq!(arc.goal_kind(), Some(nm("surfacing_point")));
 }
 
 // NTF-01: コアの起動後、最初のフレームで 1 回だけ。protocolVersion は 2
 #[test]
 fn ready_emitted_once_on_first_frame_with_protocol_version_2() {
     let mut h = BridgeHarness::booted_with_sink();
-    h.frame_with_delta_secs(0.0);
-    h.frame_with_delta_secs(0.0);
-    assert_eq!(h.sink_count("ready"), 1);
-    assert_eq!(h.last_ready().protocol_version, 2);
+    h.frame_with_delta_secs(secs(0.0));
+    h.frame_with_delta_secs(secs(0.0));
+    assert_eq!(h.sink_count(&nm("ready")), count(1));
+    assert_eq!(
+        h.last_ready().protocol_version,
+        ProtocolVersion::new(2).ok()
+    );
 }
 
 // NTF-01 の limits: 針路 0〜360（max は未満の折り返し）、深度 0〜600、速力 −5〜30
 #[test]
 fn ready_limits_match_range_rules() {
     let limits = BridgeHarness::ready_limits();
-    assert_eq!((limits.heading.min, limits.heading.max), (0.0, 360.0));
-    assert_eq!((limits.depth.min, limits.depth.max), (0.0, 600.0));
-    assert_eq!((limits.speed.min, limits.speed.max), (-5.0, 30.0));
+    let bounds =
+        |min: Option<Finite>, max: Option<Finite>| (min.map(Finite::get), max.map(Finite::get));
+    assert_eq!(
+        bounds(limits.heading.min, limits.heading.max),
+        (Some(0.0), Some(360.0))
+    );
+    assert_eq!(
+        bounds(limits.depth.min, limits.depth.max),
+        (Some(0.0), Some(600.0))
+    );
+    assert_eq!(
+        bounds(limits.speed.min, limits.speed.max),
+        (Some(-5.0), Some(30.0))
+    );
 }
 
 // NTF-03 / 2.2 の契機: 変わったときだけ。同じモードへの切り替え（CMD-05）は出さない（引き継ぐチェック 7）
 #[test]
 fn mode_notification_only_on_actual_change() {
     let mut h = BridgeHarness::running_with_sink();
-    h.push_raw(r#"{"kind": "silent", "enabled": false}"#); // 既に通常航行
+    h.push_raw(wj(r#"{"kind": "silent", "enabled": false}"#)); // 既に通常航行
     h.drain();
-    assert_eq!(h.sink_count("mode"), 0);
+    assert_eq!(h.sink_count(&nm("mode")), Count::ZERO);
 }
 
 // NTF-07: 契機の列挙と表の対応（PauseTrigger の 2 値）
@@ -683,10 +1187,10 @@ fn mode_notification_only_on_actual_change() {
 fn pause_trigger_maps_to_pause_requested_or_tab_hidden() {
     let mut h = BridgeHarness::running_with_sink();
     h.pause(PauseTrigger::Requested);
-    assert_eq!(h.last_state_trigger(), "pause_requested");
+    assert_eq!(h.last_state_trigger(), Some(nm("pause_requested")));
     h.resume();
     h.pause(PauseTrigger::TabHidden);
-    assert_eq!(h.last_state_trigger(), "pause_tab_hidden");
+    assert_eq!(h.last_state_trigger(), Some(nm("pause_tab_hidden")));
 }
 
 // NTF-07 / B-05: state が null（任務なし）のとき areaId は null。キーは省略せず null を置く（1.1）
@@ -705,7 +1209,7 @@ fn mission_state_null_has_null_area_id_key_present() {
 fn tactics_used_names_and_order_follow_table() {
     let mut h = BridgeHarness::running_with_sink();
     h.use_all_tactics_in_random_order_for_test();
-    h.end_mission_this_frame_with_failure_cause("enemy_torpedo");
+    h.end_mission_this_frame_with_failure_cause(FailureCause::EnemyTorpedo);
     let used = h.last_result_tactics();
     assert_eq!(
         used,
@@ -724,7 +1228,10 @@ fn tactics_used_names_and_order_follow_table() {
 // 3.2 NTF-08 の名前写し: BackAspectPing は backside_illumination（名前が違うので表で確かめる）
 #[test]
 fn back_aspect_ping_is_named_backside_illumination() {
-    assert_eq!(TacticKind::BackAspectPing.wire_name(), "backside_illumination");
+    assert_eq!(
+        TacticKind::BackAspectPing.wire_name(),
+        "backside_illumination"
+    );
     assert_eq!(TacticKind::QuietRunning.wire_name(), "silent_running");
     assert_eq!(TacticKind::UqcBroadcast.wire_name(), "uqc_broadcast");
 }
@@ -738,10 +1245,14 @@ fn result_failure_cause_null_on_success_and_three_values_on_failure() {
     assert_eq!(j["outcome"], "success");
     assert_eq!(j["failureCause"], serde_json::Value::Null);
 
-    for cause in ["enemy_torpedo", "enemy_collision", "seabed_collision"] {
+    for (cause, wire) in [
+        (FailureCause::EnemyTorpedo, "enemy_torpedo"),
+        (FailureCause::EnemyCollision, "enemy_collision"),
+        (FailureCause::SeabedCollision, "seabed_collision"),
+    ] {
         let mut ng = BridgeHarness::running_with_sink();
         ng.end_mission_this_frame_with_failure_cause(cause);
-        assert_eq!(ng.last_result_json()["failureCause"], cause);
+        assert_eq!(ng.last_result_json()["failureCause"], wire);
     }
 }
 
@@ -749,11 +1260,11 @@ fn result_failure_cause_null_on_success_and_three_values_on_failure() {
 #[test]
 fn situation_notification_maps_levels_and_fires_on_change_only() {
     let mut h = BridgeHarness::running_with_sink();
-    h.set_level_for_test("detected");
-    h.set_level_for_test("detected");
+    h.set_level_for_test(SituationLevel::Detected);
+    h.set_level_for_test(SituationLevel::Detected);
     // running_with_sink は開始時の一括送出（calm を含む）を捨てた状態から始まる。同じ値の 2 回目は出ない
-    assert_eq!(h.sink_count("situation"), 1);
-    assert_eq!(h.last_situation_level(), "detected");
+    assert_eq!(h.sink_count(&nm("situation")), count(1));
+    assert_eq!(h.last_situation_level(), Some(nm("detected")));
 }
 
 // NTF-10: 自艦の魚雷の命中は torpedo_hit、敵艦の発射は通知にしない、自艦への命中は own_ship_hit
@@ -761,11 +1272,11 @@ fn situation_notification_maps_levels_and_fires_on_change_only() {
 fn weapon_events_map_only_documented_cases() {
     let mut h = BridgeHarness::running_with_sink();
     h.enemy_launches_torpedo();
-    assert_eq!(h.sink_count("weapon_event"), 0);
+    assert_eq!(h.sink_count(&nm("weapon_event")), Count::ZERO);
     h.own_torpedo_hits_enemy();
-    assert_eq!(h.last_weapon_event(), "torpedo_hit");
+    assert_eq!(h.last_weapon_event(), Some(nm("torpedo_hit")));
     h.enemy_torpedo_hits_own_ship();
-    assert_eq!(h.last_weapon_event(), "own_ship_hit");
+    assert_eq!(h.last_weapon_event(), Some(nm("own_ship_hit")));
 }
 
 // NTF-11: 放送の 3 状態を出す。放送が敵艦に届いたときは morale_collapse_started
@@ -773,26 +1284,36 @@ fn weapon_events_map_only_documented_cases() {
 fn broadcast_states_map_from_c09_events() {
     let mut h = BridgeHarness::running_with_sink();
     h.start_broadcast_and_drain();
-    assert_eq!(h.last_broadcast_state(), "started");
+    assert_eq!(h.last_broadcast_state(), Some(nm("started")));
     h.broadcast_received_by_enemy();
-    assert_eq!(h.last_broadcast_state(), "morale_collapse_started");
+    assert_eq!(
+        h.last_broadcast_state(),
+        Some(nm("morale_collapse_started"))
+    );
     h.broadcast_ends();
-    assert_eq!(h.last_broadcast_state(), "ended");
+    assert_eq!(h.last_broadcast_state(), Some(nm("ended")));
 }
 
 // 3.3: 同じフレームの NTF-04（報告）は、出来事の順にすべて出す（間引かない）
 #[test]
 fn same_frame_crew_reports_are_all_emitted_in_order() {
     let mut h = BridgeHarness::running_with_sink();
-    h.emit_frame_events(&["ack_heading", "ack_silent_on", "ack_ping"]);
-    assert_eq!(h.sink_crew_kinds_last_frame(), vec!["ack_heading", "ack_silent_on", "ack_ping"]);
+    h.emit_frame_events(&[
+        ReportKind::AckHeading,
+        ReportKind::AckSilentOn,
+        ReportKind::AckPing,
+    ]);
+    assert_eq!(
+        h.sink_crew_kinds_last_frame(),
+        vec!["ack_heading", "ack_silent_on", "ack_ping"]
+    );
 }
 
 // 3.1: 通知の順序は、コアが出した順を保つ（onEvent の呼び出し順）
 #[test]
 fn notifications_delivered_in_emit_order() {
     let mut h = BridgeHarness::running_with_sink();
-    h.emit_frame_events(&["ack_heading", "ack_ping"]);
+    h.emit_frame_events(&[ReportKind::AckHeading, ReportKind::AckPing]);
     let order = h.sink_types_last_frame();
     assert_eq!(order, vec!["crew", "crew"]);
 }
@@ -803,11 +1324,11 @@ fn notifications_delivered_in_emit_order() {
 #[test]
 fn broadcast_unavailable_reports_and_does_not_start() {
     let mut h = BridgeHarness::running_with_sink();
-    h.push_raw(r#"{"kind": "broadcast_asset", "available": false}"#);
-    h.push_raw(r#"{"kind": "start_broadcast"}"#);
+    h.push_raw(wj(r#"{"kind": "broadcast_asset", "available": false}"#));
+    h.push_raw(wj(r#"{"kind": "start_broadcast"}"#));
     h.drain();
-    assert_eq!(h.last_crew_kind(), "broadcast_unavailable");
-    assert_eq!(h.sink_count("broadcast"), 0); // 始めていないので NTF-11 は出ない
+    assert_eq!(h.last_crew_kind(), Some(ReportKind::BroadcastUnavailable));
+    assert_eq!(h.sink_count(&nm("broadcast")), Count::ZERO); // 始めていないので NTF-11 は出ない
 }
 
 // ---------------------------------------------------------------------------
@@ -819,31 +1340,31 @@ fn broadcast_unavailable_reports_and_does_not_start() {
 fn send_command_forwards_raw_string_without_judgement() {
     let mut h = BridgeHarness::running();
     let raw = r#"{"kind": "heading", "value": 1e400}"#; // 無限大の JSON 表記は C-12 が判定する
-    h.send_command(raw);
-    assert_eq!(h.last_pushed_raw(), raw);
+    h.send_command(wj(raw));
+    assert_eq!(h.last_pushed_raw(), wj(raw));
 }
 
 // 4.5 SE-10: 受け口が無い・例外を投げたら、その通知を捨てて続ける。後続の通知は送る
 #[test]
 fn sink_error_drops_notification_and_continues() {
     let mut h = BridgeHarness::running_with_throwing_sink_once();
-    h.emit_frame_events(&["ack_heading", "ack_ping"]);
-    assert_eq!(h.delivered_count(), 1);
+    h.emit_frame_events(&[ReportKind::AckHeading, ReportKind::AckPing]);
+    assert_eq!(h.delivered_count(), count(1));
 }
 
 // 4.5 SE-11: シリアライズに失敗した通知は捨て、パニックしない
 #[test]
 fn serialization_failure_drops_notification() {
     let mut h = BridgeHarness::running_with_unserializable_next();
-    h.emit_frame_events(&["ack_ping"]);
-    assert_eq!(h.delivered_count(), 0);
+    h.emit_frame_events(&[ReportKind::AckPing]);
+    assert_eq!(h.delivered_count(), Count::ZERO);
 }
 
 // 4.5 release: 開発用の下令を足さない。17 種の kind の外（開発用の名前）は unknown_kind
 #[test]
 fn only_seventeen_documented_kinds_are_accepted() {
     let mut h = BridgeHarness::running();
-    h.push_raw(r#"{"kind": "debug_set_state", "state": "ended"}"#);
+    h.push_raw(wj(r#"{"kind": "debug_set_state", "state": "ended"}"#));
     assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind]);
 }
 
@@ -866,8 +1387,8 @@ proptest! {
             contact_lost(tid(id)),
         ];
         for r in &reports {
-            let n = r.text().chars().count();
-            prop_assert!((1..=120).contains(&n), "長さ {n}: {}", r.text());
+            let n = r.report_text().as_str().chars().count();
+            prop_assert!((1..=120).contains(&n), "長さ {n}: {}", r.report_text().as_str());
         }
     }
 
@@ -875,7 +1396,7 @@ proptest! {
     #[test]
     fn echo_bearing_always_three_digits(bearing in 0.0f64..360.0, distance in 0u32..100_000) {
         let r = echo_returned(brg(bearing), dst(distance));
-        let text = r.text();
+        let text = r.report_text().as_str();
         let rest = text.strip_prefix("方位 ").expect("本文は「方位 」で始まる");
         let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
         prop_assert_eq!(digits.len(), 3);

@@ -10,20 +10,27 @@ use bevy::prelude::*;
 use bevy_rapier3d::prelude::{Collider, RigidBody};
 
 use super::visibility;
-use crate::effects::vessel_look::{spawn_vessel_visual, VesselLook};
-use crate::acoustics::{self, BaffleHalfAngle, Listener, ListenerPreset, RearBaffle, SoundSource, SourceKind};
+use crate::acoustics::{
+    self, BaffleHalfAngle, Listener, ListenerPreset, RearBaffle, SoundSource, SourceKind,
+};
+use crate::effects::EffectSettings;
+use crate::effects::vessel_look::{VesselLook, spawn_vessel_visual, spawn_vessel_visual_textured};
 use crate::mission::CoreParts;
 use crate::situation::EnemyShip;
 use crate::submarine::OwnShip;
-use crate::units::{Depth, Distance, Finite, Heading, HorizontalPosition, NoiseLevel, Position, VesselId};
+use crate::surface_tex::DetailLevel;
+use crate::units::{
+    Depth, Distance, Finite, Freshness, Generation, Heading, HorizontalPosition, NoiseLevel,
+    Position, VesselId,
+};
 use crate::vessels::{ListenerKind, VesselKind, VesselMark, Vessels};
 
-/// 敵原潜の死角の半角（度）。設計値は `acoustics-sonar.md` 5 章の表。
-const SUBMARINE_REAR_HALF_ANGLE_DEG: f32 = 30.0; // primitive-ok: 設計値の定数
+/// 敵原潜の死角の半角（度）。設計値は `acoustics-sonar.md` 5 章の表。`BaffleHalfAngle` の生成を通す。
+const SUBMARINE_REAR_HALF_ANGLE: Finite = Finite::from_const(30.0);
 /// 敵原潜の死角の最大距離（m）。
-const SUBMARINE_REAR_MAX_DISTANCE_M: f32 = 1500.0; // primitive-ok: 設計値の定数
+const SUBMARINE_REAR_MAX_DISTANCE: Distance = Distance::from_const(1500.0);
 /// 敵艦の接触の判定に使う球の半径（m）。
-const ENEMY_CONTACT_RADIUS_M: f32 = 30.0; // primitive-ok: 設計値の定数
+const ENEMY_CONTACT_RADIUS: Distance = Distance::from_const(30.0);
 
 /// 艦艇の音源の実体の印。
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +47,7 @@ pub struct VesselEars {
 /// 作った実体の控え。
 #[derive(Resource, Debug, Default)]
 pub struct VesselBodies {
-    generation: Option<u32>, // primitive-ok: 作り直しの世代の数
+    generation: Option<Generation>,
     spawned: Vec<Entity>,
 }
 
@@ -51,10 +58,6 @@ struct Snapshot {
     heading: Heading,
     noise: NoiseLevel,
     ears: Option<(ListenerKind, Depth)>,
-}
-
-fn finite(raw: f32) -> Finite { // primitive-ok: 生成関数への橋渡し
-    Finite::new(raw).unwrap_or_else(|_| Finite::new(0.0).expect("0 は有限"))
 }
 
 fn snapshots(vessels: &Vessels) -> Vec<Snapshot> {
@@ -69,7 +72,9 @@ fn snapshots(vessels: &Vessels) -> Vec<Snapshot> {
                 at: Position::new(vessels.position_of(id), vessels.depth_of(id)),
                 heading: vessels.heading_of(id),
                 noise: vessels.noise_of(id),
-                ears: vessels.listener_of(id).map(|listener| (listener.kind(), listener.depth())),
+                ears: vessels
+                    .listener_of(id)
+                    .map(|listener| (listener.kind(), listener.depth())),
             })
         })
         .collect()
@@ -101,28 +106,54 @@ fn transform_at(at: HorizontalPosition, depth: Depth, heading: Heading) -> Trans
 }
 
 fn submarine_rear() -> Option<RearBaffle> {
-    let angle = BaffleHalfAngle::new(finite(SUBMARINE_REAR_HALF_ANGLE_DEG)).ok()?;
-    let reach = Distance::new(finite(SUBMARINE_REAR_MAX_DISTANCE_M)).ok()?;
-    Some(RearBaffle::new(angle, reach))
+    let angle: BaffleHalfAngle = BaffleHalfAngle::new(SUBMARINE_REAR_HALF_ANGLE).ok()?;
+    Some(RearBaffle::new(angle, SUBMARINE_REAR_MAX_DISTANCE))
 }
 
 /// 外観を子として付ける。メッシュと材質の置き場が無い組み立て（描画なしの結合試験）では付けない。
 fn attach_look(world: &mut World, body: Entity, look: VesselLook) {
-    if !world.contains_resource::<Assets<Mesh>>() || !world.contains_resource::<Assets<StandardMaterial>>() {
+    if !world.contains_resource::<Assets<Mesh>>()
+        || !world.contains_resource::<Assets<StandardMaterial>>()
+    {
         return;
     }
-    let visual: Entity = world.resource_scope(|world: &mut World, mut meshes: Mut<Assets<Mesh>>| {
-        world.resource_scope(|world: &mut World, mut materials: Mut<Assets<StandardMaterial>>| {
-            let mut queue: CommandQueue = CommandQueue::default();
-            let visual: Entity = {
-                let mut commands: Commands = Commands::new(&mut queue, world);
-                spawn_vessel_visual(&mut commands, &mut meshes, &mut materials, look)
-            };
-            queue.apply(world);
-            visual
-        })
-    });
-    world.entity_mut(body).insert(Visibility::default()).add_child(visual);
+    let detail: DetailLevel = DetailLevel::from_quality(
+        world
+            .get_resource::<EffectSettings>()
+            .copied()
+            .unwrap_or_default()
+            .quality,
+    );
+    let has_images = world.contains_resource::<Assets<Image>>();
+    let visual: Entity =
+        world.resource_scope(|world: &mut World, mut meshes: Mut<Assets<Mesh>>| {
+            world.resource_scope(
+                |world: &mut World, mut materials: Mut<Assets<StandardMaterial>>| {
+                    let mut queue: CommandQueue = CommandQueue::default();
+                    let visual: Entity = if has_images {
+                        world.resource_scope(|world: &mut World, mut images: Mut<Assets<Image>>| {
+                            let mut commands: Commands = Commands::new(&mut queue, world);
+                            spawn_vessel_visual_textured(
+                                &mut commands,
+                                &mut meshes,
+                                &mut materials,
+                                Some((&mut images, detail)),
+                                look,
+                            )
+                        })
+                    } else {
+                        let mut commands: Commands = Commands::new(&mut queue, world);
+                        spawn_vessel_visual(&mut commands, &mut meshes, &mut materials, look)
+                    };
+                    queue.apply(world);
+                    visual
+                },
+            )
+        });
+    world
+        .entity_mut(body)
+        .insert(Visibility::default())
+        .add_child(visual);
 }
 
 fn spawn_all(world: &mut World, snapshots: &[Snapshot]) -> Vec<Entity> {
@@ -139,7 +170,7 @@ fn spawn_all(world: &mut World, snapshots: &[Snapshot]) -> Vec<Entity> {
                 body.insert((
                     EnemyShip,
                     RigidBody::Fixed,
-                    Collider::ball(ENEMY_CONTACT_RADIUS_M),
+                    Collider::ball(ENEMY_CONTACT_RADIUS.get()),
                 ));
             }
             let body_id: Entity = body.id();
@@ -150,7 +181,11 @@ fn spawn_all(world: &mut World, snapshots: &[Snapshot]) -> Vec<Entity> {
         }
         if let Some((kind, depth)) = snap.ears {
             let at: Position = Position::new(snap.at.horizontal(), depth);
-            let rear: Option<RearBaffle> = if kind == ListenerKind::BowSonar { submarine_rear() } else { None };
+            let rear: Option<RearBaffle> = if kind == ListenerKind::BowSonar {
+                submarine_rear()
+            } else {
+                None
+            };
             let mut ears = world.spawn((
                 VesselEars { id: snap.id },
                 EnemyShip,
@@ -168,30 +203,48 @@ fn spawn_all(world: &mut World, snapshots: &[Snapshot]) -> Vec<Entity> {
 
 /// C-06 の状態を実体へ写す。実体が古ければ（世代が変わっていれば）作り直す。F3 の頭で毎フレーム呼ぶ。
 pub fn sync(world: &mut World) {
-    let (generation, snapshots): (u32, Vec<Snapshot>) = { // primitive-ok: 作り直しの世代の数
+    let (generation, snapshots): (Generation, Vec<Snapshot>) = {
         let parts = world.resource::<CoreParts>();
         (parts.vessels.generation(), snapshots(&parts.vessels))
     };
-    let current: bool = world.get_resource::<VesselBodies>().is_some_and(|bodies| bodies.generation == Some(generation)); // primitive-ok: 真偽の判定結果
-    if !current {
-        let old: Vec<Entity> = world.get_resource::<VesselBodies>().map_or_else(Vec::new, |b| b.spawned.clone());
+    let current: Freshness = if world
+        .get_resource::<VesselBodies>()
+        .is_some_and(|bodies| bodies.generation == Some(generation))
+    {
+        Freshness::Current
+    } else {
+        Freshness::Stale
+    };
+    if current == Freshness::Stale {
+        let old: Vec<Entity> = world
+            .get_resource::<VesselBodies>()
+            .map_or_else(Vec::new, |b| b.spawned.clone());
         for entity in old {
             let _ = world.despawn(entity);
         }
         let spawned: Vec<Entity> = spawn_all(world, &snapshots);
-        world.insert_resource(VesselBodies { generation: Some(generation), spawned });
+        world.insert_resource(VesselBodies {
+            generation: Some(generation),
+            spawned,
+        });
         return;
     }
     let mut bodies = world.query::<(&VesselBody, &mut Transform, &mut SoundSource)>();
     for (body, mut transform, mut source) in bodies.iter_mut(world) {
-        let Some(snap) = snapshots.iter().find(|s| s.id == body.id) else { continue };
+        let Some(snap) = snapshots.iter().find(|s| s.id == body.id) else {
+            continue;
+        };
         *transform = transform_at(snap.at.horizontal(), snap.at.depth(), snap.heading);
         source.set_noise(snap.noise);
     }
     let mut ears = world.query::<(&VesselEars, &mut Transform)>();
     for (ear, mut transform) in ears.iter_mut(world) {
-        let Some(snap) = snapshots.iter().find(|s| s.id == ear.id) else { continue };
-        let Some((_, depth)) = snap.ears else { continue };
+        let Some(snap) = snapshots.iter().find(|s| s.id == ear.id) else {
+            continue;
+        };
+        let Some((_, depth)) = snap.ears else {
+            continue;
+        };
         *transform = transform_at(snap.at.horizontal(), depth, snap.heading);
     }
 }

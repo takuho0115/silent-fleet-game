@@ -13,22 +13,26 @@ pub mod testing;
 
 use bevy::log::error;
 use bevy::prelude::*;
-use bevy_rapier3d::prelude::{ActiveCollisionTypes, ActiveEvents, Collider, CollisionEvent, RigidBody};
+use bevy_rapier3d::prelude::{
+    ActiveCollisionTypes, ActiveEvents, Collider, CollisionEvent, RigidBody,
+};
 
 use crate::acoustics::{Listener, ListenerPreset, SoundSource, SourceKind};
 use crate::ocean::OceanEnvironment;
 use crate::scenario::{Current, OwnStart};
-use crate::units::{Depth, HorizontalPosition, MissionClock, Speed};
+use crate::units::{Count, Depth, HorizontalPosition, HullLength, MissionClock, Presence, Speed};
 use control::{
-    ContactSpeed, CrossingDirection, DepthOrder, HoldCause, NavigationMode, SilentSwitch, SpeedOrder, StepDirection,
-    TargetItem, TargetValue,
+    ContactSpeed, CrossingDirection, DepthOrder, HoldCause, NavigationMode, RangeAdjustment,
+    SilentSwitch, SpeedOrder, StepDirection, TargetItem, TargetValue,
 };
 pub use state::OwnShipState;
 
-/// 艦体の全長（m）。接触の衝突形状に使う。
-const HULL_LENGTH_M: f32 = 110.0; // primitive-ok: 型定義に 艦体の寸法 の型が無い
-/// 艦体の半径（m）。
-const HULL_RADIUS_M: f32 = 5.0; // primitive-ok: 型定義に 艦体の寸法 の型が無い
+use crate::units::Distance;
+
+/// 艦体の全長。接触の衝突形状に使う。
+const HULL_LENGTH: HullLength = HullLength::from_const(110.0);
+/// 艦体の半径。
+const HULL_RADIUS: Distance = Distance::from_const(5.0);
 
 /// 「自艦である」印。C-10 や C-14 などが自艦を見分ける。
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,23 +41,46 @@ pub struct OwnShip;
 /// 受け付ける要求（OS-REQ-01〜05）。送るのは C-12 だけで、値は C-12 が丸めた後のもの。
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub enum OwnShipOrder {
-    Heading(crate::units::Heading),
-    Depth(DepthOrder),
-    Speed(SpeedOrder),
-    Step { item: TargetItem, direction: StepDirection },
+    Heading(crate::units::Heading, RangeAdjustment),
+    Depth(DepthOrder, RangeAdjustment),
+    Speed(SpeedOrder, RangeAdjustment),
+    Step {
+        item: TargetItem,
+        direction: StepDirection,
+    },
     Silent(SilentSwitch),
 }
 
 /// 出す出来事（OS-EV-01〜07）。文言は C-13 が作る。
 #[derive(Message, Debug, Clone, Copy, PartialEq)]
 pub enum OwnShipEvent {
-    TargetUpdated { item: TargetItem, new_target: TargetValue, current: TargetValue },
-    SilentSpeedLimited { requested: SpeedOrder, limit: Speed },
-    DepthTargetHeld { requested: DepthOrder, held: Depth, cause: HoldCause },
+    TargetUpdated {
+        item: TargetItem,
+        new_target: TargetValue,
+        current: TargetValue,
+        adjustment: RangeAdjustment,
+    },
+    SilentSpeedLimited {
+        requested: SpeedOrder,
+        limit: Speed,
+    },
+    DepthTargetHeld {
+        requested: DepthOrder,
+        held: Depth,
+        cause: HoldCause,
+    },
     ModeChanged(NavigationMode),
-    Arrived { item: TargetItem, value: TargetValue },
-    ThermoclineCrossed { direction: CrossingDirection },
-    Contacted { other: Entity, speed: ContactSpeed },
+    Arrived {
+        item: TargetItem,
+        value: TargetValue,
+    },
+    ThermoclineCrossed {
+        direction: CrossingDirection,
+    },
+    Contacted {
+        other: Entity,
+        speed: ContactSpeed,
+    },
 }
 
 /// C-03 から位置で引いた値。引けない値は `None`（SE-11: その作用を飛ばして続ける）。
@@ -84,12 +111,13 @@ impl PendingContacts {
         self.0.push(other);
     }
 
-    pub fn len(&self) -> usize { // primitive-ok: 試験用の件数
-        self.0.len()
+    pub fn len(&self) -> Count {
+        Count::of_len(self.0.len())
     }
 
-    pub fn is_empty(&self) -> bool { // primitive-ok: 真偽の判定結果
-        self.0.is_empty()
+    /// 待ちが空かどうか。
+    pub fn occupancy(&self) -> Presence {
+        self.len().occupancy()
     }
 
     fn take(&mut self) -> Vec<Entity> {
@@ -155,9 +183,15 @@ pub fn prepare(world: &mut World, start: Option<OwnStart>) -> Result<Entity, Pre
     };
     let state: OwnShipState = OwnShipState::new(start);
     let transform: Transform = transform_of(&state);
-    let source: SoundSource = SoundSource::new(SourceKind::Submarine, state.position(), state.noise());
-    let listener: Listener = Listener::new(ListenerPreset::OwnSonar, state.position(), state.heading(), None);
-    let half_segment: f32 = (HULL_LENGTH_M - 2.0 * HULL_RADIUS_M) / 2.0; // primitive-ok: 計算の途中値
+    let source: SoundSource =
+        SoundSource::new(SourceKind::Submarine, state.position(), state.noise());
+    let listener: Listener = Listener::new(
+        ListenerPreset::OwnSonar,
+        state.position(),
+        state.heading(),
+        None,
+    );
+    let half_segment = (HULL_LENGTH.get() - 2.0 * HULL_RADIUS.get()) / 2.0;
     world.insert_resource(PendingContacts::default());
     let entity: Entity = world
         .spawn((
@@ -168,7 +202,7 @@ pub fn prepare(world: &mut World, start: Option<OwnStart>) -> Result<Entity, Pre
             listener,
             // 剛体は接触の検出だけに使う。位置は C-05 が進める。
             RigidBody::KinematicPositionBased,
-            Collider::capsule_z(half_segment, HULL_RADIUS_M),
+            Collider::capsule_z(half_segment, HULL_RADIUS.get()),
             ActiveEvents::COLLISION_EVENTS,
             ActiveCollisionTypes::default() | ActiveCollisionTypes::KINEMATIC_STATIC,
         ))
@@ -178,7 +212,10 @@ pub fn prepare(world: &mut World, start: Option<OwnStart>) -> Result<Entity, Pre
 
 /// 片付け（3.5）。自艦の実体と、到達の待ち・保持した速力・通過の検出・接触の待ちをすべて消す。
 pub fn teardown(world: &mut World) {
-    let ships: Vec<Entity> = world.query_filtered::<Entity, With<OwnShip>>().iter(world).collect();
+    let ships: Vec<Entity> = world
+        .query_filtered::<Entity, With<OwnShip>>()
+        .iter(world)
+        .collect();
     for ship in ships {
         world.despawn(ship);
     }
@@ -186,7 +223,10 @@ pub fn teardown(world: &mut World) {
 }
 
 fn ship_entity(world: &mut World) -> Option<Entity> {
-    world.query_filtered::<Entity, With<OwnShip>>().iter(world).next()
+    world
+        .query_filtered::<Entity, With<OwnShip>>()
+        .iter(world)
+        .next()
 }
 
 /// 状態から Transform と放射雑音を実体に反映する。
@@ -247,7 +287,10 @@ pub fn run_advance(
     };
     let sample: SeaSample = sea(at);
     let contacts: Vec<Entity> = match clock {
-        MissionClock::Running(_) => world.get_resource_mut::<PendingContacts>().map(|mut p| p.take()).unwrap_or_default(),
+        MissionClock::Running(_) => world
+            .get_resource_mut::<PendingContacts>()
+            .map(|mut p| p.take())
+            .unwrap_or_default(),
         MissionClock::Stopped => Vec::new(),
     };
     let events: Vec<OwnShipEvent> = match world.get_mut::<OwnShipState>(entity) {

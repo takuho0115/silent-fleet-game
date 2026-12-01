@@ -88,31 +88,47 @@ impl MissionParts for CoreParts {
 
 impl CoreParts {
     /// 引いた定義で 1 つの準備を行う。準備が中止されたときは `Skipped`。
-    pub fn prepare_with(&mut self, world: &mut World, part: PartKind, definition: &AreaDefinition) -> PrepareOutcome {
-        let done: bool = match part { // primitive-ok: 真偽の判定結果
-            PartKind::Ocean => ocean::prepare(world, definition).is_ok(),
+    pub fn prepare_with(
+        &mut self,
+        world: &mut World,
+        part: PartKind,
+        definition: &AreaDefinition,
+    ) -> PrepareOutcome {
+        match part {
+            PartKind::Ocean => {
+                if ocean::prepare(world, definition).is_ok() {
+                    PrepareOutcome::Prepared
+                } else {
+                    PrepareOutcome::Skipped
+                }
+            }
             PartKind::Acoustics => {
                 acoustics::prepare(world);
-                true
+                PrepareOutcome::Prepared
             }
-            PartKind::OwnShip => submarine::prepare(world, Some(definition.own_start())).is_ok(),
+            PartKind::OwnShip => {
+                if submarine::prepare(world, Some(definition.own_start())).is_ok() {
+                    PrepareOutcome::Prepared
+                } else {
+                    PrepareOutcome::Skipped
+                }
+            }
             PartKind::Sonar => {
                 sonar::prepare(world);
-                true
+                PrepareOutcome::Prepared
             }
             PartKind::Weapons => {
                 self.weapons.prepare();
-                true
+                PrepareOutcome::Prepared
             }
             PartKind::Uqc => {
                 self.uqc.prepare();
-                true
+                PrepareOutcome::Prepared
             }
             PartKind::Vessels => {
                 self.vessels.prepare(definition);
-                true
+                PrepareOutcome::Prepared
             }
-        };
-        if done { PrepareOutcome::Prepared } else { PrepareOutcome::Skipped }
+        }
     }
 }

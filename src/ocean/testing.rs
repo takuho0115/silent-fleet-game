@@ -1,22 +1,21 @@
 //! C-03 の試験用ハーネス（feature `test-support`）。ECS の World を持ち、準備・照会・片付けを呼ぶ。
-//! 位置は試験が (東, 北) の f32 で渡す。
+//! 位置は `HorizontalPosition` で渡す（東・北）。
 
 use bevy::prelude::*;
 use bevy_rapier3d::prelude::Collider;
 
-use super::{prepare, teardown, OceanEnvironment};
+use super::{OceanEnvironment, prepare, teardown};
 use crate::scenario::{AreaDefinition, Current, Thermocline};
-use crate::terrain::heightfield::Heightfield;
 use crate::terrain::Seabed;
-use crate::units::{AreaId, Finite, HorizontalPosition};
+use crate::units::{AreaId, Count, Depth, GridChecksum, HorizontalPosition, Presence};
 
 /// 格子の読み取り専用の見え方。
 pub struct GridView {
-    samples: usize, // primitive-ok: 試験用の値
+    samples: Count,
 }
 
 impl GridView {
-    pub fn samples_per_side(&self) -> usize { // primitive-ok: 試験用の値
+    pub fn samples_per_side(&self) -> Count {
         self.samples
     }
 }
@@ -25,13 +24,11 @@ pub struct OceanHarness {
     world: World,
 }
 
-fn at(east: f32, north: f32) -> Option<HorizontalPosition> { // primitive-ok: 試験用の値
-    Some(HorizontalPosition::new(Finite::new(east).ok()?, Finite::new(north).ok()?))
-}
-
 impl OceanHarness {
     pub fn empty() -> OceanHarness {
-        OceanHarness { world: World::new() }
+        OceanHarness {
+            world: World::new(),
+        }
     }
 
     pub fn prepared(definition: &AreaDefinition) -> OceanHarness {
@@ -57,29 +54,29 @@ impl OceanHarness {
         self.world.get_resource::<OceanEnvironment>()
     }
 
-    pub fn environment_count(&self) -> usize { // primitive-ok: 試験用の値
-        usize::from(self.env().is_some())
+    pub fn environment_count(&self) -> Count {
+        Count::of_len(usize::from(self.env().is_some()))
     }
 
     pub fn area_id(&self) -> Option<AreaId> {
         self.env().map(|e| e.area_id().clone())
     }
 
-    pub fn seabed_at_opt(&self, east: f32, north: f32) -> Option<f32> { // primitive-ok: 試験用の値
-        Some(self.env()?.seabed_depth(at(east, north)?).get())
+    pub fn seabed_at_opt(&self, position: HorizontalPosition) -> Option<Depth> {
+        Some(self.env()?.seabed_depth(position))
     }
 
     /// 海洋環境が無いときは NaN で返さず、試験の側が `seabed_at_opt` を使う。
-    pub fn seabed_at(&mut self, east: f32, north: f32) -> f32 { // primitive-ok: 試験用の値
-        self.seabed_at_opt(east, north).expect("environment prepared")
+    pub fn seabed_at(&mut self, position: HorizontalPosition) -> Depth {
+        self.seabed_at_opt(position).expect("environment prepared")
     }
 
-    pub fn ice_underside_opt(&self, east: f32, north: f32) -> Option<f32> { // primitive-ok: 試験用の値
-        Some(self.env()?.ice_underside(at(east, north)?)?.get())
+    pub fn ice_underside_opt(&self, position: HorizontalPosition) -> Option<Depth> {
+        self.env()?.ice_underside(position)
     }
 
-    pub fn ice_underside_at(&mut self, east: f32, north: f32) -> Option<f32> { // primitive-ok: 試験用の値
-        self.ice_underside_opt(east, north)
+    pub fn ice_underside_at(&mut self, position: HorizontalPosition) -> Option<Depth> {
+        self.ice_underside_opt(position)
     }
 
     pub fn thermocline_opt(&self) -> Option<Thermocline> {
@@ -90,36 +87,62 @@ impl OceanHarness {
         self.thermocline_opt()
     }
 
-    pub fn thermocline_at(&mut self, _east: f32, _north: f32) -> Option<Thermocline> { // primitive-ok: 試験用の値
+    pub fn thermocline_at(&mut self, _position: HorizontalPosition) -> Option<Thermocline> {
         self.thermocline_opt()
     }
 
-    pub fn current_opt(&self, east: f32, north: f32) -> Option<Current> { // primitive-ok: 試験用の値
-        self.env()?.current(at(east, north)?)
+    pub fn current_opt(&self, position: HorizontalPosition) -> Option<Current> {
+        self.env()?.current(position)
     }
 
-    pub fn current_at(&mut self, east: f32, north: f32) -> Option<Current> { // primitive-ok: 試験用の値
-        self.current_opt(east, north)
+    pub fn current_at(&mut self, position: HorizontalPosition) -> Option<Current> {
+        self.current_opt(position)
     }
 
-    pub fn grid_checksum(&self) -> u64 { // primitive-ok: 試験用の値
-        self.env().map(|e| e.grid().checksum()).unwrap_or_default()
+    pub fn grid_checksum(&self) -> GridChecksum {
+        self.env()
+            .map(|e| e.grid().checksum())
+            .unwrap_or(GridChecksum::new(0))
     }
 
     pub fn grid_view(&self) -> GridView {
-        GridView { samples: self.env().map(|e| Heightfield::samples(e.grid())).unwrap_or_default() }
+        let samples = self
+            .env()
+            .map(|e| e.grid().samples().get())
+            .unwrap_or_default();
+        GridView {
+            samples: Count::of_len(samples),
+        }
     }
 
-    pub fn seabed_entity_count(&self) -> usize { // primitive-ok: 試験用の値
-        self.world.iter_entities().filter(|e| e.contains::<Seabed>()).count()
+    pub fn seabed_entity_count(&self) -> Count {
+        Count::of_len(
+            self.world
+                .iter_entities()
+                .filter(|e| e.contains::<Seabed>())
+                .count(),
+        )
     }
 
-    pub fn seabed_entity_has_marker(&self) -> bool { // primitive-ok: 試験用の値
-        self.world.iter_entities().any(|e| e.contains::<Seabed>() && e.contains::<Collider>())
+    pub fn seabed_entity_has_marker(&self) -> Presence {
+        let found = self
+            .world
+            .iter_entities()
+            .any(|e| e.contains::<Seabed>() && e.contains::<Collider>());
+        if found {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
     }
 
     /// 印の付いていない衝突形状（氷盤など）の数。氷盤に衝突形状は持たせない。
-    pub fn ice_collider_count(&self) -> usize { // primitive-ok: 試験用の値
-        self.world.iter_entities().filter(|e| e.contains::<Collider>() && !e.contains::<Seabed>()).count()
+    pub fn ice_collider_count(&self) -> Count {
+        Count::of_len(
+            self.world
+                .iter_entities()
+                .filter(|e| e.contains::<Collider>() && !e.contains::<Seabed>())
+                .count(),
+        )
     }
 }

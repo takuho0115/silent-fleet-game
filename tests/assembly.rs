@@ -1,15 +1,19 @@
 // 確定版（tests, core-assembly 担当）。build_app・StartupError・Backend は詳細設計 rendering.md 3.4 の名前。
-// frame_real_delta・max_frame_delta・physics_step_seconds・physics_timestep_cap・WASM_OUTPUTS・
+// max_frame_delta・physics_step_seconds・physics_timestep_cap・WASM_OUTPUTS・
 // schedule_order_labels・active_backend は設計が名前を決めていない。このテストが決めた仕様として
 // implement が lib.rs に置く（schedule_order_labels は feature `test-support`）。
+// エンジンの生の差は FrameDeltaSeconds::from_engine（units.rs）が受ける。順序の印は app::Step の列挙。
 // 出典: rendering.md 3.4.2〜3.4.5、requirements.md AC-102・AC-104・AC-099・AC-100・FR-035・要件 8.2、
 //       conceptual-model.md INV-14（一時停止中は位置と探知が変わらない）。
 // 2 つのビルドの違いは Cargo の feature で決まるため、feature ごとに cfg で分けて書く。
 
-use silent_fleet::units::{Finite, FrameDeltaSeconds, MissionClock};
+#[cfg(any(feature = "webgpu", feature = "webgl2"))]
+use silent_fleet::active_backend;
+use silent_fleet::app::Step;
+use silent_fleet::units::{Finite, FrameDeltaSeconds, MissionClock, RelativePath};
 use silent_fleet::{
-    active_backend, build_app, frame_real_delta, max_frame_delta, physics_step_seconds,
-    physics_timestep_cap, schedule_order_labels, Backend, StartupError, WASM_OUTPUTS,
+    Backend, StartupError, WASM_OUTPUTS, build_app, max_frame_delta, physics_step_seconds,
+    physics_timestep_cap, schedule_order_labels,
 };
 
 fn fds(v: f32) -> FrameDeltaSeconds {
@@ -18,37 +22,41 @@ fn fds(v: f32) -> FrameDeltaSeconds {
 
 // ---------------------------------------------------------------------------
 // F1: 実時間の差の上限（要件 8.2。1 フレームで進める時間は最大 1 秒）
-// frame_real_delta は、エンジンの生の差（f32。負・非有限もありうる）を FrameDeltaSeconds にする。
+// FrameDeltaSeconds::from_engine は、エンジンの生の差（f32。負・非有限もありうる）を FrameDeltaSeconds にする。
 // 引数が生の f32 なのは、エンジンの境界で型が決まるため（primitive-ok の対象）。
 // ---------------------------------------------------------------------------
 
 // 要件 8.2 境界: 1 秒ちょうどは 1 秒、超えた分は 1 秒に丸まる
 #[test]
 fn real_delta_is_capped_at_one_second() {
-    assert_eq!(frame_real_delta(1.0).get(), 1.0);
-    assert_eq!(frame_real_delta(1.0001).get(), 1.0);
-    assert_eq!(frame_real_delta(30.0).get(), 1.0, "タブが隠れて戻った最初のフレーム");
+    assert_eq!(FrameDeltaSeconds::from_engine(1.0).get(), 1.0);
+    assert_eq!(FrameDeltaSeconds::from_engine(1.0001).get(), 1.0);
+    assert_eq!(
+        FrameDeltaSeconds::from_engine(30.0).get(),
+        1.0,
+        "タブが隠れて戻った最初のフレーム"
+    );
 }
 
 // 要件 8.2 通常: 上限より小さい差はそのまま。境界 0 もそのまま
 #[test]
 fn real_delta_below_cap_is_kept() {
-    assert!((frame_real_delta(0.016).get() - 0.016).abs() < 1e-6);
-    assert_eq!(frame_real_delta(0.0).get(), 0.0);
+    assert!((FrameDeltaSeconds::from_engine(0.016).get() - 0.016).abs() < 1e-6);
+    assert_eq!(FrameDeltaSeconds::from_engine(0.0).get(), 0.0);
 }
 
 // 設計 3.4.5 異常系（SE-11）: 負の差は 0 として扱う
 #[test]
 fn negative_real_delta_becomes_zero() {
-    assert_eq!(frame_real_delta(-0.5).get(), 0.0);
+    assert_eq!(FrameDeltaSeconds::from_engine(-0.5).get(), 0.0);
 }
 
 // 設計 3.4.5 異常系（SE-11）: 有限でない差は 0 として扱う（上限では丸めない）
 #[test]
 fn non_finite_real_delta_becomes_zero() {
-    assert_eq!(frame_real_delta(f32::NAN).get(), 0.0);
-    assert_eq!(frame_real_delta(f32::INFINITY).get(), 0.0);
-    assert_eq!(frame_real_delta(f32::NEG_INFINITY).get(), 0.0);
+    assert_eq!(FrameDeltaSeconds::from_engine(f32::NAN).get(), 0.0);
+    assert_eq!(FrameDeltaSeconds::from_engine(f32::INFINITY).get(), 0.0);
+    assert_eq!(FrameDeltaSeconds::from_engine(f32::NEG_INFINITY).get(), 0.0);
 }
 
 // 設計 3.4.2: エンジンの時間の上限と物理の 1 回の上限は、同じ 1 秒にそろえる
@@ -72,7 +80,7 @@ fn physics_gets_zero_while_mission_clock_is_stopped() {
 // AC-104: タブが隠れて戻った最初のフレーム（実時間は 30 秒進んだが、一時停止の要求が先に効き、時計は止まる）も物理は 0
 #[test]
 fn physics_gets_zero_when_tab_was_hidden() {
-    let _real = frame_real_delta(30.0); // 実時間の差は上限の 1 秒に丸まるが、時計が止まっていれば使わない
+    let _real = FrameDeltaSeconds::from_engine(30.0); // 実時間の差は上限の 1 秒に丸まるが、時計が止まっていれば使わない
     assert_eq!(physics_step_seconds(MissionClock::Stopped).get(), 0.0);
 }
 
@@ -86,14 +94,17 @@ fn physics_gets_clock_delta_while_running() {
 // 設計 3.4.5 境界: 進むフレームの差が上限ちょうど（1 秒）のとき、物理の 1 回は 1 秒
 #[test]
 fn physics_step_at_one_second_cap_while_running() {
-    let t = physics_step_seconds(MissionClock::Running(frame_real_delta(5.0)));
+    let t = physics_step_seconds(MissionClock::Running(FrameDeltaSeconds::from_engine(5.0)));
     assert_eq!(t.get(), 1.0);
 }
 
 // 境界: 進むフレームで差が 0 のとき、物理へ渡す時間は 0
 #[test]
 fn physics_step_zero_delta_while_running_is_zero() {
-    assert_eq!(physics_step_seconds(MissionClock::Running(fds(0.0))).get(), 0.0);
+    assert_eq!(
+        physics_step_seconds(MissionClock::Running(fds(0.0))).get(),
+        0.0
+    );
 }
 
 // INV-14 / AC-102: 止まっているフレームは何回続けても 0（時計の状態だけで決まる）
@@ -113,23 +124,46 @@ fn physics_stays_zero_over_many_stopped_frames() {
 fn pause_is_applied_before_clock_decision_before_simulation() {
     let app = build_app(Backend::WebGl2);
     let order = schedule_order_labels(&app);
-    let pos = |name: &str| order.iter().position(|s| s == name).expect(name);
-    assert!(pos("F1_apply_commands") < pos("F2_decide_clock"));
-    assert!(pos("F2_decide_clock") < pos("F3_simulation"));
-    assert!(pos("F3_simulation") < pos("F4_situation"));
-    assert!(pos("F4_situation") < pos("F5_judge"));
-    assert!(pos("F5_judge") < pos("F6_report"));
-    assert!(pos("F6_report") < pos("F7_render_prep"));
+    let pos = |step: Step| {
+        order
+            .iter()
+            .position(|s| *s == step)
+            .expect("順序に載っている段")
+    };
+    assert!(pos(Step::F1ApplyCommands) < pos(Step::F2DecideClock));
+    assert!(pos(Step::F2DecideClock) < pos(Step::F3Simulation));
+    assert!(pos(Step::F3Simulation) < pos(Step::F4Situation));
+    assert!(pos(Step::F4Situation) < pos(Step::F5Judge));
+    assert!(pos(Step::F5Judge) < pos(Step::F6Report));
+    assert!(pos(Step::F6Report) < pos(Step::F7RenderPrep));
 }
 
 // 設計 3.4.2 F3: シミュレーションの中の順序は C-03 → C-04 → C-05 → C-07 → C-08 → C-09 → C-06
 #[test]
 fn simulation_runs_in_design_order() {
     let order = schedule_order_labels(&build_app(Backend::WebGl2));
-    let pos = |name: &str| order.iter().position(|s| s == name).expect(name);
-    let chain = ["C03", "C04", "C05", "C07", "C08", "C09", "C06"];
+    let pos = |step: Step| {
+        order
+            .iter()
+            .position(|s| *s == step)
+            .expect("順序に載っている段")
+    };
+    let chain = [
+        Step::C03Ocean,
+        Step::C04Acoustics,
+        Step::C05OwnShip,
+        Step::C07Sonar,
+        Step::C08Weapons,
+        Step::C09Uqc,
+        Step::C06Vessels,
+    ];
     for pair in chain.windows(2) {
-        assert!(pos(pair[0]) < pos(pair[1]), "{} は {} より先", pair[0], pair[1]);
+        assert!(
+            pos(pair[0]) < pos(pair[1]),
+            "{:?} は {:?} より先",
+            pair[0],
+            pair[1]
+        );
     }
 }
 
@@ -138,18 +172,35 @@ fn simulation_runs_in_design_order() {
 fn render_prep_runs_ship_then_camera_then_water() {
     let app = build_app(Backend::WebGl2);
     let order = schedule_order_labels(&app);
-    let pos = |name: &str| order.iter().position(|s| s == name).expect(name);
-    assert!(pos("C18_ship_visuals") < pos("C17_camera"));
-    assert!(pos("C17_camera") < pos("C16_water"));
+    let pos = |step: Step| {
+        order
+            .iter()
+            .position(|s| *s == step)
+            .expect("順序に載っている段")
+    };
+    assert!(pos(Step::C18ShipVisuals) < pos(Step::C17Camera));
+    assert!(pos(Step::C17Camera) < pos(Step::C16Water));
 }
 
 // 設計 3.4.2 F7: 描画の準備は物理を進めない（F7 の中に積分の系が無い）
 #[test]
 fn render_prep_does_not_integrate_physics() {
     let order = schedule_order_labels(&build_app(Backend::WebGl2));
-    let f7: Vec<&String> = order.iter().filter(|s| s.starts_with("F7")).collect();
-    assert!(!f7.is_empty());
-    assert!(f7.iter().all(|s| !s.contains("integrate")));
+    // F7 以降に並ぶのは、描画の準備の 3 つだけ（F3 のシミュレーションの段は 1 つも入らない）
+    let f7: Vec<Step> = order
+        .iter()
+        .copied()
+        .skip_while(|s| *s != Step::F7RenderPrep)
+        .collect();
+    assert_eq!(
+        f7,
+        vec![
+            Step::F7RenderPrep,
+            Step::C18ShipVisuals,
+            Step::C17Camera,
+            Step::C16Water
+        ]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -159,10 +210,10 @@ fn render_prep_does_not_integrate_physics() {
 // 設計 3.4.3: 出力先は 4 つのファイル（2 つのディレクトリで名前を同じにする）
 #[test]
 fn wasm_outputs_use_same_names_in_two_dirs() {
-    assert!(WASM_OUTPUTS.contains(&"web/wasm/webgpu/silent_fleet.js"));
-    assert!(WASM_OUTPUTS.contains(&"web/wasm/webgpu/silent_fleet_bg.wasm"));
-    assert!(WASM_OUTPUTS.contains(&"web/wasm/webgl2/silent_fleet.js"));
-    assert!(WASM_OUTPUTS.contains(&"web/wasm/webgl2/silent_fleet_bg.wasm"));
+    assert!(WASM_OUTPUTS.contains(&RelativePath::new("web/wasm/webgpu/silent_fleet.js")));
+    assert!(WASM_OUTPUTS.contains(&RelativePath::new("web/wasm/webgpu/silent_fleet_bg.wasm")));
+    assert!(WASM_OUTPUTS.contains(&RelativePath::new("web/wasm/webgl2/silent_fleet.js")));
+    assert!(WASM_OUTPUTS.contains(&RelativePath::new("web/wasm/webgl2/silent_fleet_bg.wasm")));
     assert_eq!(WASM_OUTPUTS.len(), 4);
 }
 
@@ -184,14 +235,16 @@ fn webgl2_build_selects_webgl2_backend() {
 #[cfg(not(feature = "webgpu"))]
 #[test]
 fn webgl2_build_has_no_depth_of_field_feature() {
-    assert!(!cfg!(feature = "dof"), "被写界深度は WebGPU だけ");
+    // feature は定数なので、コンパイル時に確かめる
+    const _: () = assert!(!cfg!(feature = "dof"), "被写界深度は WebGPU だけ");
 }
 
 // AC-099: WebGPU のビルドでは被写界深度（feature `dof`）が有効
 #[cfg(feature = "webgpu")]
 #[test]
 fn webgpu_build_has_depth_of_field_feature() {
-    assert!(cfg!(feature = "dof"));
+    // feature は定数なので、コンパイル時に確かめる
+    const _: () = assert!(cfg!(feature = "dof"));
 }
 
 // 設計 3.4.3: release は panic = "abort"（RL-09 の前提）
@@ -205,9 +258,14 @@ fn release_profile_aborts_on_panic() {
 #[test]
 fn default_features_do_not_enable_both_backends() {
     let cargo = include_str!("../Cargo.toml");
-    let default_line = cargo.lines().find(|l| l.trim_start().starts_with("default"));
+    let default_line = cargo
+        .lines()
+        .find(|l| l.trim_start().starts_with("default"));
     if let Some(line) = default_line {
-        assert!(!(line.contains("webgpu") && line.contains("webgl2")), "{line}");
+        assert!(
+            !(line.contains("webgpu") && line.contains("webgl2")),
+            "{line}"
+        );
     }
 }
 

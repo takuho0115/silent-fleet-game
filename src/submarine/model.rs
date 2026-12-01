@@ -8,8 +8,11 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
+use crate::surface_tex::{DetailLevel, SurfaceTextures, build_surface_textures, textured_material};
 use crate::units::{
-    BladeCount, BladeSkew, FinTipRatio, Finite, FrameDeltaSeconds, HullDiameter, HullLength, PropellerRpm, Speed, Trim,
+    BladeCount, BladeSkew, BladeTableRow, Count, Distance, Exponent, FinTipRatio, Finite,
+    FrameDeltaSeconds, HullDiameter, HullLength, ProfilePoint, PropellerRpm, Radians, Ratio,
+    Seconds, SignedMetres, Speed, Trim, UnitFraction,
 };
 
 /// 艦の幾何が制約に反することを表す（起動時の `StartupError::InvalidGeometry` の元）。
@@ -17,61 +20,131 @@ use crate::units::{
 pub struct InvalidGeometry;
 
 // --- 船体の定数（設計 3.3.4(1)） ---
-const HULL_AXIAL_SAMPLES: usize = 220; // primitive-ok: 設計の分割数
-const HULL_CIRCUMFERENTIAL_SEGMENTS: usize = 96; // primitive-ok: 設計の分割数
-const REFERENCE_LENGTH_M: f32 = 110.0; // primitive-ok: 設計の基準寸法
-const BOW_LENGTH_M: f32 = 16.0; // primitive-ok: 設計の寸法
-const PARALLEL_END_M: f32 = 62.0; // primitive-ok: 設計の寸法
-const STERN_END_RADIUS_M: f32 = 0.6; // primitive-ok: 設計の寸法
-const STERN_EXPONENT: f32 = 2.2; // primitive-ok: 設計の値
+const HULL_AXIAL_SAMPLES: Count = Count::from_const(220);
+const HULL_CIRCUMFERENTIAL_SEGMENTS: Count = Count::from_const(96);
+const REFERENCE_LENGTH: SignedMetres = SignedMetres::from_const(110.0);
+const BOW_LENGTH: Distance = Distance::from_const(16.0);
+const PARALLEL_END: SignedMetres = SignedMetres::from_const(62.0);
+const STERN_END_RADIUS: Distance = Distance::from_const(0.6);
+const STERN_EXPONENT: Exponent = Exponent::from_const(2.2);
 
 // --- X 舵（3.3.4(2)） ---
-const FIN_COUNT: usize = 4; // primitive-ok: 設計の枚数
-const FIN_FIRST_ANGLE_DEG: f32 = 45.0; // primitive-ok: 設計の値
-const FIN_ROOT_LEADING_X_M: f32 = 94.0; // primitive-ok: 設計の寸法
-const FIN_TIP_LEADING_SHIFT_M: f32 = 2.8; // primitive-ok: 設計の寸法（前縁後退角 55° で付け根から先端まで）
-const FIN_TIP_RADIUS_M: f32 = 5.3; // primitive-ok: 設計の寸法
-const FIN_MAX_HULL_RADIUS_M: f32 = 5.25; // primitive-ok: 設計の寸法
-const FIN_THICKNESS_ROOT: f32 = 0.10; // primitive-ok: 設計の値
-const FIN_THICKNESS_TIP: f32 = 0.08; // primitive-ok: 設計の値
-const FIN_CHORD_SEGMENTS: usize = 24; // primitive-ok: 設計の分割数
-const FIN_SPAN_SEGMENTS: usize = 12; // primitive-ok: 設計の分割数
+const FIN_COUNT: Count = Count::from_const(4);
+const FIN_FIRST_ANGLE: Radians = Radians::from_degrees_const(45.0);
+const FIN_ROOT_LEADING_X: SignedMetres = SignedMetres::from_const(94.0);
+const FIN_TIP_LEADING_SHIFT: SignedMetres = SignedMetres::from_const(2.8);
+const FIN_TIP_RADIUS: Distance = Distance::from_const(5.3);
+const FIN_MAX_HULL_RADIUS: Distance = Distance::from_const(5.25);
+const FIN_THICKNESS_ROOT: UnitFraction = UnitFraction::from_const(0.10);
+const FIN_THICKNESS_TIP: UnitFraction = UnitFraction::from_const(0.08);
+const FIN_CHORD_SEGMENTS: Count = Count::from_const(24);
+const FIN_SPAN_SEGMENTS: Count = Count::from_const(12);
 
 // --- プロペラ（3.3.4(3)） ---
-const PROPELLER_DIAMETER_M: f32 = 6.8; // primitive-ok: 設計の寸法
-const PROPELLER_OFFSET_M: f32 = 3.0; // primitive-ok: 設計の寸法
-const HUB_RADIUS_M: f32 = 0.6; // primitive-ok: 設計の寸法
-const ROOT_RADIUS_RATIO: f32 = 0.2; // primitive-ok: 設計の値
-const SKEW_EXPONENT: f32 = 2.2; // primitive-ok: 設計の値
-const PROPELLER_RADIAL_SEGMENTS: usize = 24; // primitive-ok: 設計の分割数
-const PROPELLER_CHORD_SEGMENTS: usize = 32; // primitive-ok: 設計の分割数
-const RPM_PER_KNOT: f32 = 4.0; // primitive-ok: 30 kt で 120 rpm
-const TRIM_LIMIT_DEG: f32 = 12.0; // primitive-ok: 設計の値
-const TRIM_TIME_CONSTANT_S: f32 = 0.4; // primitive-ok: 設計の値
+const PROPELLER_DIAMETER: Distance = Distance::from_const(6.8);
+const PROPELLER_OFFSET: SignedMetres = SignedMetres::from_const(3.0);
+const HUB_RADIUS: Distance = Distance::from_const(0.6);
+const ROOT_RADIUS_RATIO: UnitFraction = UnitFraction::from_const(0.2);
+const SKEW_EXPONENT: Exponent = Exponent::from_const(2.2);
+const PROPELLER_RADIAL_SEGMENTS: Count = Count::from_const(24);
+const PROPELLER_CHORD_SEGMENTS: Count = Count::from_const(32);
+const TRIM_TIME_CONSTANT: Seconds = Seconds::from_const(0.4);
 
-/// 半径比ごとの分布: (r/R, c/Dp, P/Dp, t/Dp, rake/Dp, f/c)。
-const BLADE_TABLE: [[f32; 6]; 10] = [ // primitive-ok: 設計の分布表
-    [0.2, 0.17, 0.90, 0.040, 0.000, 0.030],
-    [0.3, 0.22, 0.98, 0.034, 0.004, 0.028],
-    [0.4, 0.27, 1.04, 0.029, 0.008, 0.026],
-    [0.5, 0.31, 1.08, 0.024, 0.013, 0.024],
-    [0.6, 0.33, 1.11, 0.020, 0.019, 0.022],
-    [0.7, 0.34, 1.12, 0.016, 0.025, 0.020],
-    [0.8, 0.32, 1.11, 0.012, 0.030, 0.017],
-    [0.9, 0.26, 1.08, 0.008, 0.034, 0.014],
-    [0.95, 0.19, 1.05, 0.005, 0.036, 0.012],
-    [1.0, 0.07, 1.00, 0.002, 0.038, 0.010],
+/// 半径比ごとの分布（r/R, c/Dp, P/Dp, t/Dp, rake/Dp, f/c）。
+const BLADE_TABLE: [BladeTableRow; 10] = [
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(0.2),
+        chord_over_dp: Ratio::from_const(0.17),
+        pitch_over_dp: Ratio::from_const(0.90),
+        thickness_over_dp: Ratio::from_const(0.040),
+        rake_over_dp: Ratio::from_const(0.000),
+        camber_over_chord: UnitFraction::from_const(0.030),
+    },
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(0.3),
+        chord_over_dp: Ratio::from_const(0.22),
+        pitch_over_dp: Ratio::from_const(0.98),
+        thickness_over_dp: Ratio::from_const(0.034),
+        rake_over_dp: Ratio::from_const(0.004),
+        camber_over_chord: UnitFraction::from_const(0.028),
+    },
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(0.4),
+        chord_over_dp: Ratio::from_const(0.27),
+        pitch_over_dp: Ratio::from_const(1.04),
+        thickness_over_dp: Ratio::from_const(0.029),
+        rake_over_dp: Ratio::from_const(0.008),
+        camber_over_chord: UnitFraction::from_const(0.026),
+    },
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(0.5),
+        chord_over_dp: Ratio::from_const(0.31),
+        pitch_over_dp: Ratio::from_const(1.08),
+        thickness_over_dp: Ratio::from_const(0.024),
+        rake_over_dp: Ratio::from_const(0.013),
+        camber_over_chord: UnitFraction::from_const(0.024),
+    },
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(0.6),
+        chord_over_dp: Ratio::from_const(0.33),
+        pitch_over_dp: Ratio::from_const(1.11),
+        thickness_over_dp: Ratio::from_const(0.020),
+        rake_over_dp: Ratio::from_const(0.019),
+        camber_over_chord: UnitFraction::from_const(0.022),
+    },
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(0.7),
+        chord_over_dp: Ratio::from_const(0.34),
+        pitch_over_dp: Ratio::from_const(1.12),
+        thickness_over_dp: Ratio::from_const(0.016),
+        rake_over_dp: Ratio::from_const(0.025),
+        camber_over_chord: UnitFraction::from_const(0.020),
+    },
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(0.8),
+        chord_over_dp: Ratio::from_const(0.32),
+        pitch_over_dp: Ratio::from_const(1.11),
+        thickness_over_dp: Ratio::from_const(0.012),
+        rake_over_dp: Ratio::from_const(0.030),
+        camber_over_chord: UnitFraction::from_const(0.017),
+    },
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(0.9),
+        chord_over_dp: Ratio::from_const(0.26),
+        pitch_over_dp: Ratio::from_const(1.08),
+        thickness_over_dp: Ratio::from_const(0.008),
+        rake_over_dp: Ratio::from_const(0.034),
+        camber_over_chord: UnitFraction::from_const(0.014),
+    },
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(0.95),
+        chord_over_dp: Ratio::from_const(0.19),
+        pitch_over_dp: Ratio::from_const(1.05),
+        thickness_over_dp: Ratio::from_const(0.005),
+        rake_over_dp: Ratio::from_const(0.036),
+        camber_over_chord: UnitFraction::from_const(0.012),
+    },
+    BladeTableRow {
+        radius_ratio: UnitFraction::from_const(1.0),
+        chord_over_dp: Ratio::from_const(0.07),
+        pitch_over_dp: Ratio::from_const(1.00),
+        thickness_over_dp: Ratio::from_const(0.002),
+        rake_over_dp: Ratio::from_const(0.038),
+        camber_over_chord: UnitFraction::from_const(0.010),
+    },
 ];
 
 // --- 材質 ---
-const HULL_COLOR: Color = Color::srgb(0.34, 0.38, 0.44);
+const HULL_COLOR: Color = Color::srgb(0.46, 0.51, 0.58);
 /// 環境マップが無いので、金属度を上げるほど黒く沈む。吸音タイルのゴム質を混ぜて中程度にする。
-const HULL_METALLIC: f32 = 0.3; // primitive-ok: 設計の値
-const HULL_ROUGHNESS: f32 = 0.42; // primitive-ok: 設計の値
+const HULL_METALLIC: UnitFraction = UnitFraction::from_const(0.3);
 /// 上方の散乱光を受けた面の弱い明るさ。暗い深海でも輪郭と面の向きが読める程度。
-const HULL_EMISSIVE: LinearRgba = LinearRgba::rgb(0.012, 0.02, 0.03);
+const HULL_EMISSIVE: LinearRgba = LinearRgba::rgb(0.02, 0.032, 0.046);
+/// 質感の画像（辺に 4 タイル）を艦体の全周（約 33 m）と全長（110 m）に並べる倍率。タイル 1 枚が約 1 m × 1.4 m。
+const HULL_TILE_REPEAT_U: Ratio = Ratio::from_const(4.0);
+const HULL_TILE_REPEAT_V: Ratio = Ratio::from_const(10.0);
 const BRONZE_COLOR: Color = Color::srgb(0.55, 0.38, 0.20);
-const PROPELLER_ROUGHNESS: f32 = 0.35; // primitive-ok: 設計の値
+const PROPELLER_ROUGHNESS: UnitFraction = UnitFraction::from_const(0.35);
 
 // ---------------------------------------------------------------------------
 // 純関数
@@ -80,91 +153,109 @@ const PROPELLER_ROUGHNESS: f32 = 0.35; // primitive-ok: 設計の値
 /// 船体の断面輪郭。基準の全長 110 m の位置に換算して半径を返す。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HullProfile {
-    length_m: f32,       // primitive-ok: 型の中身
-    max_radius_m: f32,   // primitive-ok: 型の中身
+    length: HullLength,
+    max_radius: Distance,
 }
 
 impl HullProfile {
     /// 軸位置 x（艦首が 0）での半径。範囲外は端の値。
-    pub fn radius_at(&self, x: f32) -> f32 { // primitive-ok: 計算の入出力
-        let reference_x: f32 = (x * REFERENCE_LENGTH_M / self.length_m).clamp(0.0, REFERENCE_LENGTH_M);
-        let r: f32 = self.max_radius_m;
-        if reference_x <= BOW_LENGTH_M {
-            let u: f32 = (BOW_LENGTH_M - reference_x) / BOW_LENGTH_M;
+    pub fn radius_at(&self, x: SignedMetres) -> Distance {
+        let reference_x = (x.get() * REFERENCE_LENGTH.get() / self.length.get())
+            .clamp(0.0, REFERENCE_LENGTH.get());
+        let r = self.max_radius.get();
+        let bow = BOW_LENGTH.get();
+        let value = if reference_x <= bow {
+            let u = (bow - reference_x) / bow;
             r * (1.0 - u * u).max(0.0).sqrt()
-        } else if reference_x <= PARALLEL_END_M {
+        } else if reference_x <= PARALLEL_END.get() {
             r
         } else {
-            let s: f32 = (reference_x - PARALLEL_END_M) / (REFERENCE_LENGTH_M - PARALLEL_END_M);
-            STERN_END_RADIUS_M + (r - STERN_END_RADIUS_M) * (1.0 - s.powf(STERN_EXPONENT))
-        }
+            let s =
+                (reference_x - PARALLEL_END.get()) / (REFERENCE_LENGTH.get() - PARALLEL_END.get());
+            STERN_END_RADIUS.get()
+                + (r - STERN_END_RADIUS.get()) * (1.0 - s.powf(STERN_EXPONENT.get()))
+        };
+        Distance::saturating(Finite::or_zero(value))
     }
 
-    pub fn axial_samples(&self) -> usize { // primitive-ok: 個数
+    pub fn axial_samples(&self) -> Count {
         HULL_AXIAL_SAMPLES
     }
 
-    pub fn circumferential_segments(&self) -> usize { // primitive-ok: 個数
+    pub fn circumferential_segments(&self) -> Count {
         HULL_CIRCUMFERENTIAL_SEGMENTS
     }
 
-    pub fn length_m(&self) -> f32 { // primitive-ok: 計算の出力
-        self.length_m
+    pub fn length_m(&self) -> HullLength {
+        self.length
     }
 }
 
-pub fn hull_profile(length: HullLength, diameter: HullDiameter) -> Result<HullProfile, InvalidGeometry> {
-    let max_radius_m: f32 = diameter.get() / 2.0;
-    if max_radius_m <= STERN_END_RADIUS_M {
+pub fn hull_profile(
+    length: HullLength,
+    diameter: HullDiameter,
+) -> Result<HullProfile, InvalidGeometry> {
+    let max_radius = Distance::saturating(Finite::or_zero(diameter.get() / 2.0));
+    if max_radius.get() <= STERN_END_RADIUS.get() {
         return Err(InvalidGeometry);
     }
-    Ok(HullProfile { length_m: length.get(), max_radius_m })
+    Ok(HullProfile { length, max_radius })
 }
 
 /// 舵 1 枚の平面形。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FinPlanform {
-    pub angle_deg: f32,        // primitive-ok: 試験が f32 で読む
-    pub tip_radius: f32,       // primitive-ok: 試験が f32 で読む
-    pub root_chord: f32,       // primitive-ok: 試験が f32 で読む
-    pub tip_chord: f32,        // primitive-ok: 試験が f32 で読む
-    pub sweep_deg: f32,        // primitive-ok: 試験が f32 で読む
-    pub root_leading_x: f32,   // primitive-ok: 試験が f32 で読む
-    pub tip_leading_x: f32,    // primitive-ok: 試験が f32 で読む
-    pub tip_trailing_x: f32,   // primitive-ok: 試験が f32 で読む
-    pub thickness_root: f32,   // primitive-ok: 試験が f32 で読む
-    pub thickness_tip: f32,    // primitive-ok: 試験が f32 で読む
+    pub angle: Radians,
+    pub tip_radius: Distance,
+    pub root_chord: Distance,
+    pub tip_chord: Distance,
+    pub sweep: Radians,
+    pub root_leading_x: SignedMetres,
+    pub tip_leading_x: SignedMetres,
+    pub tip_trailing_x: SignedMetres,
+    pub thickness_root: UnitFraction,
+    pub thickness_tip: UnitFraction,
 }
 
 impl FinPlanform {
     /// 先端の弦の中点（軸位置・y・z。軸位置は艦首が 0）。舵どうしが交わらないことの確認に使う。
     pub fn tip_point(&self) -> Vec3 {
-        let angle: f32 = self.angle_deg.to_radians();
         Vec3::new(
-            (self.tip_leading_x + self.tip_trailing_x) / 2.0,
-            self.tip_radius * angle.cos(),
-            self.tip_radius * angle.sin(),
+            (self.tip_leading_x.get() + self.tip_trailing_x.get()) / 2.0,
+            self.tip_radius.get() * self.angle.cos(),
+            self.tip_radius.get() * self.angle.sin(),
         )
     }
 }
 
 /// X 舵 4 枚の平面形。先端の比が 0.95〜1.05 に入らない寸法は拒否する。
-pub fn fin_planform(root_chord: f32, tip_chord: f32, sweep_deg: f32) -> Result<Vec<FinPlanform>, InvalidGeometry> { // primitive-ok: 試験の呼び出し形
-    FinTipRatio::new(FIN_TIP_RADIUS_M / FIN_MAX_HULL_RADIUS_M).map_err(|_| InvalidGeometry)?;
-    if !(root_chord > 0.0 && tip_chord > 0.0 && sweep_deg.is_finite() && root_chord.is_finite() && tip_chord.is_finite()) {
+pub fn fin_planform(
+    root_chord: Distance,
+    tip_chord: Distance,
+    sweep: Radians,
+) -> Result<Vec<FinPlanform>, InvalidGeometry> {
+    FinTipRatio::new(FIN_TIP_RADIUS.get() / FIN_MAX_HULL_RADIUS.get())
+        .map_err(|_| InvalidGeometry)?;
+    if !(root_chord.get() > 0.0 && tip_chord.get() > 0.0) {
         return Err(InvalidGeometry);
     }
-    let tip_leading_x: f32 = FIN_ROOT_LEADING_X_M + FIN_TIP_LEADING_SHIFT_M;
-    Ok((0..FIN_COUNT)
+    let tip_leading_x = SignedMetres::from_finite(Finite::or_zero(
+        FIN_ROOT_LEADING_X.get() + FIN_TIP_LEADING_SHIFT.get(),
+    ));
+    let tip_trailing_x =
+        SignedMetres::from_finite(Finite::or_zero(tip_leading_x.get() + tip_chord.get()));
+    Ok((0..FIN_COUNT.get())
         .map(|i| FinPlanform {
-            angle_deg: FIN_FIRST_ANGLE_DEG + 90.0 * i as f32,
-            tip_radius: FIN_TIP_RADIUS_M,
+            angle: Radians::from_radians(Finite::or_zero(
+                FIN_FIRST_ANGLE.get() + i as f32 * TAU / 4.0,
+            )),
+            tip_radius: FIN_TIP_RADIUS,
             root_chord,
             tip_chord,
-            sweep_deg,
-            root_leading_x: FIN_ROOT_LEADING_X_M,
+            sweep,
+            root_leading_x: FIN_ROOT_LEADING_X,
             tip_leading_x,
-            tip_trailing_x: tip_leading_x + tip_chord,
+            tip_trailing_x,
             thickness_root: FIN_THICKNESS_ROOT,
             thickness_tip: FIN_THICKNESS_TIP,
         })
@@ -174,13 +265,13 @@ pub fn fin_planform(root_chord: f32, tip_chord: f32, sweep_deg: f32) -> Result<V
 /// 半径比 1 つぶんの断面の値。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BladeSection {
-    pub radius_ratio: f32,     // primitive-ok: 試験が f32 で読む
-    pub chord_over_dp: f32,    // primitive-ok: 試験が f32 で読む
-    pub pitch_over_dp: f32,    // primitive-ok: 試験が f32 で読む
-    pub thickness_over_dp: f32, // primitive-ok: 試験が f32 で読む
-    pub rake_over_dp: f32,     // primitive-ok: 試験が f32 で読む
-    pub camber_over_chord: f32, // primitive-ok: 試験が f32 で読む
-    pub pitch_angle_rad: f32,  // primitive-ok: 試験が f32 で読む
+    pub radius_ratio: UnitFraction,
+    pub chord_over_dp: Ratio,
+    pub pitch_over_dp: Ratio,
+    pub thickness_over_dp: Ratio,
+    pub rake_over_dp: Ratio,
+    pub camber_over_chord: UnitFraction,
+    pub pitch_angle: Radians,
 }
 
 /// プロペラ 1 枚の断面の分布とスキュー。
@@ -195,72 +286,101 @@ impl BladeSections {
         self.count
     }
 
-    /// 付け根から翼端までの正規化した半径 x（0〜1）でのスキュー角（度）。θ_s = 翼端のスキュー · x^2.2。
-    pub fn skew_deg_at(&self, x: f32) -> f32 { // primitive-ok: 計算の入出力
-        self.skew.get() * x.clamp(0.0, 1.0).powf(SKEW_EXPONENT)
+    /// 付け根から翼端までの正規化した半径 x（0〜1）でのスキュー角。θ_s = 翼端のスキュー · x^2.2。
+    pub fn skew_at(&self, x: UnitFraction) -> Radians {
+        Radians::from_degrees(Finite::or_zero(
+            self.skew.get() * x.get().powf(SKEW_EXPONENT.get()),
+        ))
     }
 
     /// 半径比 r/R（0.2〜1.0）での断面。途中は滑らかな補間（smoothstep）で結ぶ。
-    pub fn at_radius_ratio(&self, ratio: f32) -> BladeSection { // primitive-ok: 計算の入出力
-        let q: f32 = ratio.clamp(ROOT_RADIUS_RATIO, 1.0);
-        let upper: usize = BLADE_TABLE.iter().position(|row| row[0] >= q).unwrap_or(BLADE_TABLE.len() - 1);
-        let lower: usize = upper.saturating_sub(1);
-        let (a, b): (&[f32; 6], &[f32; 6]) = (&BLADE_TABLE[lower], &BLADE_TABLE[upper]);
-        let span: f32 = b[0] - a[0];
-        let t: f32 = if span > 0.0 { ((q - a[0]) / span).clamp(0.0, 1.0) } else { 0.0 };
-        let w: f32 = t * t * (3.0 - 2.0 * t);
-        let mix = |i: usize| a[i] + (b[i] - a[i]) * w;
-        let pitch_over_dp: f32 = mix(2);
-        let radius_m: f32 = q * PROPELLER_DIAMETER_M / 2.0;
+    pub fn at_radius_ratio(&self, ratio: UnitFraction) -> BladeSection {
+        let q = ratio.get().clamp(ROOT_RADIUS_RATIO.get(), 1.0);
+        let upper = BLADE_TABLE
+            .iter()
+            .position(|row| row.radius_ratio.get() >= q)
+            .unwrap_or(BLADE_TABLE.len() - 1);
+        let lower = upper.saturating_sub(1);
+        let (a, b) = (&BLADE_TABLE[lower], &BLADE_TABLE[upper]);
+        let span = b.radius_ratio.get() - a.radius_ratio.get();
+        let t = if span > 0.0 {
+            ((q - a.radius_ratio.get()) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let w = t * t * (3.0 - 2.0 * t);
+        let chord_over_dp =
+            a.chord_over_dp.get() + (b.chord_over_dp.get() - a.chord_over_dp.get()) * w;
+        let pitch_over_dp =
+            a.pitch_over_dp.get() + (b.pitch_over_dp.get() - a.pitch_over_dp.get()) * w;
+        let thickness_over_dp =
+            a.thickness_over_dp.get() + (b.thickness_over_dp.get() - a.thickness_over_dp.get()) * w;
+        let rake_over_dp = a.rake_over_dp.get() + (b.rake_over_dp.get() - a.rake_over_dp.get()) * w;
+        let camber_over_chord =
+            a.camber_over_chord.get() + (b.camber_over_chord.get() - a.camber_over_chord.get()) * w;
+        let radius_m = q * PROPELLER_DIAMETER.get() / 2.0;
         BladeSection {
-            radius_ratio: q,
-            chord_over_dp: mix(1),
-            pitch_over_dp,
-            thickness_over_dp: mix(3),
-            rake_over_dp: mix(4),
-            camber_over_chord: mix(5),
-            pitch_angle_rad: (pitch_over_dp * PROPELLER_DIAMETER_M / (TAU * radius_m)).atan(),
+            radius_ratio: UnitFraction::from_raw_clamped(q),
+            chord_over_dp: Ratio::saturating(Finite::or_zero(chord_over_dp)),
+            pitch_over_dp: Ratio::saturating(Finite::or_zero(pitch_over_dp)),
+            thickness_over_dp: Ratio::saturating(Finite::or_zero(thickness_over_dp)),
+            rake_over_dp: Ratio::saturating(Finite::or_zero(rake_over_dp)),
+            camber_over_chord: UnitFraction::from_raw_clamped(camber_over_chord),
+            pitch_angle: Radians::from_radians(Finite::or_zero(
+                (pitch_over_dp * PROPELLER_DIAMETER.get() / (TAU * radius_m)).atan(),
+            )),
         }
     }
 
-    pub fn radial_segments(&self) -> usize { // primitive-ok: 個数
+    pub fn radial_segments(&self) -> Count {
         PROPELLER_RADIAL_SEGMENTS
     }
 
-    pub fn chord_segments(&self) -> usize { // primitive-ok: 個数
+    pub fn chord_segments(&self) -> Count {
         PROPELLER_CHORD_SEGMENTS
     }
 
-    pub fn hub_radius(&self) -> f32 { // primitive-ok: 計算の出力
-        HUB_RADIUS_M
+    pub fn hub_radius(&self) -> Distance {
+        HUB_RADIUS
     }
 }
 
-pub fn propeller_blade_sections(count: BladeCount, skew: BladeSkew) -> Result<BladeSections, InvalidGeometry> {
+pub fn propeller_blade_sections(
+    count: BladeCount,
+    skew: BladeSkew,
+) -> Result<BladeSections, InvalidGeometry> {
     Ok(BladeSections { count, skew })
 }
 
-/// 1 フレームの回転角の増分（rad）。30 kt で 120 rpm、後進は逆回り。回転数は −40〜120 rpm に収める。
-pub fn propeller_angle_step(speed: Speed, dt: FrameDeltaSeconds) -> f32 { // primitive-ok: 角度（rad）の計算の出力
-    let rpm: f32 = (speed.get() * RPM_PER_KNOT).clamp(-40.0, 120.0); // primitive-ok: PropellerRpm の範囲
-    debug_assert!(Finite::new(rpm).ok().and_then(|f| PropellerRpm::new(f).ok()).is_some());
-    rpm / 60.0 * TAU * dt.get()
+/// 1 フレームの回転角の増分。30 kt で 120 rpm、後進は逆回り。回転数は −40〜120 rpm に収める。
+pub fn propeller_angle_step(speed: Speed, dt: FrameDeltaSeconds) -> Radians {
+    let rpm = PropellerRpm::from_speed(speed).get();
+    Radians::from_radians(Finite::or_zero(rpm / 60.0 * TAU * dt.get()))
 }
 
 /// トリムを ±12° に丸める。範囲内の値はそのまま。
 pub fn clamp_trim(trim: Trim) -> Trim {
-    Finite::new(trim.get().clamp(-TRIM_LIMIT_DEG, TRIM_LIMIT_DEG))
-        .ok()
-        .and_then(|f| Trim::new(f).ok())
-        .unwrap_or(trim)
+    Trim::new(Finite::or_zero(
+        trim.get().clamp(-Trim::MAX.get(), Trim::MAX.get()),
+    ))
+    .unwrap_or(trim)
 }
 
 // ---------------------------------------------------------------------------
 // メッシュの生成
 // ---------------------------------------------------------------------------
 
-fn new_mesh(positions: Vec<Vec3>, normals: Option<Vec<Vec3>>, uvs: Vec<[f32; 2]>, indices: Vec<u32>) -> Mesh { // primitive-ok: メッシュの入力
-    let mut mesh: Mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+fn new_mesh(
+    positions: Vec<Vec3>,
+    normals: Option<Vec<Vec3>>,
+    uvs: Vec<[f32; 2]>, // primitive-ok: 外部の API の型（Bevy の Mesh::ATTRIBUTE_UV_0）
+    indices: Vec<u32>,
+) -> Mesh {
+    // primitive-ok: 外部の API の型（Bevy の Mesh 属性と Indices::U32）
+    let mut mesh: Mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    );
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_indices(Indices::U32(indices));
@@ -272,29 +392,46 @@ fn new_mesh(positions: Vec<Vec3>, normals: Option<Vec<Vec3>>, uvs: Vec<[f32; 2]>
 }
 
 /// 軸まわりの回転体。`profile` は (軸位置, 半径) の並び。法線は輪郭の傾きから求める。
-fn revolve(profile: &[(f32, f32)], segments: usize, z_origin: f32) -> Mesh { // primitive-ok: メッシュの入力
-    let rows: usize = profile.len();
-    let mut positions: Vec<Vec3> = Vec::with_capacity(rows * (segments + 1));
-    let mut normals: Vec<Vec3> = Vec::with_capacity(rows * (segments + 1));
-    let mut uvs: Vec<[f32; 2]> = Vec::with_capacity(rows * (segments + 1));
-    for (i, &(x, r)) in profile.iter().enumerate() {
-        let before: (f32, f32) = profile[i.saturating_sub(1)];
-        let after: (f32, f32) = profile[(i + 1).min(rows - 1)];
-        let (dx, dr): (f32, f32) = (after.0 - before.0, after.1 - before.1);
+fn revolve(profile: &[ProfilePoint], segments: Count, z_origin: SignedMetres) -> Mesh {
+    let segments = segments.get();
+    let rows = profile.len();
+    let mut positions = Vec::with_capacity(rows * (segments + 1));
+    let mut normals = Vec::with_capacity(rows * (segments + 1));
+    let mut uvs = Vec::with_capacity(rows * (segments + 1));
+    let (first, last) = (profile[0].axial.get(), profile[rows - 1].axial.get());
+    for (i, point) in profile.iter().enumerate() {
+        let (x, r) = (point.axial.get(), point.radius.get());
+        let before = profile[i.saturating_sub(1)];
+        let after = profile[(i + 1).min(rows - 1)];
+        let (dx, dr) = (
+            after.axial.get() - before.axial.get(),
+            after.radius.get() - before.radius.get(),
+        );
         for j in 0..=segments {
-            let phi: f32 = TAU * j as f32 / segments as f32;
-            let radial: Vec3 = Vec3::new(phi.cos(), phi.sin(), 0.0);
-            positions.push(radial * r + Vec3::Z * (x - z_origin));
+            let phi = TAU * j as f32 / segments as f32;
+            let radial = Vec3::new(phi.cos(), phi.sin(), 0.0);
+            positions.push(radial * r + Vec3::Z * (x - z_origin.get()));
             // 法線の軸成分は -dr/dx。艦首の先端では dx が小さいので長さで割って安定させる。
             normals.push((radial * dx + Vec3::Z * -dr).normalize_or(radial));
-            uvs.push([j as f32 / segments as f32, i as f32 / (rows - 1) as f32]);
+            // 縦の座標は軸方向の距離に比例させ、密に置いた艦首・艦尾でも質感が伸びないようにする。
+            let v = if last > first {
+                (x - first) / (last - first)
+            } else {
+                0.0
+            };
+            uvs.push([j as f32 / segments as f32, v]);
         }
     }
-    let stride: u32 = segments as u32 + 1;
-    let mut indices: Vec<u32> = Vec::with_capacity((rows - 1) * segments * 6);
+    let stride = segments as u32 + 1;
+    let mut indices = Vec::with_capacity((rows - 1) * segments * 6);
     for i in 0..(rows as u32 - 1) {
         for j in 0..segments as u32 {
-            let (a, b, c, d): (u32, u32, u32, u32) = (i * stride + j, i * stride + j + 1, (i + 1) * stride + j, (i + 1) * stride + j + 1);
+            let (a, b, c, d) = (
+                i * stride + j,
+                i * stride + j + 1,
+                (i + 1) * stride + j,
+                (i + 1) * stride + j + 1,
+            );
             indices.extend_from_slice(&[a, c, b, b, c, d]);
         }
     }
@@ -303,73 +440,143 @@ fn revolve(profile: &[(f32, f32)], segments: usize, z_origin: f32) -> Mesh { // 
 
 /// 船体のメッシュ。艦首と艦尾に密に点を置く。
 pub fn hull_mesh(profile: &HullProfile) -> Mesh {
-    let n: usize = profile.axial_samples();
-    let length: f32 = profile.length_m();
-    let points: Vec<(f32, f32)> = (0..n)
+    hull_mesh_with(profile, DetailLevel::Standard)
+}
+
+/// 帆。断面が角の丸い楕円で、前後とも先をすぼめた形（軸方向の長さ 2、断面の半径 1。倍率で寸法にする）。
+fn sail_mesh(detail: DetailLevel) -> Mesh {
+    let n = detail.scale_count(Count::from_const(40)).get();
+    let points: Vec<ProfilePoint> = (0..n)
         .map(|i| {
-            let t: f32 = i as f32 / (n - 1) as f32;
-            let x: f32 = length * (1.0 - (PI * t).cos()) / 2.0;
-            (x, profile.radius_at(x))
+            let t = i as f32 / (n - 1) as f32;
+            let x = 1.0 - (PI * t).cos(); // 0〜2。両端に密
+            let s = (x - 1.0).abs();
+            let radius = (1.0 - s.powf(2.6)).max(0.0).powf(1.0 / 2.6);
+            ProfilePoint {
+                axial: SignedMetres::from_finite(Finite::or_zero(x)),
+                radius: Distance::saturating(Finite::or_zero(radius)),
+            }
         })
         .collect();
-    revolve(&points, profile.circumferential_segments(), length / 2.0)
+    revolve(
+        &points,
+        Count::of_len(detail.scale_count(Count::from_const(32)).get()),
+        SignedMetres::from_finite(Finite::or_zero(1.0)),
+    )
+}
+
+pub fn hull_mesh_with(profile: &HullProfile, detail: DetailLevel) -> Mesh {
+    let n = detail
+        .scale_count(Count::of_len(profile.axial_samples().get()))
+        .get();
+    let length = profile.length_m().get();
+    let points: Vec<ProfilePoint> = (0..n)
+        .map(|i| {
+            let t = i as f32 / (n - 1) as f32;
+            let x = length * (1.0 - (PI * t).cos()) / 2.0;
+            let axial = SignedMetres::from_finite(Finite::or_zero(x));
+            ProfilePoint {
+                axial,
+                radius: profile.radius_at(axial),
+            }
+        })
+        .collect();
+    let segments = Count::of_len(
+        detail
+            .scale_count(Count::of_len(profile.circumferential_segments().get()))
+            .get(),
+    );
+    revolve(
+        &points,
+        segments,
+        SignedMetres::from_finite(Finite::or_zero(length / 2.0)),
+    )
 }
 
 /// ハブ。艦尾端の半径 0.6 m の円から、プロペラを過ぎて後ろの先を丸めた円錐（長さ 3.5 m）で閉じる。
-fn hub_mesh(hull_length_m: f32) -> Mesh { // primitive-ok: メッシュの入力
-    let end: f32 = hull_length_m;
-    let points: [(f32, f32); 7] = [
-        (end, HUB_RADIUS_M),
-        (end + 1.5, 0.85),
-        (end + 3.0, 0.9),
-        (end + 4.5, 0.7),
-        (end + 5.8, 0.4),
-        (end + 6.4, 0.15),
-        (end + 6.5, 0.0),
-    ];
-    revolve(&points, 32, hull_length_m / 2.0)
+fn hub_mesh(hull_length: HullLength) -> Mesh {
+    let end = hull_length.get();
+    let offsets = [0.0, 1.5, 3.0, 4.5, 5.8, 6.4, 6.5];
+    let radii = [HUB_RADIUS.get(), 0.85, 0.9, 0.7, 0.4, 0.15, 0.0];
+    let points: Vec<ProfilePoint> = offsets
+        .iter()
+        .zip(radii.iter())
+        .map(|(dx, r)| ProfilePoint {
+            axial: SignedMetres::from_finite(Finite::or_zero(end + dx)),
+            radius: Distance::saturating(Finite::or_zero(*r)),
+        })
+        .collect();
+    revolve(
+        &points,
+        Count::from_const(32),
+        SignedMetres::from_finite(Finite::or_zero(hull_length.get() / 2.0)),
+    )
 }
 
 /// NACA 4 桁系の半厚み（弦に対する比 t、弦方向 0〜1）。後縁を閉じる係数を使う。
-fn naca_half_thickness(x: f32, t: f32) -> f32 { // primitive-ok: 数式
-    5.0 * t * (0.2969 * x.max(0.0).sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x.powi(3) - 0.1036 * x.powi(4))
+fn naca_half_thickness(x: UnitFraction, t: UnitFraction) -> UnitFraction {
+    let (x, t) = (x.get(), t.get());
+    UnitFraction::from_raw_clamped(
+        5.0 * t
+            * (0.2969 * x.max(0.0).sqrt() - 0.1260 * x - 0.3516 * x * x + 0.2843 * x.powi(3)
+                - 0.1036 * x.powi(4)),
+    )
 }
 
-fn fin_mesh(fin: &FinPlanform, profile: &HullProfile) -> Mesh {
-    let chord_n: usize = FIN_CHORD_SEGMENTS;
-    let span_n: usize = FIN_SPAN_SEGMENTS;
-    let z_origin: f32 = profile.length_m() / 2.0;
-    let phi: f32 = fin.angle_deg.to_radians();
-    let radial: Vec3 = Vec3::new(phi.cos(), phi.sin(), 0.0);
-    let tangent: Vec3 = Vec3::new(-phi.sin(), phi.cos(), 0.0);
-    let mut positions: Vec<Vec3> = Vec::new();
-    let mut uvs: Vec<[f32; 2]> = Vec::new();
+fn fin_mesh(fin: &FinPlanform, profile: &HullProfile, detail: DetailLevel) -> Mesh {
+    let chord_n = detail.scale_count(FIN_CHORD_SEGMENTS).get();
+    let span_n = detail.scale_count(FIN_SPAN_SEGMENTS).get();
+    let z_origin = profile.length_m().get() / 2.0;
+    let phi = fin.angle.get();
+    let radial = Vec3::new(phi.cos(), phi.sin(), 0.0);
+    let tangent = Vec3::new(-phi.sin(), phi.cos(), 0.0);
+    let mut positions = Vec::new();
+    let mut uvs = Vec::new();
     // 上面と下面は同じ形（対称）。弦方向に前縁から後縁へ、続けて後縁から前縁へ戻る輪にする。
-    let loop_len: usize = chord_n * 2 + 1;
+    let loop_len = chord_n * 2 + 1;
     for k in 0..=span_n {
-        let u: f32 = k as f32 / span_n as f32;
-        let leading: f32 = fin.root_leading_x + (fin.tip_leading_x - fin.root_leading_x) * u;
-        let chord: f32 = fin.root_chord + (fin.tip_chord - fin.root_chord) * u;
-        let thickness: f32 = fin.thickness_root + (fin.thickness_tip - fin.thickness_root) * u;
+        let u = k as f32 / span_n as f32;
+        let leading =
+            fin.root_leading_x.get() + (fin.tip_leading_x.get() - fin.root_leading_x.get()) * u;
+        let chord = fin.root_chord.get() + (fin.tip_chord.get() - fin.root_chord.get()) * u;
+        let thickness =
+            fin.thickness_root.get() + (fin.thickness_tip.get() - fin.thickness_root.get()) * u;
         for m in 0..loop_len {
-            let (side, step): (f32, usize) = if m <= chord_n { (1.0, m) } else { (-1.0, loop_len - 1 - m) };
+            let (side, step) = if m <= chord_n {
+                (1.0, m)
+            } else {
+                (-1.0, loop_len - 1 - m)
+            };
             // 前縁を丸くするため、弦方向の分割は前縁側を密にする。
-            let s: f32 = (1.0 - (PI * step as f32 / chord_n as f32).cos()) / 2.0;
-            let x_axial: f32 = leading + s * chord;
-            let hull_r: f32 = profile.radius_at(x_axial.min(profile.length_m()));
+            let s = (1.0 - (PI * step as f32 / chord_n as f32).cos()) / 2.0;
+            let x_axial = leading + s * chord;
+            let hull_r = profile
+                .radius_at(SignedMetres::from_finite(Finite::or_zero(
+                    x_axial.min(profile.length_m().get()),
+                )))
+                .get();
             // 付け根は艦体の曲面に沿わせる（艦体の中へ少し埋める）。
-            let root_r: f32 = (hull_r - 0.1).max(0.0);
-            let rho: f32 = root_r + (fin.tip_radius - root_r) * u;
-            let offset: f32 = side * naca_half_thickness(s, thickness) * chord;
+            let root_r = (hull_r - 0.1).max(0.0);
+            let rho = root_r + (fin.tip_radius.get() - root_r) * u;
+            let half = naca_half_thickness(
+                UnitFraction::from_raw_clamped(s),
+                UnitFraction::from_raw_clamped(thickness),
+            );
+            let offset = side * half.get() * chord;
             positions.push(radial * rho + tangent * offset + Vec3::Z * (x_axial - z_origin));
             uvs.push([s, u]);
         }
     }
-    let stride: u32 = loop_len as u32;
-    let mut indices: Vec<u32> = Vec::new();
+    let stride = loop_len as u32;
+    let mut indices = Vec::new();
     for k in 0..span_n as u32 {
         for m in 0..(loop_len as u32 - 1) {
-            let (a, b, c, d): (u32, u32, u32, u32) = (k * stride + m, k * stride + m + 1, (k + 1) * stride + m, (k + 1) * stride + m + 1);
+            let (a, b, c, d) = (
+                k * stride + m,
+                k * stride + m + 1,
+                (k + 1) * stride + m,
+                (k + 1) * stride + m + 1,
+            );
             indices.extend_from_slice(&[a, b, c, b, d, c]);
         }
     }
@@ -378,44 +585,65 @@ fn fin_mesh(fin: &FinPlanform, profile: &HullProfile) -> Mesh {
 
 /// 翼 1 枚。各半径の断面を、スキュー（周方向）とレーキ（軸方向）で動かしてから半径方向に結ぶ。
 /// 原点はハブの中心。+Z が艦尾側。
-fn blade_mesh(sections: &BladeSections) -> Mesh {
-    let radial_n: usize = sections.radial_segments();
-    let chord_n: usize = sections.chord_segments();
-    let radius_tip: f32 = PROPELLER_DIAMETER_M / 2.0;
-    let hub_r: f32 = sections.hub_radius();
-    let loop_len: usize = chord_n * 2 + 1;
-    let mut positions: Vec<Vec3> = Vec::new();
-    let mut uvs: Vec<[f32; 2]> = Vec::new();
+fn blade_mesh(sections: &BladeSections, detail: DetailLevel) -> Mesh {
+    let radial_n = detail
+        .scale_count(Count::of_len(sections.radial_segments().get()))
+        .get();
+    let chord_n = detail
+        .scale_count(Count::of_len(sections.chord_segments().get()))
+        .get();
+    let radius_tip = PROPELLER_DIAMETER.get() / 2.0;
+    let hub_r = sections.hub_radius().get();
+    let loop_len = chord_n * 2 + 1;
+    let mut positions = Vec::new();
+    let mut uvs = Vec::new();
     for i in 0..=radial_n {
-        let ratio: f32 = ROOT_RADIUS_RATIO + (1.0 - ROOT_RADIUS_RATIO) * i as f32 / radial_n as f32;
-        let sec: BladeSection = sections.at_radius_ratio(ratio);
-        let r: f32 = ratio * radius_tip;
-        let x_norm: f32 = ((r - hub_r) / (radius_tip - hub_r)).clamp(0.0, 1.0);
+        let ratio =
+            ROOT_RADIUS_RATIO.get() + (1.0 - ROOT_RADIUS_RATIO.get()) * i as f32 / radial_n as f32;
+        let sec = sections.at_radius_ratio(UnitFraction::from_raw_clamped(ratio));
+        let r = ratio * radius_tip;
+        let x_norm = ((r - hub_r) / (radius_tip - hub_r)).clamp(0.0, 1.0);
         // 翼が回転の後ろ側へ反る。回転は +φ 向きなので、スキューは -φ 側へ。
-        let skew_rad: f32 = sections.skew_deg_at(x_norm).to_radians();
-        let chord_m: f32 = sec.chord_over_dp * PROPELLER_DIAMETER_M;
-        let half_t: f32 = sec.thickness_over_dp * PROPELLER_DIAMETER_M / chord_m;
-        let rake_m: f32 = sec.rake_over_dp * PROPELLER_DIAMETER_M;
-        let along: Vec2 = Vec2::new(sec.pitch_angle_rad.cos(), sec.pitch_angle_rad.sin()); // (周方向, 軸方向)
-        let normal: Vec2 = Vec2::new(-along.y, along.x);
-        let phi: f32 = -skew_rad;
-        let radial: Vec3 = Vec3::new(phi.cos(), phi.sin(), 0.0);
-        let tangent: Vec3 = Vec3::new(-phi.sin(), phi.cos(), 0.0);
+        let skew_rad = sections
+            .skew_at(UnitFraction::from_raw_clamped(x_norm))
+            .get();
+        let chord_m = sec.chord_over_dp.get() * PROPELLER_DIAMETER.get();
+        let half_t = sec.thickness_over_dp.get() * PROPELLER_DIAMETER.get() / chord_m;
+        let rake_m = sec.rake_over_dp.get() * PROPELLER_DIAMETER.get();
+        let along = Vec2::new(sec.pitch_angle.cos(), sec.pitch_angle.sin()); // (周方向, 軸方向)
+        let normal = Vec2::new(-along.y, along.x);
+        let phi = -skew_rad;
+        let radial = Vec3::new(phi.cos(), phi.sin(), 0.0);
+        let tangent = Vec3::new(-phi.sin(), phi.cos(), 0.0);
         for m in 0..loop_len {
-            let (side, step): (f32, usize) = if m <= chord_n { (1.0, m) } else { (-1.0, loop_len - 1 - m) };
-            let s: f32 = (1.0 - (PI * step as f32 / chord_n as f32).cos()) / 2.0;
-            let camber: f32 = sec.camber_over_chord * 4.0 * s * (1.0 - s);
-            let thickness: f32 = naca_half_thickness(s, half_t * 2.0);
-            let local: Vec2 = along * ((s - 0.5) * chord_m) + normal * ((camber + side * thickness) * chord_m);
+            let (side, step) = if m <= chord_n {
+                (1.0, m)
+            } else {
+                (-1.0, loop_len - 1 - m)
+            };
+            let s = (1.0 - (PI * step as f32 / chord_n as f32).cos()) / 2.0;
+            let camber = sec.camber_over_chord.get() * 4.0 * s * (1.0 - s);
+            let thickness = naca_half_thickness(
+                UnitFraction::from_raw_clamped(s),
+                UnitFraction::from_raw_clamped(half_t * 2.0),
+            )
+            .get();
+            let local =
+                along * ((s - 0.5) * chord_m) + normal * ((camber + side * thickness) * chord_m);
             positions.push(radial * r + tangent * local.x + Vec3::Z * (local.y + rake_m));
             uvs.push([s, i as f32 / radial_n as f32]);
         }
     }
-    let stride: u32 = loop_len as u32;
-    let mut indices: Vec<u32> = Vec::new();
+    let stride = loop_len as u32;
+    let mut indices = Vec::new();
     for i in 0..radial_n as u32 {
         for m in 0..(loop_len as u32 - 1) {
-            let (a, b, c, d): (u32, u32, u32, u32) = (i * stride + m, i * stride + m + 1, (i + 1) * stride + m, (i + 1) * stride + m + 1);
+            let (a, b, c, d) = (
+                i * stride + m,
+                i * stride + m + 1,
+                (i + 1) * stride + m,
+                (i + 1) * stride + m + 1,
+            );
             indices.extend_from_slice(&[a, c, b, b, c, d]);
         }
     }
@@ -440,59 +668,90 @@ pub fn spawn_model(
     parent: Entity,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    images: &mut Assets<Image>,
+    detail: DetailLevel,
 ) -> Result<(), InvalidGeometry> {
-    let length: HullLength = HullLength::from_raw_clamped(REFERENCE_LENGTH_M);
-    let diameter: HullDiameter = HullDiameter::from_raw_clamped(10.5);
-    let profile: HullProfile = hull_profile(length, diameter)?;
-    let fins: Vec<FinPlanform> = fin_planform(12.0, 4.0, 55.0)?;
-    let count: BladeCount = BladeCount::new(7).map_err(|_| InvalidGeometry)?;
-    let skew: BladeSkew = BladeSkew::new(45.0).map_err(|_| InvalidGeometry)?;
-    let sections: BladeSections = propeller_blade_sections(count, skew)?;
+    let length = HullLength::from_raw_clamped(REFERENCE_LENGTH.get());
+    let diameter = HullDiameter::from_raw_clamped(10.5);
+    let profile = hull_profile(length, diameter)?;
+    let fins = fin_planform(
+        Distance::from_const(12.0),
+        Distance::from_const(4.0),
+        Radians::from_degrees_const(55.0),
+    )?;
+    let count = BladeCount::new(7).map_err(|_| InvalidGeometry)?;
+    let skew = BladeSkew::new(45.0).map_err(|_| InvalidGeometry)?;
+    let sections = propeller_blade_sections(count, skew)?;
 
     // 環境マップが無く、反射する相手が無いと金属は黒く沈むので、金属度は 0.85 に留めて光源のハイライトで見せる。
-    let hull_material: Handle<StandardMaterial> = materials.add(StandardMaterial {
-        base_color: HULL_COLOR,
-        metallic: HULL_METALLIC,
-        perceptual_roughness: HULL_ROUGHNESS,
-        emissive: HULL_EMISSIVE,
-        ..default()
-    });
+    // 吸音タイルの目地・汚れ・塗装の剥げ・濡れたつやは、起動時に計算した画像で付ける。UV 1 周が艦体の全周・全長にあたる。
+    let textures: SurfaceTextures = build_surface_textures(images, detail);
+    let hull_material: Handle<StandardMaterial> = materials.add(textured_material(
+        &textures,
+        HULL_COLOR,
+        HULL_EMISSIVE,
+        Vec2::new(HULL_TILE_REPEAT_U.get(), HULL_TILE_REPEAT_V.get()),
+    ));
+    let sail_material: Handle<StandardMaterial> = materials.add(textured_material(
+        &textures,
+        HULL_COLOR,
+        HULL_EMISSIVE,
+        Vec2::new(4.0, 2.0),
+    ));
     let bronze: Handle<StandardMaterial> = materials.add(StandardMaterial {
         base_color: BRONZE_COLOR,
-        metallic: HULL_METALLIC,
-        perceptual_roughness: PROPELLER_ROUGHNESS,
+        metallic: HULL_METALLIC.get(),
+        perceptual_roughness: PROPELLER_ROUGHNESS.get(),
         ..default()
     });
 
-    let hull: Handle<Mesh> = meshes.add(hull_mesh(&profile));
+    let hull: Handle<Mesh> = meshes.add(hull_mesh_with(&profile, detail));
     let hub: Handle<Mesh> = meshes.add(hub_mesh(profile.length_m()));
-    let blade: Handle<Mesh> = meshes.add(blade_mesh(&sections));
-    let sail: Handle<Mesh> = meshes.add(Sphere::new(1.0));
-    let fin_meshes: Vec<Handle<Mesh>> = fins.iter().map(|f| meshes.add(fin_mesh(f, &profile))).collect();
+    let blade: Handle<Mesh> = meshes.add(blade_mesh(&sections, detail));
+    let sail: Handle<Mesh> = meshes.add(sail_mesh(detail));
+    let fin_meshes: Vec<Handle<Mesh>> = fins
+        .iter()
+        .map(|f| meshes.add(fin_mesh(f, &profile, detail)))
+        .collect();
 
-    let stern_z: f32 = profile.length_m() / 2.0;
-    let visual: Entity = commands.spawn((SubVisual, Transform::IDENTITY, Visibility::default())).id();
+    let stern_z = profile.length_m().get() / 2.0;
+    let visual: Entity = commands
+        .spawn((SubVisual, Transform::IDENTITY, Visibility::default()))
+        .id();
     commands.entity(parent).add_child(visual);
     commands.entity(visual).with_children(|parts| {
-        parts.spawn((Mesh3d(hull), MeshMaterial3d(hull_material.clone()), Transform::IDENTITY));
+        parts.spawn((
+            Mesh3d(hull),
+            MeshMaterial3d(hull_material.clone()),
+            Transform::IDENTITY,
+        ));
         // 帆（暫定。全長 9 m・幅 3.2 m・高さ 6 m を x = 30〜39 m の背に置く）。
         parts.spawn((
             Mesh3d(sail),
-            MeshMaterial3d(hull_material.clone()),
-            Transform::from_xyz(0.0, 5.25 + 1.0, 34.5 - stern_z).with_scale(Vec3::new(1.6, 3.0, 4.5)),
+            MeshMaterial3d(sail_material),
+            Transform::from_xyz(0.0, 5.25 + 1.0, 34.5 - stern_z)
+                .with_scale(Vec3::new(1.6, 3.0, 4.5)),
         ));
         for handle in fin_meshes {
-            parts.spawn((Mesh3d(handle), MeshMaterial3d(bronze.clone()), Transform::IDENTITY));
+            parts.spawn((
+                Mesh3d(handle),
+                MeshMaterial3d(bronze.clone()),
+                Transform::IDENTITY,
+            ));
         }
-        parts.spawn((Mesh3d(hub), MeshMaterial3d(bronze.clone()), Transform::IDENTITY));
+        parts.spawn((
+            Mesh3d(hub),
+            MeshMaterial3d(bronze.clone()),
+            Transform::IDENTITY,
+        ));
         parts
             .spawn((
                 Propeller,
-                Transform::from_xyz(0.0, 0.0, stern_z + PROPELLER_OFFSET_M),
+                Transform::from_xyz(0.0, 0.0, stern_z + PROPELLER_OFFSET.get()),
                 Visibility::default(),
             ))
             .with_children(|prop| {
-                let step: f32 = TAU / count.get() as f32;
+                let step = TAU / count.get() as f32;
                 for index in 0..count.get() {
                     prop.spawn((
                         Mesh3d(blade.clone()),
@@ -509,7 +768,12 @@ pub struct ModelPlugin;
 
 impl Plugin for ModelPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (attach_model, animate_model).chain().in_set(crate::app::Step::C18ShipVisuals));
+        app.add_systems(
+            Update,
+            (attach_model, animate_model)
+                .chain()
+                .in_set(crate::app::Step::C18ShipVisuals),
+        );
     }
 }
 
@@ -522,15 +786,32 @@ fn attach_model(
     ships: Query<Entity, (With<crate::submarine::OwnShip>, Without<ModelAttached>)>,
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
+    images: Option<ResMut<Assets<Image>>>,
+    settings: Option<Res<crate::effects::EffectSettings>>,
 ) {
-    let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
+    let (Some(mut meshes), Some(mut materials), Some(mut images)) = (meshes, materials, images)
+    else {
         return;
     };
+    let detail: DetailLevel = settings.map_or(DetailLevel::Standard, |s| {
+        DetailLevel::from_quality(s.quality)
+    });
     for ship in &ships {
-        if spawn_model(&mut commands, ship, &mut meshes, &mut materials).is_err() {
+        if spawn_model(
+            &mut commands,
+            ship,
+            &mut meshes,
+            &mut materials,
+            &mut images,
+            detail,
+        )
+        .is_err()
+        {
             bevy::log::error!("own ship model has invalid geometry");
         }
-        commands.entity(ship).insert((ModelAttached, Visibility::default()));
+        commands
+            .entity(ship)
+            .insert((ModelAttached, Visibility::default()));
     }
 }
 
@@ -548,17 +829,21 @@ fn animate_model(
     // プロペラは任務の時計に従い、一時停止で止まる。時計が無い（組み立ての外）ときだけエンジンの差で進める。
     let delta: Option<FrameDeltaSeconds> = match clock.map(|c| c.0) {
         Some(crate::units::MissionClock::Running(dt)) => Some(dt),
-        Some(crate::units::MissionClock::Stopped) => Finite::new(0.0).ok().and_then(|f| FrameDeltaSeconds::new(f).ok()),
-        None => Finite::new(time.delta_secs().clamp(0.0, 1.0)).ok().and_then(|f| FrameDeltaSeconds::new(f).ok()),
+        Some(crate::units::MissionClock::Stopped) => Finite::new(0.0)
+            .ok()
+            .and_then(|f| FrameDeltaSeconds::new(f).ok()),
+        None => Finite::new(time.delta_secs().clamp(0.0, 1.0))
+            .ok()
+            .and_then(|f| FrameDeltaSeconds::new(f).ok()),
     };
     if let Some(dt) = delta {
-        let step: f32 = propeller_angle_step(state.speed(), dt);
+        let step = propeller_angle_step(state.speed(), dt).get();
         for mut t in &mut propeller {
             t.rotation *= Quat::from_rotation_z(-step);
         }
     }
-    let target: f32 = clamp_trim(state.trim()).get().to_radians();
-    let blend: f32 = 1.0 - (-time.delta_secs() / TRIM_TIME_CONSTANT_S).exp();
+    let target = Radians::from_degrees(Finite::or_zero(clamp_trim(state.trim()).get())).get();
+    let blend = 1.0 - (-time.delta_secs() / TRIM_TIME_CONSTANT.get()).exp();
     for mut t in &mut visual {
         // 艦首上げが正。艦首は -Z なので、X 軸まわりの正の回転で艦首が上がる。
         let (current, _, _) = t.rotation.to_euler(EulerRot::XYZ);

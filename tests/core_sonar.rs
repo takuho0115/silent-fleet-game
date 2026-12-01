@@ -9,29 +9,32 @@
 //   silent_fleet::acoustics::SourceKind
 //   silent_fleet::testing::SonarHarness（ECS のハーネス。実装が `#[doc(hidden)] pub mod testing` で出す。自艦は原点・深度 100 m、
 //     自艦の聞き手（OwnSonar）を持つ。呼ぶ関数の一覧は下の各テストの使用箇所。数値の引数は試験用）
-//     new() / new_with_thermocline(strength: f32) / SourceHandle（Copy + PartialEq の音源の目印。実体の番号ではない）
+//     new() / new_with_thermocline(strength: LayerStrength) / SourceHandle = ItemIndex（Copy + PartialEq の音源の目印。実体の番号ではない）
 //     step(&mut self, MissionClock) -> Vec<SonarEvent>
 //     request_ping(&mut self)
 //     detect_new_source(kind) -> SourceHandle   // 自艦の近く（500 m）に十分大きい雑音の音源を置き、時間 0 の 1 フレームで探知させる
-//     detect_new_source_at(kind, distance_m: f32) -> SourceHandle  // detect_new_source と同じで、北へ distance_m の位置
-//     place_source_at(kind, distance_m: f32, side: LayerSide) -> SourceHandle  // 北へ distance_m。side は層の同じ側 / 反対側。探知はさせない
+//     detect_new_source_at(kind, distance: Distance) -> SourceHandle  // detect_new_source と同じで、北へ distance の位置
+//     place_source_at(kind, distance: Distance, side: LayerSide) -> SourceHandle  // 北へ distance。side は層の同じ側 / 反対側。探知はさせない
 //     active_echo_candidates(&self) -> Vec<SourceHandle>
-//     place_candidate_at(kind, distance_m, bearing_deg) -> SourceHandle  // 雑音 0（パッシブで探知されない）。反響の候補になる位置
-//     place_own_ship_inside_npc_baffle(distance_m)   // 対戦相手の NPC（敵潜、半角 30°・最大 1 500 m の死角）を自艦の真後ろ distance_m に置く
-//     target_of(SourceHandle) -> Option<TargetId> / source_of(TargetId) -> Option<SourceHandle> / is_tracking(TargetId) -> bool
-//     tracked_count() / estimate_of(TargetId) -> Option<TargetEstimate> / confidence_of(TargetId) -> Option<EstimateConfidence>
+//     place_candidate_at(kind, distance: Distance, bearing: Bearing) -> SourceHandle  // 雑音 0（パッシブで探知されない）。反響の候補になる位置
+//     place_own_ship_inside_npc_baffle(distance: Distance)   // 対戦相手の NPC（敵潜、半角 30°・最大 1 500 m の死角）を自艦の真後ろ distance に置く
+//     target_of(SourceHandle) -> Option<TargetId> / source_of(TargetId) -> Option<SourceHandle> / is_tracking(TargetId) -> Detection
+//     tracked_count() -> Count / estimate_of(TargetId) -> Option<TargetEstimate> / confidence_of(TargetId) -> Option<EstimateConfidence>
 //     lose_detection(SourceHandle) / lose_detection_with_events(SourceHandle) -> Vec<SonarEvent> / redetect(SourceHandle)
 //     remove_source(SourceHandle) / remove_own_ship() / teardown_and_prepare()
-//     echo_and_target(kind, distance_m) -> SourceHandle  // 雑音 0 の音源に発信し、反響が戻るまで進める
-//     echo_and_target_with_passive(kind, distance_m) -> SourceHandle  // 同上。パッシブでも探知される雑音
-//     spawn_torpedo(heading_error_deg: f32)  // 自艦の東 1 500 m。針路 = 自艦への方位 + heading_error_deg、距離が縮まる向きに進む
+//     echo_and_target(kind, distance: Distance) -> SourceHandle  // 雑音 0 の音源に発信し、反響が戻るまで進める
+//     echo_and_target_with_passive(kind, distance: Distance) -> SourceHandle  // 同上。パッシブでも探知される雑音
+//     spawn_torpedo(hd(heading_error: HeadingDelta))  // 自艦の東 1 500 m。針路 = 自艦への方位 + heading_error、距離が縮まる向きに進む
 //     observed_seconds(SourceHandle) -> Seconds は使わない（推定の経過は estimate_of で見る）
 
 use proptest::prelude::*;
 use silent_fleet::acoustics::SourceKind;
 use silent_fleet::sonar::{SonarEvent, TargetKind};
 use silent_fleet::testing::{LayerSide, SonarHarness};
-use silent_fleet::units::{Finite, FrameDeltaSeconds, MissionClock, TargetId};
+use silent_fleet::units::{
+    Bearing, Detection, Distance, Finite, FrameDeltaSeconds, HeadingDelta, LayerStrength,
+    MissionClock, TargetId,
+};
 
 // 設計 4.2 の定数
 const ACTIVE_RANGE: f32 = 3000.0;
@@ -42,6 +45,18 @@ const ESTIMATE_REPORT_INTERVAL: f32 = 30.0;
 const IDENTIFICATION_TIME: f32 = 8.0;
 const INBOUND_ANGLE: f32 = 25.0;
 const MAX_TRACKED_TARGETS: usize = 32;
+
+fn dm(meters: f32) -> Distance {
+    Distance::new(Finite::new(meters).unwrap()).unwrap()
+}
+
+fn brg(deg: f32) -> Bearing {
+    Bearing::wrap(Finite::new(deg).unwrap())
+}
+
+fn hd(deg: f32) -> HeadingDelta {
+    HeadingDelta::wrap(Finite::new(deg).unwrap())
+}
 
 fn run(secs: f32) -> MissionClock {
     MissionClock::Running(FrameDeltaSeconds::new(Finite::new(secs).unwrap()).unwrap())
@@ -57,15 +72,19 @@ fn run_for(h: &mut SonarHarness, seconds: f32) -> Vec<SonarEvent> {
 }
 
 fn count_ping(ev: &[SonarEvent]) -> usize {
-    ev.iter().filter(|e| matches!(e, SonarEvent::PingEmitted)).count()
+    ev.iter()
+        .filter(|e| matches!(e, SonarEvent::PingEmitted))
+        .count()
 }
 
 fn has_echo(ev: &[SonarEvent]) -> bool {
-    ev.iter().any(|e| matches!(e, SonarEvent::EchoReturned { .. }))
+    ev.iter()
+        .any(|e| matches!(e, SonarEvent::EchoReturned { .. }))
 }
 
 fn has_rear(ev: &[SonarEvent]) -> bool {
-    ev.iter().any(|e| matches!(e, SonarEvent::RearIlluminationJudged { .. }))
+    ev.iter()
+        .any(|e| matches!(e, SonarEvent::RearIlluminationJudged { .. }))
 }
 
 fn run_until_echo(h: &mut SonarHarness) -> Vec<SonarEvent> {
@@ -95,7 +114,7 @@ fn one_ping_emits_one_ping_event() {
 #[test]
 fn echo_returns_after_round_trip_delay() {
     let mut h = SonarHarness::new();
-    h.place_candidate_at(SourceKind::Submarine, 1500.0, 0.0);
+    h.place_candidate_at(SourceKind::Submarine, dm(1500.0), brg(0.0));
     h.request_ping();
     let mut seen = 0.0f32;
     let mut returned_at = None;
@@ -116,7 +135,7 @@ fn echo_returns_after_round_trip_delay() {
 fn echo_delay_scales_with_distance() {
     for (d, want) in [(300.0f32, 0.4f32), (2700.0, 3.6)] {
         let mut h = SonarHarness::new();
-        h.place_candidate_at(SourceKind::Submarine, d, 0.0);
+        h.place_candidate_at(SourceKind::Submarine, dm(d), brg(0.0));
         h.request_ping();
         let mut seen = 0.0f32;
         let mut at = None;
@@ -139,7 +158,7 @@ proptest! {
     #[test]
     fn echo_error_is_bounded_and_fixed_per_target(d in 300.0f32..2900.0, bearing in 0.0f32..360.0) {
         let mut h = SonarHarness::new();
-        h.place_candidate_at(SourceKind::Submarine, d, bearing);
+        h.place_candidate_at(SourceKind::Submarine, dm(d), brg(bearing));
         let mut measured = vec![];
         for _ in 0..2 {
             h.request_ping();
@@ -176,7 +195,10 @@ const KIND_ORDER: [SourceKind; 7] = [
 fn returns_echo(kind: SourceKind) -> bool {
     matches!(
         kind,
-        SourceKind::Submarine | SourceKind::SurfaceShip | SourceKind::MerchantShip | SourceKind::Iceberg
+        SourceKind::Submarine
+            | SourceKind::SurfaceShip
+            | SourceKind::MerchantShip
+            | SourceKind::Iceberg
     )
 }
 
@@ -188,8 +210,16 @@ fn echo_candidates_all_pairs() {
         let separated = (i / 7) % 2 == 1;
         let near = i % 2 == 0;
         let d = if near { 1000.0 } else { 3500.0 };
-        let mut h = SonarHarness::new_with_thermocline(1.0);
-        h.place_source_at(kind, d, if separated { LayerSide::Opposite } else { LayerSide::Same });
+        let mut h = SonarHarness::new_with_thermocline(LayerStrength::from_const(1.0));
+        h.place_source_at(
+            kind,
+            dm(d),
+            if separated {
+                LayerSide::Opposite
+            } else {
+                LayerSide::Same
+            },
+        );
         let expected = returns_echo(kind) && near;
         assert_eq!(
             !h.active_echo_candidates().is_empty(),
@@ -203,31 +233,42 @@ fn echo_candidates_all_pairs() {
 #[test]
 fn echo_range_boundary_same_side() {
     let mut inside = SonarHarness::new();
-    inside.place_source_at(SourceKind::Submarine, ACTIVE_RANGE - 0.5, LayerSide::Same);
+    inside.place_source_at(
+        SourceKind::Submarine,
+        dm(ACTIVE_RANGE - 0.5),
+        LayerSide::Same,
+    );
     assert_eq!(inside.active_echo_candidates().len(), 1);
 
     let mut outside = SonarHarness::new();
-    outside.place_source_at(SourceKind::Submarine, ACTIVE_RANGE + 0.5, LayerSide::Same);
+    outside.place_source_at(
+        SourceKind::Submarine,
+        dm(ACTIVE_RANGE + 0.5),
+        LayerSide::Same,
+    );
     assert!(outside.active_echo_candidates().is_empty());
 }
 
 // FR-015 AC-043: 層を挟む組は ACTIVE_RANGE × (1 − 0.5 × strength) に縮める（strength 1 で 1 500 m）
 #[test]
 fn echo_range_shrinks_across_thermocline() {
-    let mut inside = SonarHarness::new_with_thermocline(1.0);
-    inside.place_source_at(SourceKind::Submarine, 1499.5, LayerSide::Opposite);
+    let mut inside = SonarHarness::new_with_thermocline(LayerStrength::from_const(1.0));
+    inside.place_source_at(SourceKind::Submarine, dm(1499.5), LayerSide::Opposite);
     assert_eq!(inside.active_echo_candidates().len(), 1);
 
-    let mut outside = SonarHarness::new_with_thermocline(1.0);
-    outside.place_source_at(SourceKind::Submarine, 1500.5, LayerSide::Opposite);
-    assert!(outside.active_echo_candidates().is_empty(), "境界の外側の音源は候補に入らない");
+    let mut outside = SonarHarness::new_with_thermocline(LayerStrength::from_const(1.0));
+    outside.place_source_at(SourceKind::Submarine, dm(1500.5), LayerSide::Opposite);
+    assert!(
+        outside.active_echo_candidates().is_empty(),
+        "境界の外側の音源は候補に入らない"
+    );
 }
 
 // FR-015 AC-044: 死角は反響に適用しない。自艦が敵の死角の中にいても、反響の候補に入る
 #[test]
 fn baffle_does_not_block_active_echo() {
     let mut h = SonarHarness::new();
-    h.place_own_ship_inside_npc_baffle(1000.0);
+    h.place_own_ship_inside_npc_baffle(dm(1000.0));
     assert_eq!(h.active_echo_candidates().len(), 1);
 }
 
@@ -236,7 +277,7 @@ fn baffle_does_not_block_active_echo() {
 #[test]
 fn rear_illumination_judged_with_echo_return() {
     let mut h = SonarHarness::new();
-    h.place_own_ship_inside_npc_baffle(1000.0);
+    h.place_own_ship_inside_npc_baffle(dm(1000.0));
     h.request_ping();
     let ev = run_until_echo(&mut h);
     assert!(has_echo(&ev));
@@ -247,7 +288,7 @@ fn rear_illumination_judged_with_echo_return() {
 #[test]
 fn no_rear_illumination_outside_any_baffle() {
     let mut h = SonarHarness::new();
-    h.place_candidate_at(SourceKind::Submarine, 1000.0, 0.0);
+    h.place_candidate_at(SourceKind::Submarine, dm(1000.0), brg(0.0));
     h.request_ping();
     let ev = run_until_echo(&mut h);
     assert!(has_echo(&ev));
@@ -258,7 +299,7 @@ fn no_rear_illumination_outside_any_baffle() {
 #[test]
 fn rear_illumination_not_judged_when_npc_out_of_echo_range() {
     let mut h = SonarHarness::new();
-    h.place_own_ship_inside_npc_baffle(3500.0);
+    h.place_own_ship_inside_npc_baffle(dm(3500.0));
     h.request_ping();
     let ev = run_for(&mut h, 8.0);
     assert!(!has_rear(&ev));
@@ -278,7 +319,7 @@ fn ping_with_no_candidates_emits_no_echo_and_no_error() {
 #[test]
 fn echo_schedule_dropped_when_source_disappears() {
     let mut h = SonarHarness::new();
-    let s = h.place_candidate_at(SourceKind::Submarine, 2000.0, 0.0);
+    let s = h.place_candidate_at(SourceKind::Submarine, dm(2000.0), brg(0.0));
     h.request_ping();
     h.remove_source(s);
     let ev = run_for(&mut h, 6.0);
@@ -307,7 +348,7 @@ fn ping_without_own_ship_does_nothing() {
 #[test]
 fn echo_schedule_does_not_advance_while_clock_stopped() {
     let mut h = SonarHarness::new();
-    h.place_candidate_at(SourceKind::Submarine, 1500.0, 0.0);
+    h.place_candidate_at(SourceKind::Submarine, dm(1500.0), brg(0.0));
     h.request_ping();
     for _ in 0..100 {
         assert!(!has_echo(&h.step(MissionClock::Stopped)));
@@ -334,7 +375,7 @@ fn target_ids_reset_after_teardown() {
     let mut h = SonarHarness::new();
     let _ = h.detect_new_source(SourceKind::Submarine);
     h.teardown_and_prepare();
-    assert_eq!(h.tracked_count(), 0);
+    assert_eq!(h.tracked_count().get(), 0);
     let c = h.detect_new_source(SourceKind::Submarine);
     assert_eq!(h.target_of(c).map(|t| t.get()), Some(1));
 }
@@ -358,10 +399,10 @@ fn thirty_third_target_is_not_tracked() {
     for _ in 0..MAX_TRACKED_TARGETS {
         let _ = h.detect_new_source(SourceKind::Submarine);
     }
-    assert_eq!(h.tracked_count(), MAX_TRACKED_TARGETS);
+    assert_eq!(h.tracked_count().get(), MAX_TRACKED_TARGETS);
     let extra = h.detect_new_source(SourceKind::Submarine);
     assert_eq!(h.target_of(extra), None);
-    assert_eq!(h.tracked_count(), MAX_TRACKED_TARGETS);
+    assert_eq!(h.tracked_count().get(), MAX_TRACKED_TARGETS);
 }
 
 // 設計 2.2.2: 魚雷は一覧に入れない
@@ -370,7 +411,7 @@ fn torpedo_never_enters_tracked_targets() {
     let mut h = SonarHarness::new();
     let t = h.detect_new_source(SourceKind::Torpedo);
     assert_eq!(h.target_of(t), None);
-    assert_eq!(h.tracked_count(), 0);
+    assert_eq!(h.tracked_count().get(), 0);
 }
 
 // ---- 照会 Q-05〜Q-07（設計 2.2.5） ----------------------------------------------
@@ -380,7 +421,7 @@ fn torpedo_never_enters_tracked_targets() {
 fn unknown_target_id_queries_return_false_and_none() {
     let h = SonarHarness::new();
     let unknown = TargetId::new(999).expect("1 以上");
-    assert!(!h.is_tracking(unknown));
+    assert_eq!(h.is_tracking(unknown), Detection::NotDetected);
     assert!(h.source_of(unknown).is_none());
 }
 
@@ -390,11 +431,11 @@ fn queries_follow_tracking_state() {
     let mut h = SonarHarness::new();
     let src = h.detect_new_source(SourceKind::Submarine);
     let id = h.target_of(src).expect("探知中");
-    assert!(h.is_tracking(id));
+    assert_eq!(h.is_tracking(id), Detection::Detected);
     assert_eq!(h.source_of(id), Some(src));
     h.lose_detection(src);
     assert_eq!(h.target_of(src), None);
-    assert!(!h.is_tracking(id));
+    assert_eq!(h.is_tracking(id), Detection::NotDetected);
     assert!(h.source_of(id).is_none());
 }
 
@@ -402,22 +443,26 @@ fn queries_follow_tracking_state() {
 #[test]
 fn echo_hold_keeps_target_tracked_for_ten_seconds() {
     let mut h = SonarHarness::new();
-    let src = h.echo_and_target(SourceKind::Submarine, 1000.0);
+    let src = h.echo_and_target(SourceKind::Submarine, dm(1000.0));
     let id = h.target_of(src).expect("反響で探知中");
     let _ = run_for(&mut h, ECHO_HOLD - 0.5);
-    assert!(h.is_tracking(id));
+    assert_eq!(h.is_tracking(id), Detection::Detected);
     let _ = run_for(&mut h, 1.0);
-    assert!(!h.is_tracking(id));
+    assert_eq!(h.is_tracking(id), Detection::NotDetected);
 }
 
 // 設計 2.2.2: パッシブで探知している間は、その探知を優先する（反響の保持を終わらせない）
 #[test]
 fn passive_detection_takes_priority_over_echo_hold() {
     let mut h = SonarHarness::new();
-    let src = h.echo_and_target_with_passive(SourceKind::Submarine, 1000.0);
+    let src = h.echo_and_target_with_passive(SourceKind::Submarine, dm(1000.0));
     let id = h.target_of(src).expect("探知中");
     let _ = run_for(&mut h, ECHO_HOLD + 5.0);
-    assert!(h.is_tracking(id), "パッシブの探知が続く間は探知中のまま");
+    assert_eq!(
+        h.is_tracking(id),
+        Detection::Detected,
+        "パッシブの探知が続く間は探知中のまま"
+    );
 }
 
 // ---- 推定（FR-012、AC-037、設計 2.2.3） -----------------------------------------
@@ -442,7 +487,7 @@ proptest! {
     #[test]
     fn distance_error_bound_shrinks_with_confidence(t in 20.0f32..120.0, true_d in 200.0f32..2800.0) {
         let mut h = SonarHarness::new();
-        let src = h.detect_new_source_at(SourceKind::Submarine, true_d);
+        let src = h.detect_new_source_at(SourceKind::Submarine, dm(true_d));
         let id = h.target_of(src).expect("探知中");
         let _ = run_for(&mut h, (t * 10.0).round() / 10.0);
         let q = h.confidence_of(id).expect("探知中").get();
@@ -472,14 +517,14 @@ fn first_estimate_appears_at_twenty_seconds_all_at_once() {
 #[test]
 fn echo_target_gets_position_first_and_course_speed_after_twenty_seconds() {
     let mut h = SonarHarness::new();
-    let src = h.echo_and_target(SourceKind::Submarine, 1000.0);
+    let src = h.echo_and_target(SourceKind::Submarine, dm(1000.0));
     let id = h.target_of(src).expect("探知中");
     let e = h.estimate_of(id).expect("目標あり");
     assert!(e.position.is_some());
     assert!(e.course.is_none() && e.speed.is_none());
     assert!(h.confidence_of(id).expect("探知中").get() >= 0.8 - 1e-6);
     // 反響の保持（10 秒）の間に 20 秒には届かないので、パッシブでも探知される音源で確かめる
-    let src2 = h.echo_and_target_with_passive(SourceKind::Submarine, 1000.0);
+    let src2 = h.echo_and_target_with_passive(SourceKind::Submarine, dm(1000.0));
     let id2 = h.target_of(src2).expect("探知中");
     let _ = run_for(&mut h, FIRST_ESTIMATE_TIME + 1.0);
     let e2 = h.estimate_of(id2).expect("目標あり");
@@ -519,8 +564,14 @@ fn estimate_updated_at_first_then_every_thirty_seconds() {
     let mut h = SonarHarness::new();
     let src = h.detect_new_source(SourceKind::Submarine);
     let id = h.target_of(src).unwrap();
-    let ev = run_for(&mut h, FIRST_ESTIMATE_TIME + 3.0 * ESTIMATE_REPORT_INTERVAL + 0.5);
-    let n = ev.iter().filter(|e| matches!(e, SonarEvent::EstimateUpdated { target } if *target == id)).count();
+    let ev = run_for(
+        &mut h,
+        FIRST_ESTIMATE_TIME + 3.0 * ESTIMATE_REPORT_INTERVAL + 0.5,
+    );
+    let n = ev
+        .iter()
+        .filter(|e| matches!(e, SonarEvent::EstimateUpdated { target } if *target == id))
+        .count();
     assert_eq!(n, 4, "20 秒の時点と 30 秒ごとに 3 回（合計 4）");
 }
 
@@ -554,7 +605,10 @@ fn no_acquisition_before_identification_time() {
     let mut h = SonarHarness::new();
     let _ = h.detect_new_source(SourceKind::Submarine);
     let ev = run_for(&mut h, IDENTIFICATION_TIME - 0.5);
-    assert!(!ev.iter().any(|e| matches!(e, SonarEvent::TargetAcquired { .. })));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, SonarEvent::TargetAcquired { .. }))
+    );
 }
 
 // 設計 2.2.3: 8 秒に達する前に探知を失った目標には TargetAcquired を出さない
@@ -565,7 +619,11 @@ fn no_acquisition_when_lost_before_identification_time() {
     let ev1 = run_for(&mut h, IDENTIFICATION_TIME - 1.0);
     h.lose_detection(src);
     let ev2 = run_for(&mut h, 5.0);
-    assert!(!ev1.iter().chain(ev2.iter()).any(|e| matches!(e, SonarEvent::TargetAcquired { .. })));
+    assert!(
+        !ev1.iter()
+            .chain(ev2.iter())
+            .any(|e| matches!(e, SonarEvent::TargetAcquired { .. }))
+    );
 }
 
 // 設計 2.2.3・U-A6: Decoy は特定せず Unidentified のまま。TargetAcquired は Unidentified で 1 回出る
@@ -618,11 +676,18 @@ fn target_lost_before_first_estimate_has_no_position() {
 #[test]
 fn torpedo_inbound_once_and_not_on_first_judgment() {
     let mut h = SonarHarness::new();
-    h.spawn_torpedo(0.0);
+    h.spawn_torpedo(hd(0.0));
     let first = h.step(run(0.1));
-    assert!(!first.iter().any(|e| matches!(e, SonarEvent::TorpedoInbound { .. })));
+    assert!(
+        !first
+            .iter()
+            .any(|e| matches!(e, SonarEvent::TorpedoInbound { .. }))
+    );
     let rest = run_for(&mut h, 3.0);
-    let n = rest.iter().filter(|e| matches!(e, SonarEvent::TorpedoInbound { .. })).count();
+    let n = rest
+        .iter()
+        .filter(|e| matches!(e, SonarEvent::TorpedoInbound { .. }))
+        .count();
     assert_eq!(n, 1);
 }
 
@@ -631,10 +696,13 @@ fn torpedo_inbound_once_and_not_on_first_judgment() {
 fn torpedo_inbound_angle_examples() {
     for (err, want) in [(20.0f32, 1usize), (30.0, 0), (-20.0, 1), (-30.0, 0)] {
         let mut h = SonarHarness::new();
-        h.spawn_torpedo(err);
+        h.spawn_torpedo(hd(err));
         let _ = h.step(run(0.1));
         let ev = run_for(&mut h, 2.0);
-        let n = ev.iter().filter(|e| matches!(e, SonarEvent::TorpedoInbound { .. })).count();
+        let n = ev
+            .iter()
+            .filter(|e| matches!(e, SonarEvent::TorpedoInbound { .. }))
+            .count();
         assert_eq!(n, want, "角度 {err}");
     }
 }
@@ -647,7 +715,7 @@ proptest! {
     fn torpedo_inbound_angle_boundary(angle in 15.0f32..35.0) {
         prop_assume!((angle - INBOUND_ANGLE).abs() > 0.3);
         let mut h = SonarHarness::new();
-        h.spawn_torpedo(angle);
+        h.spawn_torpedo(hd(angle));
         let _ = h.step(run(0.1));
         let ev = run_for(&mut h, 2.0);
         let n = ev.iter().filter(|e| matches!(e, SonarEvent::TorpedoInbound { .. })).count();
@@ -659,9 +727,12 @@ proptest! {
 #[test]
 fn torpedo_moving_away_emits_nothing() {
     let mut h = SonarHarness::new();
-    h.spawn_torpedo(180.0);
+    h.spawn_torpedo(hd(180.0));
     let ev = run_for(&mut h, 3.0);
-    assert!(!ev.iter().any(|e| matches!(e, SonarEvent::TorpedoInbound { .. })));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, SonarEvent::TorpedoInbound { .. }))
+    );
 }
 
 // AC-102: 任務の時計が止まっている間は、目標の観測時間が進まず、種別の特定も推定も進まない
@@ -674,5 +745,8 @@ fn clock_stopped_freezes_identification_and_estimate() {
         assert!(ev.is_empty());
     }
     let ev = run_for(&mut h, IDENTIFICATION_TIME - 1.0);
-    assert!(!ev.iter().any(|e| matches!(e, SonarEvent::TargetAcquired { .. })));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, SonarEvent::TargetAcquired { .. }))
+    );
 }

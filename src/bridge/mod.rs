@@ -16,12 +16,12 @@ pub mod wasm;
 
 use bevy::prelude::*;
 
-pub use commands::{push_command, CommandRejectReason, HudItem};
+pub use commands::{CommandRejectReason, HudItem, push_command};
 pub use crew::{CrewReport, CrewRole, ReportKind, ReportText};
-pub use deliver::{deliver_all, NotificationSink};
-pub use dispatch::{dispatch, dispatch_with_world_sea, DispatchContext, Dispatched, ForwardTally};
+pub use deliver::{NotificationSink, deliver_all};
+pub use dispatch::{DispatchContext, Dispatched, ForwardTally, dispatch, dispatch_with_world_sea};
 pub use events::Notification;
-pub use publisher::{own_ship_state, PublishView, Publisher};
+pub use publisher::{PublishView, Publisher, own_ship_state};
 #[cfg(feature = "test-support")]
 pub use testing::Harness;
 

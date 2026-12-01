@@ -22,11 +22,15 @@ use proptest::prelude::*;
 
 // 仮置き: 型と関数（設計書の名前）
 use silent_fleet::mission::{
-    FailureCause, MissionElapsed, MissionOutcome, MissionRejectReason, MissionState, PauseTrigger,
-    TransitionCause,
+    DevLogCode, FailureCause, MissionElapsed, MissionOutcome, MissionRejectReason, MissionState,
+    PartKind, PauseTrigger, TransitionCause,
 };
 use silent_fleet::situation::{SituationLevel, TacticKind, TacticSet};
-use silent_fleet::units::AreaId;
+use silent_fleet::submarine::control::{CrossingDirection, NavigationMode};
+use silent_fleet::units::{
+    AreaId, ContactPartner, ContactSpeed, Count, DecoyStock, Depth, Distance, HorizontalPosition,
+    Party, Presence, Seconds, ShipLoss,
+};
 
 fn area(raw: &str) -> AreaId {
     AreaId::parse(raw).expect("テスト用の海域 ID は形式が正しい")
@@ -34,6 +38,30 @@ fn area(raw: &str) -> AreaId {
 
 fn all_areas() -> Vec<AreaId> {
     vec![area("tokyo-sagami"), area("okinawa"), area("arctic-bering")]
+}
+
+fn secs(value: f32) -> Seconds {
+    Seconds::from_const(value)
+}
+
+fn dm(metres: f32) -> Depth {
+    Depth::from_const(metres)
+}
+
+fn dist(metres: f32) -> Distance {
+    Distance::from_const(metres)
+}
+
+fn at(east: f32, north: f32) -> HorizontalPosition {
+    HorizontalPosition::from_const(east, north)
+}
+
+fn knots(value: f32) -> ContactSpeed {
+    ContactSpeed::from_const(value)
+}
+
+fn decoys(remaining: u8) -> DecoyStock {
+    DecoyStock::new(remaining).expect("搭載数以下")
 }
 use silent_fleet::test_support::Harness; // 仮置き: 1 フレームを F1〜F5 の順で進める Bevy App の薄いラッパー
 
@@ -46,7 +74,12 @@ use silent_fleet::test_support::Harness; // 仮置き: 1 フレームを F1〜F5
 fn sortie_from_standby_starts_in_progress() {
     let mut h = Harness::new();
     h.sortie(area("tokyo-sagami"));
-    assert_eq!(h.state(), Some(MissionState::Running { area: area("tokyo-sagami") }));
+    assert_eq!(
+        h.state(),
+        Some(MissionState::Running {
+            area: area("tokyo-sagami")
+        })
+    );
     let ev = h.mission_state_events();
     assert_eq!(ev.len(), 1);
     assert_eq!(ev[0].cause, TransitionCause::Sortie);
@@ -59,7 +92,7 @@ fn sortie_from_standby_starts_in_progress() {
 fn sortie_frame_does_not_advance_clock() {
     let mut h = Harness::new();
     h.sortie(area("okinawa"));
-    h.frame_with_delta_secs(0.5);
+    h.frame_with_delta_secs(secs(0.5));
     assert_eq!(h.elapsed(), MissionElapsed::ZERO);
 }
 
@@ -68,9 +101,17 @@ fn sortie_frame_does_not_advance_clock() {
 #[test]
 fn sortie_rejected_when_not_standby() {
     let starts = [
-        MissionState::Running { area: area("tokyo-sagami") },
-        MissionState::Paused { area: area("tokyo-sagami"), trigger: PauseTrigger::Requested },
-        MissionState::Ended { area: area("tokyo-sagami"), outcome: MissionOutcome::Success },
+        MissionState::Running {
+            area: area("tokyo-sagami"),
+        },
+        MissionState::Paused {
+            area: area("tokyo-sagami"),
+            trigger: PauseTrigger::Requested,
+        },
+        MissionState::Ended {
+            area: area("tokyo-sagami"),
+            outcome: MissionOutcome::Success,
+        },
     ];
     for start in starts {
         let mut h = Harness::with_state(Some(start.clone()));
@@ -85,8 +126,10 @@ fn sortie_rejected_when_not_standby() {
 // FR-003: 状態の検査が先、海域の検査が後（2.1）。進行中で知らない海域を出撃したら InvalidState
 #[test]
 fn sortie_checks_state_before_area() {
-    let mut h = Harness::with_state(Some(MissionState::Running { area: area("tokyo-sagami") }));
-    h.sortie_raw("unknown-area");
+    let mut h = Harness::with_state(Some(MissionState::Running {
+        area: area("tokyo-sagami"),
+    }));
+    h.sortie_raw(area("unknown-area"));
     assert_eq!(h.rejections(), vec![MissionRejectReason::InvalidState]);
 }
 
@@ -95,7 +138,7 @@ fn sortie_checks_state_before_area() {
 fn sortie_unknown_area_rejected_without_cleanup_or_prepare() {
     let mut h = Harness::new();
     let calls_before = h.prepare_and_cleanup_calls();
-    h.sortie_raw("unknown-area");
+    h.sortie_raw(area("unknown-area"));
     assert_eq!(h.rejections(), vec![MissionRejectReason::UnknownArea]);
     assert_eq!(h.state(), None);
     assert_eq!(h.prepare_and_cleanup_calls(), calls_before);
@@ -106,10 +149,17 @@ fn sortie_unknown_area_rejected_without_cleanup_or_prepare() {
 fn retry_from_ended_keeps_area_and_resets_progress() {
     let mut h = Harness::with_state(Some(MissionState::Ended {
         area: area("arctic-bering"),
-        outcome: MissionOutcome::Failure { cause: FailureCause::EnemyTorpedo },
+        outcome: MissionOutcome::Failure {
+            cause: FailureCause::EnemyTorpedo,
+        },
     }));
     h.retry();
-    assert_eq!(h.state(), Some(MissionState::Running { area: area("arctic-bering") }));
+    assert_eq!(
+        h.state(),
+        Some(MissionState::Running {
+            area: area("arctic-bering")
+        })
+    );
     assert_eq!(h.elapsed(), MissionElapsed::ZERO);
     assert!(h.results().is_empty());
     let ev = h.mission_state_events();
@@ -121,8 +171,13 @@ fn retry_from_ended_keeps_area_and_resets_progress() {
 fn retry_rejected_when_not_ended() {
     let starts = [
         None,
-        Some(MissionState::Running { area: area("okinawa") }),
-        Some(MissionState::Paused { area: area("okinawa"), trigger: PauseTrigger::TabHidden }),
+        Some(MissionState::Running {
+            area: area("okinawa"),
+        }),
+        Some(MissionState::Paused {
+            area: area("okinawa"),
+            trigger: PauseTrigger::TabHidden,
+        }),
     ];
     for start in starts {
         let mut h = Harness::with_state(start.clone());
@@ -137,13 +192,24 @@ fn retry_rejected_when_not_ended() {
 #[test]
 fn return_to_selection_from_each_active_state() {
     let cases = [
-        (MissionState::Running { area: area("tokyo-sagami") }, false),
         (
-            MissionState::Paused { area: area("tokyo-sagami"), trigger: PauseTrigger::Requested },
+            MissionState::Running {
+                area: area("tokyo-sagami"),
+            },
             false,
         ),
         (
-            MissionState::Ended { area: area("tokyo-sagami"), outcome: MissionOutcome::Success },
+            MissionState::Paused {
+                area: area("tokyo-sagami"),
+                trigger: PauseTrigger::Requested,
+            },
+            false,
+        ),
+        (
+            MissionState::Ended {
+                area: area("tokyo-sagami"),
+                outcome: MissionOutcome::Success,
+            },
             true,
         ),
     ];
@@ -174,9 +240,17 @@ fn return_to_selection_rejected_when_standby() {
 #[test]
 fn pause_keeps_trigger_for_both_causes() {
     for trigger in [PauseTrigger::Requested, PauseTrigger::TabHidden] {
-        let mut h = Harness::with_state(Some(MissionState::Running { area: area("okinawa") }));
+        let mut h = Harness::with_state(Some(MissionState::Running {
+            area: area("okinawa"),
+        }));
         h.pause(trigger);
-        assert_eq!(h.state(), Some(MissionState::Paused { area: area("okinawa"), trigger }));
+        assert_eq!(
+            h.state(),
+            Some(MissionState::Paused {
+                area: area("okinawa"),
+                trigger
+            })
+        );
     }
 }
 
@@ -185,8 +259,14 @@ fn pause_keeps_trigger_for_both_causes() {
 fn pause_rejected_when_not_running() {
     let starts = [
         None,
-        Some(MissionState::Paused { area: area("okinawa"), trigger: PauseTrigger::Requested }),
-        Some(MissionState::Ended { area: area("okinawa"), outcome: MissionOutcome::Success }),
+        Some(MissionState::Paused {
+            area: area("okinawa"),
+            trigger: PauseTrigger::Requested,
+        }),
+        Some(MissionState::Ended {
+            area: area("okinawa"),
+            outcome: MissionOutcome::Success,
+        }),
     ];
     for start in starts {
         let mut h = Harness::with_state(start.clone());
@@ -205,7 +285,12 @@ fn resume_from_either_trigger_returns_to_running() {
             trigger,
         }));
         h.resume();
-        assert_eq!(h.state(), Some(MissionState::Running { area: area("arctic-bering") }));
+        assert_eq!(
+            h.state(),
+            Some(MissionState::Running {
+                area: area("arctic-bering")
+            })
+        );
     }
 }
 
@@ -214,8 +299,13 @@ fn resume_from_either_trigger_returns_to_running() {
 fn resume_rejected_when_not_paused() {
     let starts = [
         None,
-        Some(MissionState::Running { area: area("okinawa") }),
-        Some(MissionState::Ended { area: area("okinawa"), outcome: MissionOutcome::Success }),
+        Some(MissionState::Running {
+            area: area("okinawa"),
+        }),
+        Some(MissionState::Ended {
+            area: area("okinawa"),
+            outcome: MissionOutcome::Success,
+        }),
     ];
     for start in starts {
         let mut h = Harness::with_state(start.clone());
@@ -244,24 +334,26 @@ fn rejection_emits_no_report_and_no_notification() {
 fn clock_advances_only_while_running() {
     let mut h = Harness::new();
     h.sortie(area("tokyo-sagami"));
-    h.frame_with_delta_secs(0.0); // 出撃のフレームの次で、時計が進み始める
-    h.frame_with_delta_secs(0.25);
+    h.frame_with_delta_secs(secs(0.0)); // 出撃のフレームの次で、時計が進み始める
+    h.frame_with_delta_secs(secs(0.25));
     assert_eq!(h.elapsed(), MissionElapsed::from_secs(0.25));
     h.pause(PauseTrigger::Requested);
-    h.frame_with_delta_secs(0.5);
-    h.frame_with_delta_secs(1.0);
+    h.frame_with_delta_secs(secs(0.5));
+    h.frame_with_delta_secs(secs(1.0));
     assert_eq!(h.elapsed(), MissionElapsed::from_secs(0.25));
     h.resume();
-    h.frame_with_delta_secs(0.25);
+    h.frame_with_delta_secs(secs(0.25));
     assert_eq!(h.elapsed(), MissionElapsed::from_secs(0.5));
 }
 
 // FR-035 AC-104 RL-08: タブが隠れて戻った最初のフレームで、一時停止の要求を時計の進みより先に適用する
 #[test]
 fn pause_request_is_applied_before_clock_in_same_frame() {
-    let mut h = Harness::with_state(Some(MissionState::Running { area: area("okinawa") }));
+    let mut h = Harness::with_state(Some(MissionState::Running {
+        area: area("okinawa"),
+    }));
     h.queue_pause(PauseTrigger::TabHidden);
-    h.frame_with_delta_secs(1.0);
+    h.frame_with_delta_secs(secs(1.0));
     assert_eq!(h.elapsed(), MissionElapsed::ZERO);
     assert!(matches!(h.state(), Some(MissionState::Paused { .. })));
 }
@@ -274,19 +366,21 @@ fn retry_frame_keeps_clock_stopped() {
         outcome: MissionOutcome::Success,
     }));
     h.retry();
-    h.frame_with_delta_secs(0.0);
+    h.frame_with_delta_secs(secs(0.0));
     assert_eq!(h.elapsed(), MissionElapsed::ZERO);
 }
 
 // 3.5 INV-14: 一時停止中は、何フレーム進めても経過時間が変わらない
 #[test]
 fn paused_elapsed_does_not_change_over_many_frames() {
-    let mut h = Harness::with_state(Some(MissionState::Running { area: area("tokyo-sagami") }));
-    h.frame_with_delta_secs(0.5);
+    let mut h = Harness::with_state(Some(MissionState::Running {
+        area: area("tokyo-sagami"),
+    }));
+    h.frame_with_delta_secs(secs(0.5));
     h.pause(PauseTrigger::Requested);
     let before = h.elapsed();
     for _ in 0..100 {
-        h.frame_with_delta_secs(1.0);
+        h.frame_with_delta_secs(secs(1.0));
     }
     assert_eq!(h.elapsed(), before);
 }
@@ -300,12 +394,14 @@ fn paused_elapsed_does_not_change_over_many_frames() {
 fn own_ship_hit_by_enemy_torpedo_fails() {
     let mut h = Harness::running_at_tokyo();
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(
         h.state(),
         Some(MissionState::Ended {
             area: area("tokyo-sagami"),
-            outcome: MissionOutcome::Failure { cause: FailureCause::EnemyTorpedo },
+            outcome: MissionOutcome::Failure {
+                cause: FailureCause::EnemyTorpedo
+            },
         })
     );
 }
@@ -314,13 +410,13 @@ fn own_ship_hit_by_enemy_torpedo_fails() {
 #[test]
 fn collision_with_seabed_or_enemy_fails_with_matching_cause() {
     let cases = [
-        ("seabed", FailureCause::SeabedCollision),
-        ("enemy", FailureCause::EnemyCollision),
+        (ContactPartner::Seabed, FailureCause::SeabedCollision),
+        (ContactPartner::Enemy, FailureCause::EnemyCollision),
     ];
     for (partner, cause) in cases {
         let mut h = Harness::running_at_tokyo();
-        h.emit_contact_with(partner, 0.3);
-        h.frame_with_delta_secs(0.1);
+        h.emit_contact_with(partner, knots(0.3));
+        h.frame_with_delta_secs(secs(0.1));
         assert_eq!(h.outcome(), Some(MissionOutcome::Failure { cause }));
     }
 }
@@ -328,10 +424,10 @@ fn collision_with_seabed_or_enemy_fails_with_matching_cause() {
 // FR-030 AC-067 / U-17: 速さによらず、海底・敵艦への接触は喪失（閾値を置かない）。境界: 0.1 kt と 30 kt
 #[test]
 fn collision_is_loss_regardless_of_speed() {
-    for speed_kt in [0.1_f64, 30.0] {
+    for speed_kt in [0.1_f32, 30.0] {
         let mut h = Harness::running_at_tokyo();
-        h.emit_contact_with("seabed", speed_kt);
-        h.frame_with_delta_secs(0.1);
+        h.emit_contact_with(ContactPartner::Seabed, knots(speed_kt));
+        h.frame_with_delta_secs(secs(0.1));
         assert!(matches!(h.outcome(), Some(MissionOutcome::Failure { .. })));
     }
 }
@@ -339,22 +435,27 @@ fn collision_is_loss_regardless_of_speed() {
 // FR-030 U-17（basic-design 6.3）: 民間船・氷山・氷盤への接触は喪失にしない
 #[test]
 fn contact_with_civil_or_ice_is_not_loss() {
-    for partner in ["merchant", "iceberg", "ice_floe"] {
-        let mut h = Harness::running_at_tokyo();
-        h.emit_contact_with(partner, 5.0);
-        h.frame_with_delta_secs(0.1);
-        assert_eq!(h.state(), Some(MissionState::Running { area: area("tokyo-sagami") }));
-    }
+    // 民間船・氷山・氷盤は型の上では Other の 1 種
+    let partner = ContactPartner::Other;
+    let mut h = Harness::running_at_tokyo();
+    h.emit_contact_with(partner, knots(5.0));
+    h.frame_with_delta_secs(secs(0.1));
+    assert_eq!(
+        h.state(),
+        Some(MissionState::Running {
+            area: area("tokyo-sagami")
+        })
+    );
 }
 
 // 3.6 同じフレームの優先（J-08）: 魚雷 > 海底 > 敵艦（表の上から）。3 つを同時に起こす
 #[test]
 fn simultaneous_causes_follow_priority_order() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_contact_with("enemy", 1.0);
-    h.emit_contact_with("seabed", 1.0);
+    h.emit_contact_with(ContactPartner::Enemy, knots(1.0));
+    h.emit_contact_with(ContactPartner::Seabed, knots(1.0));
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.failure_cause(), Some(FailureCause::EnemyTorpedo));
 }
 
@@ -362,9 +463,9 @@ fn simultaneous_causes_follow_priority_order() {
 #[test]
 fn seabed_precedes_enemy_collision() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_contact_with("enemy", 1.0);
-    h.emit_contact_with("seabed", 1.0);
-    h.frame_with_delta_secs(0.1);
+    h.emit_contact_with(ContactPartner::Enemy, knots(1.0));
+    h.emit_contact_with(ContactPartner::Seabed, knots(1.0));
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.failure_cause(), Some(FailureCause::SeabedCollision));
 }
 
@@ -373,8 +474,13 @@ fn seabed_precedes_enemy_collision() {
 fn judgement_skipped_when_own_ship_missing() {
     let mut h = Harness::running_at_tokyo();
     h.remove_own_ship_for_test();
-    h.frame_with_delta_secs(0.1);
-    assert_eq!(h.state(), Some(MissionState::Running { area: area("tokyo-sagami") }));
+    h.frame_with_delta_secs(secs(0.1));
+    assert_eq!(
+        h.state(),
+        Some(MissionState::Running {
+            area: area("tokyo-sagami")
+        })
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -385,10 +491,10 @@ fn judgement_skipped_when_own_ship_missing() {
 #[test]
 fn crossing_line_achieved_when_segment_crosses_to_far_side() {
     let mut h = Harness::running_at_tokyo_with_crossing_line(); // 突破線 y = 1800、x は −2000〜2000
-    h.place_own_ship_at(0.0, 1790.0);
-    h.frame_with_delta_secs(0.1);
-    h.place_own_ship_at(0.0, 1810.0);
-    h.frame_with_delta_secs(0.1);
+    h.place_own_ship_at(at(0.0, 1790.0));
+    h.frame_with_delta_secs(secs(0.1));
+    h.place_own_ship_at(at(0.0, 1810.0));
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.outcome(), Some(MissionOutcome::Success));
 }
 
@@ -396,11 +502,11 @@ fn crossing_line_achieved_when_segment_crosses_to_far_side() {
 #[test]
 fn crossing_line_not_achieved_when_returned_to_start_side() {
     let mut h = Harness::running_at_tokyo_with_crossing_line();
-    h.place_own_ship_at(0.0, 1790.0);
-    h.frame_with_delta_secs(0.1);
-    h.place_own_ship_at(0.0, 1810.0);
-    h.place_own_ship_at(0.0, 1790.0); // 区間の中で交わらず、同じフレームの間に戻る想定（p0 と p の比較）
-    h.frame_with_delta_secs(0.1);
+    h.place_own_ship_at(at(0.0, 1790.0));
+    h.frame_with_delta_secs(secs(0.1));
+    h.place_own_ship_at(at(0.0, 1810.0));
+    h.place_own_ship_at(at(0.0, 1790.0)); // 区間の中で交わらず、同じフレームの間に戻る想定（p0 と p の比較）
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.outcome(), None);
 }
 
@@ -408,24 +514,24 @@ fn crossing_line_not_achieved_when_returned_to_start_side() {
 #[test]
 fn crossing_line_not_achieved_when_segment_misses_the_segment_range() {
     let mut h = Harness::running_at_tokyo_with_crossing_line();
-    h.place_own_ship_at(5000.0, 1790.0);
-    h.frame_with_delta_secs(0.1);
-    h.place_own_ship_at(5000.0, 1810.0);
-    h.frame_with_delta_secs(0.1);
+    h.place_own_ship_at(at(5000.0, 1790.0));
+    h.frame_with_delta_secs(secs(0.1));
+    h.place_own_ship_at(at(5000.0, 1810.0));
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.outcome(), None);
 }
 
 // FR-028 AC-066: 包囲網の範囲の外へ出ると達成（沖縄沖）。内側では達成しない（半径 3000 m）
 #[test]
 fn encirclement_exit_achieved_only_outside_range() {
-    let mut inside = Harness::running_at_okinawa_with_encirclement(3000.0);
-    inside.place_own_ship_at(0.0, 0.0);
-    inside.frame_with_delta_secs(0.1);
+    let mut inside = Harness::running_at_okinawa_with_encirclement(dist(3000.0));
+    inside.place_own_ship_at(at(0.0, 0.0));
+    inside.frame_with_delta_secs(secs(0.1));
     assert_eq!(inside.outcome(), None);
 
-    let mut outside = Harness::running_at_okinawa_with_encirclement(3000.0);
-    outside.place_own_ship_at(3001.0, 0.0);
-    outside.frame_with_delta_secs(0.1);
+    let mut outside = Harness::running_at_okinawa_with_encirclement(dist(3000.0));
+    outside.place_own_ship_at(at(3001.0, 0.0));
+    outside.frame_with_delta_secs(secs(0.1));
     assert_eq!(outside.outcome(), Some(MissionOutcome::Success));
 }
 
@@ -433,8 +539,8 @@ fn encirclement_exit_achieved_only_outside_range() {
 #[test]
 fn surfacing_achieved_in_polynya_within_range_and_depth() {
     let mut h = Harness::running_at_arctic_with_surfacing_point(); // 浮上位置の半径 500 m、深度の上限 30 m
-    h.place_own_ship_in_polynya(100.0, 0.0, 10.0); // 水平位置 x, y、深度 d
-    h.frame_with_delta_secs(0.1);
+    h.place_own_ship_in_polynya(at(100.0, 0.0), dm(10.0)); // 水平位置 x, y、深度 d
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.outcome(), Some(MissionOutcome::Success));
 }
 
@@ -442,8 +548,8 @@ fn surfacing_achieved_in_polynya_within_range_and_depth() {
 #[test]
 fn surfacing_not_achieved_under_ice() {
     let mut h = Harness::running_at_arctic_with_surfacing_point();
-    h.place_own_ship_under_ice(100.0, 0.0, 10.0);
-    h.frame_with_delta_secs(0.1);
+    h.place_own_ship_under_ice(at(100.0, 0.0), dm(10.0));
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.outcome(), None);
 }
 
@@ -451,8 +557,8 @@ fn surfacing_not_achieved_under_ice() {
 #[test]
 fn surfacing_not_achieved_outside_horizontal_range() {
     let mut h = Harness::running_at_arctic_with_surfacing_point();
-    h.place_own_ship_in_polynya(900.0, 0.0, 10.0);
-    h.frame_with_delta_secs(0.1);
+    h.place_own_ship_in_polynya(at(900.0, 0.0), dm(10.0));
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.outcome(), None);
 }
 
@@ -460,8 +566,8 @@ fn surfacing_not_achieved_outside_horizontal_range() {
 #[test]
 fn surfacing_not_achieved_below_depth_limit() {
     let mut h = Harness::running_at_arctic_with_surfacing_point();
-    h.place_own_ship_in_polynya(100.0, 0.0, 80.0);
-    h.frame_with_delta_secs(0.1);
+    h.place_own_ship_in_polynya(at(100.0, 0.0), dm(80.0));
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.outcome(), None);
 }
 
@@ -476,15 +582,28 @@ fn first_previous_position_is_start_position() {
 // 突破線・包囲網・浮上位置の 3 種を、この表で 1 件ずつ網羅する（各図形の詳細は上の個別テストで確かめる）
 #[test]
 fn goal_kinds_table_covers_each_kind_inside_and_outside() {
-    let rows: [(fn() -> Harness, (f64, f64), bool); 3] = [
-        (Harness::running_at_tokyo_with_crossing_line, (0.0, 1810.0), true),
-        (Harness::running_at_okinawa_with_encirclement_default, (3001.0, 0.0), true),
-        (Harness::running_at_arctic_with_surfacing_point, (100.0, 0.0), false), // 氷の下なので未達
+    type GoalRow = (fn() -> Harness, (f32, f32), bool);
+    let rows: [GoalRow; 3] = [
+        (
+            Harness::running_at_tokyo_with_crossing_line,
+            (0.0, 1810.0),
+            true,
+        ),
+        (
+            Harness::running_at_okinawa_with_encirclement_default,
+            (3001.0, 0.0),
+            true,
+        ),
+        (
+            Harness::running_at_arctic_with_surfacing_point,
+            (100.0, 0.0),
+            false,
+        ), // 氷の下なので未達
     ];
     for (make, pos, expect_success) in rows {
         let mut h = make();
-        h.place_own_ship_at(pos.0, pos.1);
-        h.frame_with_delta_secs(0.1);
+        h.place_own_ship_at(at(pos.0, pos.1));
+        h.frame_with_delta_secs(secs(0.1));
         assert_eq!(h.outcome().is_some(), expect_success);
     }
 }
@@ -492,11 +611,16 @@ fn goal_kinds_table_covers_each_kind_inside_and_outside() {
 // 3.8: 同じフレームに達成と喪失が両方成り立つときは失敗（喪失を先に判定し、成り立てば達成を判定しない）
 #[test]
 fn same_frame_achieved_and_lost_is_failure() {
-    let mut h = Harness::running_at_okinawa_with_encirclement(3000.0);
-    h.place_own_ship_at(3001.0, 0.0);
+    let mut h = Harness::running_at_okinawa_with_encirclement(dist(3000.0));
+    h.place_own_ship_at(at(3001.0, 0.0));
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
-    assert_eq!(h.outcome(), Some(MissionOutcome::Failure { cause: FailureCause::EnemyTorpedo }));
+    h.frame_with_delta_secs(secs(0.1));
+    assert_eq!(
+        h.outcome(),
+        Some(MissionOutcome::Failure {
+            cause: FailureCause::EnemyTorpedo
+        })
+    );
 }
 
 // 3.8 INV-15: 結果の確定は 1 回だけ。終了のあとは判定しない
@@ -504,9 +628,9 @@ fn same_frame_achieved_and_lost_is_failure() {
 fn judgement_stops_after_ended() {
     let mut h = Harness::running_at_tokyo();
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
-    h.emit_contact_with("seabed", 1.0);
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
+    h.emit_contact_with(ContactPartner::Seabed, knots(1.0));
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.results().len(), 1);
 }
 
@@ -516,10 +640,13 @@ fn no_judgement_while_paused() {
     let mut h = Harness::running_at_tokyo();
     h.pause(PauseTrigger::Requested);
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(
         h.state(),
-        Some(MissionState::Paused { area: area("tokyo-sagami"), trigger: PauseTrigger::Requested })
+        Some(MissionState::Paused {
+            area: area("tokyo-sagami"),
+            trigger: PauseTrigger::Requested
+        })
     );
 }
 
@@ -527,10 +654,13 @@ fn no_judgement_while_paused() {
 #[test]
 fn result_event_precedes_state_event_and_includes_frame_advance() {
     let mut h = Harness::running_at_tokyo();
-    h.frame_with_delta_secs(0.5);
+    h.frame_with_delta_secs(secs(0.5));
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.25);
-    assert_eq!(h.event_kinds_of_last_frame(), vec!["mission_result_fixed", "mission_state_changed"]);
+    h.frame_with_delta_secs(secs(0.25));
+    assert_eq!(
+        h.event_kinds_of_last_frame(),
+        vec!["mission_result_fixed", "mission_state_changed"]
+    );
     assert_eq!(h.results()[0].elapsed, MissionElapsed::from_secs(0.75));
 }
 
@@ -539,18 +669,24 @@ fn result_event_precedes_state_event_and_includes_frame_advance() {
 fn tactic_in_finishing_frame_is_included_in_result() {
     let mut h = Harness::running_at_tokyo_with_crossing_line();
     h.queue_decoy_deploy_and_cross_goal_in_same_frame();
-    h.frame_with_delta_secs(0.1);
-    assert!(h.results()[0].tactics.contains(TacticKind::Decoy));
+    h.frame_with_delta_secs(secs(0.1));
+    assert_eq!(
+        h.results()[0].tactics.contains(TacticKind::Decoy),
+        Presence::Present
+    );
 }
 
 // 3.3 最後の箇条: 失敗で終わっても、それまでに数えた戦術は結果に含める
 #[test]
 fn tactics_counted_before_failure_are_kept_in_result() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_quiet_running_switch(true);
+    h.emit_quiet_running_switch(NavigationMode::Silent);
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
-    assert_eq!(h.results()[0].tactics, TacticSet::from_kinds(&[TacticKind::QuietRunning]));
+    h.frame_with_delta_secs(secs(0.1));
+    assert_eq!(
+        h.results()[0].tactics,
+        TacticSet::from_kinds(&[TacticKind::QuietRunning])
+    );
 }
 
 // 3.8 / 3.4: 終了の状態では世界を片付けずに残す。時計は止まり、経過時間は固定される
@@ -558,13 +694,13 @@ fn tactics_counted_before_failure_are_kept_in_result() {
 fn ended_keeps_world_and_freezes_clock() {
     let mut h = Harness::running_at_tokyo();
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     let owned_before = h.owned_entity_count();
     let elapsed_before = h.elapsed();
     for _ in 0..10 {
-        h.frame_with_delta_secs(1.0);
+        h.frame_with_delta_secs(secs(1.0));
     }
-    assert!(owned_before > 0);
+    assert!(!owned_before.is_zero());
     assert_eq!(h.owned_entity_count(), owned_before);
     assert_eq!(h.elapsed(), elapsed_before);
 }
@@ -577,18 +713,18 @@ fn ended_keeps_world_and_freezes_clock() {
 #[test]
 fn quiet_running_counts_only_on_switch_to_silent() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_quiet_running_switch(false);
+    h.emit_quiet_running_switch(NavigationMode::Normal);
     assert!(h.first_use_events().is_empty());
-    h.emit_quiet_running_switch(true);
+    h.emit_quiet_running_switch(NavigationMode::Silent);
     assert_eq!(h.first_use_events(), vec![TacticKind::QuietRunning]);
 }
 
 // AC-086: サーモクラインの通過は向きを問わず Thermocline
 #[test]
 fn thermocline_counts_in_either_direction() {
-    for down in [true, false] {
+    for direction in [CrossingDirection::UpToDown, CrossingDirection::DownToUp] {
         let mut h = Harness::running_at_tokyo();
-        h.emit_thermocline_crossed(down);
+        h.emit_thermocline_crossed(direction);
         assert_eq!(h.first_use_events(), vec![TacticKind::Thermocline]);
     }
 }
@@ -597,9 +733,9 @@ fn thermocline_counts_in_either_direction() {
 #[test]
 fn baffle_counts_only_own_source_and_enemy_listener() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_behind_blind_spot(false, true); // 音源 = 敵、聞き手 = 敵（対象外）
+    h.emit_behind_blind_spot(Party::Enemy, Party::Enemy); // 音源 = 敵、聞き手 = 敵（対象外）
     assert!(h.first_use_events().is_empty());
-    h.emit_behind_blind_spot(true, true); // 音源 = 自艦、聞き手 = 敵
+    h.emit_behind_blind_spot(Party::OwnShip, Party::Enemy); // 音源 = 自艦、聞き手 = 敵
     assert_eq!(h.first_use_events(), vec![TacticKind::Baffle]);
 }
 
@@ -607,19 +743,19 @@ fn baffle_counts_only_own_source_and_enemy_listener() {
 #[test]
 fn acoustic_camouflage_counts_only_own_source_and_enemy_listener() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_noise_shadow(true, false); // 聞き手 = 自艦（対象外）
+    h.emit_noise_shadow(Party::OwnShip, Party::OwnShip); // 聞き手 = 自艦（対象外）
     assert!(h.first_use_events().is_empty());
-    h.emit_noise_shadow(true, true);
+    h.emit_noise_shadow(Party::OwnShip, Party::Enemy);
     assert_eq!(h.first_use_events(), vec![TacticKind::AcousticCamouflage]);
 }
 
 // AC-056: デコイは放出できたときだけ数える。残りが無い拒否では数えない
 #[test]
 fn decoy_counts_only_when_deployed() {
-    let mut empty = Harness::running_at_tokyo_with_decoy_stock(0);
+    let mut empty = Harness::running_at_tokyo_with_decoy_stock(decoys(0));
     empty.request_decoy();
     assert!(empty.first_use_events().is_empty());
-    let mut has_one = Harness::running_at_tokyo_with_decoy_stock(1);
+    let mut has_one = Harness::running_at_tokyo_with_decoy_stock(decoys(1));
     has_one.request_decoy();
     assert_eq!(has_one.first_use_events(), vec![TacticKind::Decoy]);
 }
@@ -648,8 +784,8 @@ fn uqc_counts_only_when_received_by_enemy() {
 #[test]
 fn second_use_emits_no_first_use_event() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_thermocline_crossed(true);
-    h.emit_thermocline_crossed(false);
+    h.emit_thermocline_crossed(CrossingDirection::UpToDown);
+    h.emit_thermocline_crossed(CrossingDirection::DownToUp);
     assert_eq!(h.first_use_events(), vec![TacticKind::Thermocline]);
 }
 
@@ -657,11 +793,11 @@ fn second_use_emits_no_first_use_event() {
 #[test]
 fn tactics_reset_on_retry() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_thermocline_crossed(true);
+    h.emit_thermocline_crossed(CrossingDirection::UpToDown);
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     h.retry();
-    assert!(h.current_tactics().is_empty());
+    assert!(h.current_tactics().len().is_zero());
 }
 
 // ---------------------------------------------------------------------------
@@ -673,7 +809,7 @@ fn tactics_reset_on_retry() {
 fn level_is_engaged_when_torpedo_in_flight() {
     let mut h = Harness::running_at_tokyo();
     h.add_torpedo_in_flight();
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.level(), SituationLevel::Engaged);
 }
 
@@ -681,8 +817,8 @@ fn level_is_engaged_when_torpedo_in_flight() {
 #[test]
 fn level_is_detected_when_enemy_detects_own_ship() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_detection(true, true); // 聞き手 = 敵、音源 = 自艦
-    h.frame_with_delta_secs(0.1);
+    h.emit_detection(Party::Enemy, Party::OwnShip); // 聞き手 = 敵、音源 = 自艦
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.level(), SituationLevel::Detected);
 }
 
@@ -690,9 +826,9 @@ fn level_is_detected_when_enemy_detects_own_ship() {
 #[test]
 fn engaged_wins_over_detected() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_detection(true, true);
+    h.emit_detection(Party::Enemy, Party::OwnShip);
     h.add_torpedo_in_flight();
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.level(), SituationLevel::Engaged);
 }
 
@@ -700,9 +836,9 @@ fn engaged_wins_over_detected() {
 #[test]
 fn detection_by_own_ship_of_enemy_does_not_detect() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_detection(false, false); // 聞き手 = 自艦、音源 = 敵
-    h.emit_detection(true, false); // 聞き手 = 敵、音源 = 敵
-    h.frame_with_delta_secs(0.1);
+    h.emit_detection(Party::OwnShip, Party::Enemy); // 聞き手 = 自艦、音源 = 敵
+    h.emit_detection(Party::Enemy, Party::Enemy); // 聞き手 = 敵、音源 = 敵
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.level(), SituationLevel::Calm);
 }
 
@@ -710,10 +846,10 @@ fn detection_by_own_ship_of_enemy_does_not_detect() {
 #[test]
 fn losing_detection_returns_to_calm() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_detection(true, true);
-    h.frame_with_delta_secs(0.1);
-    h.emit_detection_lost(true, true);
-    h.frame_with_delta_secs(0.1);
+    h.emit_detection(Party::Enemy, Party::OwnShip);
+    h.frame_with_delta_secs(secs(0.1));
+    h.emit_detection_lost(Party::Enemy, Party::OwnShip);
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.level(), SituationLevel::Calm);
 }
 
@@ -721,9 +857,9 @@ fn losing_detection_returns_to_calm() {
 #[test]
 fn despawned_enemy_removed_from_detected_set() {
     let mut h = Harness::running_at_tokyo();
-    let enemy = h.emit_detection_and_return_enemy(true, true);
+    let enemy = h.emit_detection_and_return_enemy(Party::Enemy, Party::OwnShip);
     h.despawn(enemy);
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.level(), SituationLevel::Calm);
 }
 
@@ -731,9 +867,9 @@ fn despawned_enemy_removed_from_detected_set() {
 #[test]
 fn morale_collapse_does_not_change_level() {
     let mut h = Harness::running_at_tokyo();
-    let enemy = h.emit_detection_and_return_enemy(true, true);
+    let enemy = h.emit_detection_and_return_enemy(Party::Enemy, Party::OwnShip);
     h.set_morale_collapsed(enemy);
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.level(), SituationLevel::Detected);
 }
 
@@ -743,7 +879,7 @@ fn level_change_event_only_after_frame_end() {
     let mut h = Harness::running_at_tokyo();
     h.add_torpedo_in_flight();
     h.remove_torpedo_in_flight(); // 同じフレーム内で消える
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     let changes = h.level_change_events();
     assert_eq!(changes.len(), 0); // 開始時の「なし → 平常」は別の任務のテストで確かめる
     assert_eq!(h.level(), SituationLevel::Calm);
@@ -764,9 +900,9 @@ fn start_emits_none_to_calm_once() {
 #[test]
 fn level_kept_after_ended_until_cleanup() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_detection(true, true);
+    h.emit_detection(Party::Enemy, Party::OwnShip);
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     assert_eq!(h.level(), SituationLevel::Detected);
 }
 
@@ -778,9 +914,9 @@ fn level_kept_after_ended_until_cleanup() {
 #[test]
 fn cleanup_leaves_no_mission_owned_entities() {
     let mut h = Harness::running_at_tokyo();
-    assert!(h.owned_entity_count() > 0);
+    assert!(!h.owned_entity_count().is_zero());
     h.return_to_selection();
-    assert_eq!(h.owned_entity_count(), 0);
+    assert_eq!(h.owned_entity_count(), Count::ZERO);
 }
 
 // 3.4 手順 1: 残っていた印付きの実体は消し、SE-11 として開発者向けの記録に出す（黙って消さない）
@@ -789,8 +925,8 @@ fn leftover_owned_entity_removed_and_reported_as_se11() {
     let mut h = Harness::running_at_tokyo();
     h.inject_leftover_owned_entity_for_test();
     h.return_to_selection();
-    assert_eq!(h.owned_entity_count(), 0);
-    assert_eq!(h.dev_log_codes(), vec!["SE-11"]);
+    assert_eq!(h.owned_entity_count(), Count::ZERO);
+    assert_eq!(h.dev_log_codes(), vec![DevLogCode::Se11]);
 }
 
 // 3.4: 初めての出撃でも片付けを行う。何も作られていない状態で片付けても何も起きず、パニックしない（RL-09）
@@ -810,7 +946,7 @@ fn repeated_sortie_and_return_keeps_counts_stable() {
         h.sortie(area("tokyo-sagami"));
         prepared_counts.push(h.owned_entity_count());
         h.return_to_selection();
-        assert_eq!(h.owned_entity_count(), 0);
+        assert_eq!(h.owned_entity_count(), Count::ZERO);
     }
     assert!(prepared_counts.windows(2).all(|w| w[0] == w[1]));
 }
@@ -821,13 +957,13 @@ fn repeated_sortie_end_retry_keeps_counts_stable() {
     let mut h = Harness::new();
     h.sortie(area("okinawa"));
     h.emit_torpedo_hit_on_own_ship();
-    h.frame_with_delta_secs(0.1);
+    h.frame_with_delta_secs(secs(0.1));
     let baseline = h.owned_entity_count();
     for _ in 0..10 {
         h.retry();
         assert_eq!(h.owned_entity_count(), baseline);
         h.emit_torpedo_hit_on_own_ship();
-        h.frame_with_delta_secs(0.1);
+        h.frame_with_delta_secs(secs(0.1));
     }
 }
 
@@ -835,7 +971,7 @@ fn repeated_sortie_end_retry_keeps_counts_stable() {
 #[test]
 fn prepare_skips_component_when_area_definition_missing() {
     let mut h = Harness::new();
-    h.make_area_definition_missing_for("sonar");
+    h.make_area_definition_missing_for(PartKind::Sonar);
     h.sortie(area("okinawa"));
     assert!(matches!(h.state(), Some(MissionState::Running { .. })));
 }
@@ -844,22 +980,22 @@ fn prepare_skips_component_when_area_definition_missing() {
 #[test]
 fn prepare_resets_situation_and_tactics_to_initial_values() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_detection(true, true);
-    h.emit_thermocline_crossed(true);
+    h.emit_detection(Party::Enemy, Party::OwnShip);
+    h.emit_thermocline_crossed(CrossingDirection::UpToDown);
     h.return_to_selection();
     h.sortie(area("tokyo-sagami"));
     assert_eq!(h.level(), SituationLevel::Calm);
-    assert!(h.current_tactics().is_empty());
-    assert_eq!(h.detected_set_size(), 0);
+    assert!(h.current_tactics().len().is_zero());
+    assert_eq!(h.detected_set_size(), Count::ZERO);
 }
 
 // 3.4: 片付けで、区分・戦術・探知の集合の値を初期の値へ戻す（C-10 の分。実体ではない状態）
 #[test]
 fn cleanup_resets_situation_state_values() {
     let mut h = Harness::running_at_tokyo();
-    h.emit_detection(true, true);
+    h.emit_detection(Party::Enemy, Party::OwnShip);
     h.return_to_selection();
-    assert_eq!(h.detected_set_size(), 0);
+    assert_eq!(h.detected_set_size(), Count::ZERO);
 }
 
 // ---------------------------------------------------------------------------
@@ -874,7 +1010,7 @@ enum Op {
     ReturnToSelection,
     Pause(PauseTrigger),
     Resume,
-    Frame(f64),
+    Frame(f32),
     Achieve,
     ShipLost,
 }
@@ -894,7 +1030,7 @@ fn op_strategy() -> impl Strategy<Value = Op> {
         Just(Op::ReturnToSelection),
         trigger_strategy().prop_map(Op::Pause),
         Just(Op::Resume),
-        (0.0f64..1.0).prop_map(Op::Frame),
+        (0.0f32..1.0).prop_map(Op::Frame),
         Just(Op::Achieve),
         Just(Op::ShipLost),
     ]
@@ -907,7 +1043,7 @@ fn apply(h: &mut Harness, op: &Op) {
         Op::ReturnToSelection => h.return_to_selection(),
         Op::Pause(t) => h.pause(*t),
         Op::Resume => h.resume(),
-        Op::Frame(d) => h.frame_with_delta_secs(*d),
+        Op::Frame(d) => h.frame_with_delta_secs(secs(*d)),
         Op::Achieve => h.force_achieve_for_test(),
         Op::ShipLost => h.emit_torpedo_hit_on_own_ship(),
     }
@@ -961,7 +1097,7 @@ proptest! {
                 let skip = first_frame_after_start;
                 first_frame_after_start = false;
                 if !skip && h.state() == before {
-                    let expected = if matches!(before, Some(MissionState::Running { .. })) { *d } else { 0.0 };
+                    let expected = if matches!(before, Some(MissionState::Running { .. })) { f64::from(*d) } else { 0.0 };
                     prop_assert!((h.elapsed().as_secs() - elapsed_before - expected).abs() < 1e-9);
                 }
             }
@@ -990,8 +1126,8 @@ proptest! {
         for r in h.results() {
             let lost = h.own_ship_lost_in_mission(&r);
             match r.outcome {
-                MissionOutcome::Success => prop_assert!(!lost),
-                MissionOutcome::Failure { .. } => prop_assert!(lost),
+                MissionOutcome::Success => prop_assert_eq!(lost, ShipLoss::Intact),
+                MissionOutcome::Failure { .. } => prop_assert_eq!(lost, ShipLoss::Lost),
             }
         }
     }
@@ -1004,11 +1140,11 @@ proptest! {
             let before = h.state();
             apply(&mut h, op);
             let after = h.state();
-            if let (Some(a), Some(b)) = (before.as_ref().map(|s| s.area()), after.as_ref().map(|s| s.area())) {
-                if a != b {
-                    // 海域が変わるのは、任務が新しく始まるとき（出撃か再挑戦）だけ
-                    prop_assert!(matches!(op, Op::Sortie(_) | Op::Retry));
-                }
+            if let (Some(a), Some(b)) = (before.as_ref().map(|s| s.area()), after.as_ref().map(|s| s.area()))
+                && a != b
+            {
+                // 海域が変わるのは、任務が新しく始まるとき（出撃か再挑戦）だけ
+                prop_assert!(matches!(op, Op::Sortie(_) | Op::Retry));
             }
             if let (Some(MissionState::Ended { area: a, .. }), Some(MissionState::Running { area: b })) = (&before, &after) {
                 prop_assert_eq!(a, b);
@@ -1040,8 +1176,8 @@ proptest! {
     fn inv19_level_is_function_of_torpedoes_and_detections(torpedoes in 0usize..4, detectors in 0usize..4) {
         let mut h = Harness::running_at_tokyo();
         for _ in 0..torpedoes { h.add_torpedo_in_flight(); }
-        for _ in 0..detectors { h.emit_detection(true, true); }
-        h.frame_with_delta_secs(0.1);
+        for _ in 0..detectors { h.emit_detection(Party::Enemy, Party::OwnShip); }
+        h.frame_with_delta_secs(secs(0.1));
         let expected = if torpedoes > 0 {
             SituationLevel::Engaged
         } else if detectors > 0 {
@@ -1060,9 +1196,9 @@ proptest! {
             apply(&mut h, op);
         }
         h.return_to_selection();
-        prop_assert_eq!(h.owned_entity_count(), 0);
-        prop_assert_eq!(h.detected_set_size(), 0);
-        prop_assert!(h.current_tactics().is_empty());
+        prop_assert_eq!(h.owned_entity_count(), Count::ZERO);
+        prop_assert_eq!(h.detected_set_size(), Count::ZERO);
+        prop_assert!(h.current_tactics().len().is_zero());
     }
 }
 

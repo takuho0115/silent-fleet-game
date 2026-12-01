@@ -12,32 +12,34 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::ocean::OceanEnvironment;
-use crate::units::{Bearing, Distance, Finite, Heading, MissionClock, Position, Speed};
+use crate::units::{
+    Baffle, Bearing, Distance, EchoReturn, Finite, Heading, MaskerRole, Masking, MetersPerSecond,
+    MissionClock, Position, Seconds, Speed, UnitFraction,
+};
 use evaluate::{BaffleMargin, Geometry, baffle_relation, geometry, layer_relation};
 
 pub use evaluate::evaluate_detection;
 pub use noise::{NavigationMode, own_radiated_noise};
 pub use values::{
-    BaffleHalfAngle, BaffleRelation, DetectionBreakdown, DetectionEvent, DetectionState, DetectionThreshold,
-    DetectionVerdict, EchoCandidate, Environment, LayerRelation, Listener, ListenerPreset, Masker, MaskingRelation,
-    NotDetectedReason, Observation, RearBaffle, SignalLevel, SoundSource, SourceKind, Thermocline,
+    BaffleHalfAngle, BaffleRelation, DetectionBreakdown, DetectionEvent, DetectionState,
+    DetectionThreshold, DetectionVerdict, EchoCandidate, Environment, LayerRelation, Listener,
+    ListenerPreset, Masker, NotDetectedReason, Observation, RearBaffle, SignalLevel, SoundSource,
+    SourceKind, Thermocline,
 };
 
 /// アクティブソナーの届く距離（m）。
-const ACTIVE_RANGE: f32 = 3000.0; // primitive-ok: 型定義に 音響の定数 の型が無い
+const ACTIVE_RANGE: Distance = Distance::from_const(3000.0);
 /// 層を挟むときに届く距離が縮む割合の上限（強さ 1 のとき）。
-const ACTIVE_LAYER_SHRINK: f32 = 0.5; // primitive-ok: 型定義に 音響の定数 の型が無い
-/// ノットへの換算（m/s → kt）。
-const MPS_TO_KNOT: f32 = 1.0 / crate::units::KNOT_TO_MPS; // primitive-ok: 型定義に 音響の定数 の型が無い
+const ACTIVE_LAYER_SHRINK: UnitFraction = UnitFraction::from_const(0.5);
 /// 動いたとみなす最小の水平移動（m）。止まっている音源の針路を決めない。
-const MIN_MOVE_M: f32 = 0.01; // primitive-ok: 型定義に 音響の定数 の型が無い
+const MIN_MOVE_M: Distance = Distance::from_const(0.01);
 
 /// 組ごとの状態（`PairState`）と、その直近の判定の内訳。
 #[derive(Debug, Clone, Copy)]
 struct PairState {
     detection: DetectionState,
-    in_baffle: bool,
-    masked: bool,
+    in_baffle: Baffle,
+    masked: Masking,
     breakdown: DetectionBreakdown,
 }
 
@@ -73,13 +75,19 @@ pub fn teardown(world: &mut World) {
 fn position_of(transform: &Transform) -> Option<Position> {
     let east = Finite::new(transform.translation.x).ok()?;
     let north = Finite::new(-transform.translation.z).ok()?;
-    let depth = crate::units::Depth::new(Finite::new((-transform.translation.y).max(0.0)).ok()?).ok()?;
-    Some(Position::new(crate::units::HorizontalPosition::new(east, north), depth))
+    let depth =
+        crate::units::Depth::new(Finite::new((-transform.translation.y).max(0.0)).ok()?).ok()?;
+    Some(Position::new(
+        crate::units::HorizontalPosition::new(east, north),
+        depth,
+    ))
 }
 
 fn heading_of(transform: &Transform) -> Option<Heading> {
     let forward = transform.forward().as_vec3();
-    Some(Heading::wrap(Finite::new(forward.x.atan2(-forward.z).to_degrees()).ok()?))
+    Some(Heading::wrap(
+        Finite::new(forward.x.atan2(-forward.z).to_degrees()).ok()?,
+    ))
 }
 
 struct ListenerView {
@@ -128,22 +136,36 @@ fn current_thermocline(world: &mut World) -> Option<Thermocline> {
         world.insert_resource(HeldThermocline(held));
         return held;
     }
-    world.get_resource::<HeldThermocline>().and_then(|held| held.0)
+    world
+        .get_resource::<HeldThermocline>()
+        .and_then(|held| held.0)
 }
 
 fn maskers_for(sources: &[SourceView], target: Entity) -> Vec<Masker> {
     sources
         .iter()
-        .filter(|view| view.entity != target && view.source.kind.is_masker())
+        .filter(|view| {
+            view.entity != target && view.source.kind.masker_role() == MaskerRole::Masker
+        })
         .map(|view| Masker::new(view.source.position, view.source.noise))
         .collect()
 }
 
-fn seconds_to_kt(distance: Distance, seconds: f32) -> Option<Speed> { // primitive-ok: 型定義に 経過秒 の型が無い
-    if seconds <= 0.0 {
+/// 死角の中にいるかの状態（`BaffleRelation::Inside` のとき `InBaffle`）。
+fn baffle_state(relation: BaffleRelation) -> Baffle {
+    if relation == BaffleRelation::Inside {
+        Baffle::InBaffle
+    } else {
+        Baffle::Open
+    }
+}
+
+fn seconds_to_kt(distance: Distance, seconds: Seconds) -> Option<Speed> {
+    if seconds.get() <= 0.0 {
         return None;
     }
-    Some(Speed::new(Finite::new(distance.get() / seconds * MPS_TO_KNOT).ok()?))
+    let metres_per_second = MetersPerSecond::new(Finite::new(distance.get() / seconds.get()).ok()?);
+    Some(metres_per_second.to_speed())
 }
 
 /// S-01 `detection_system` の本体。「進む」フレームだけ全組を判定し、状態が変わった組の出来事を返す。
@@ -172,16 +194,22 @@ pub fn run_detection(world: &mut World, clock: MissionClock) -> Vec<DetectionEve
             let previous = states.pairs.get(&key).copied();
             let detection = previous.map_or(DetectionState::NotDetected, |p| p.detection);
             let environment = Environment::new(thermocline, maskers.clone(), detection);
-            let breakdown = evaluate_detection(&listener_view.listener, &source_view.source, &environment);
+            let breakdown =
+                evaluate_detection(&listener_view.listener, &source_view.source, &environment);
 
             let geo = geometry(listener_view.listener.position, source_view.source.position);
-            let was_in_baffle = previous.is_some_and(|p| p.in_baffle);
-            let in_baffle = if was_in_baffle {
-                baffle_relation(&listener_view.listener, geo, BaffleMargin::Widened) == BaffleRelation::Inside
+            let was_in_baffle: Baffle = previous.map_or(Baffle::Open, |p| p.in_baffle);
+            let in_baffle: Baffle = if was_in_baffle == Baffle::InBaffle {
+                baffle_state(baffle_relation(
+                    &listener_view.listener,
+                    geo,
+                    BaffleMargin::Widened,
+                ))
             } else {
-                breakdown.baffle == BaffleRelation::Inside
+                baffle_state(breakdown.baffle)
             };
-            let masked = breakdown.masking == MaskingRelation::Masked;
+            let masked: Masking = breakdown.masking;
+            let was_masked: Masking = previous.map_or(Masking::Clear, |p| p.masked);
             let now = if breakdown.verdict == DetectionVerdict::Detected {
                 DetectionState::Detected
             } else {
@@ -191,36 +219,57 @@ pub fn run_detection(world: &mut World, clock: MissionClock) -> Vec<DetectionEve
             let (listener, source) = (listener_view.entity, source_view.entity);
             if now == DetectionState::Detected && detection == DetectionState::NotDetected {
                 if let Some(bearing) = geo.and_then(|g| g.bearing) {
-                    events.push(DetectionEvent::SourceDetected { listener, source, bearing });
+                    events.push(DetectionEvent::SourceDetected {
+                        listener,
+                        source,
+                        bearing,
+                    });
                 } else if let Ok(zero) = Finite::new(0.0) {
                     // 距離 0 では方位が定まらない。北として出す。
-                    events.push(DetectionEvent::SourceDetected { listener, source, bearing: Bearing::wrap(zero) });
+                    events.push(DetectionEvent::SourceDetected {
+                        listener,
+                        source,
+                        bearing: Bearing::wrap(zero),
+                    });
                 }
             } else if now == DetectionState::NotDetected && detection == DetectionState::Detected {
                 events.push(DetectionEvent::SourceLost { listener, source });
             }
-            if in_baffle && !was_in_baffle {
+            if in_baffle == Baffle::InBaffle && was_in_baffle == Baffle::Open {
                 events.push(DetectionEvent::SourceEnteredBaffle { listener, source });
-            } else if !in_baffle && was_in_baffle {
+            } else if in_baffle == Baffle::Open && was_in_baffle == Baffle::InBaffle {
                 events.push(DetectionEvent::SourceLeftBaffle { listener, source });
             }
-            let was_masked = previous.is_some_and(|p| p.masked);
-            if masked && !was_masked {
+            if masked == Masking::Masked && was_masked == Masking::Clear {
                 events.push(DetectionEvent::SourceMasked { listener, source });
-            } else if !masked && was_masked {
+            } else if masked == Masking::Clear && was_masked == Masking::Masked {
                 events.push(DetectionEvent::SourceUnmasked { listener, source });
             }
 
-            states.pairs.insert(key, PairState { detection: now, in_baffle, masked, breakdown });
+            states.pairs.insert(
+                key,
+                PairState {
+                    detection: now,
+                    in_baffle,
+                    masked,
+                    breakdown,
+                },
+            );
         }
     }
 
-    states.pairs.retain(|(l, s), _| world.get_entity(*l).is_ok() && world.get_entity(*s).is_ok());
+    states
+        .pairs
+        .retain(|(l, s), _| world.get_entity(*l).is_ok() && world.get_entity(*s).is_ok());
     states.earlier_positions = std::mem::take(&mut states.previous_positions);
     for view in &sources {
-        states.previous_positions.insert(view.entity, view.source.position);
+        states
+            .previous_positions
+            .insert(view.entity, view.source.position);
     }
-    states.previous_positions.retain(|e, _| world.get_entity(*e).is_ok());
+    states
+        .previous_positions
+        .retain(|e, _| world.get_entity(*e).is_ok());
     world.insert_resource(states);
 
     if let Some(mut messages) = world.get_resource_mut::<Messages<DetectionEvent>>() {
@@ -231,32 +280,52 @@ pub fn run_detection(world: &mut World, clock: MissionClock) -> Vec<DetectionEve
 
 /// Q-01 直近の判定の内訳。組が無ければ `None`。
 pub fn breakdown(world: &World, listener: Entity, source: Entity) -> Option<DetectionBreakdown> {
-    world.get_resource::<PairStates>()?.pairs.get(&(listener, source)).map(|p| p.breakdown)
+    world
+        .get_resource::<PairStates>()?
+        .pairs
+        .get(&(listener, source))
+        .map(|p| p.breakdown)
 }
 
 /// Q-02 真の方位・距離と、前回の判定位置からの針路・速力。C-07 だけが使う。
 /// 針路と速力は、前回位置が無い最初の判定では `None`。
-pub fn observe(world: &World, listener: Entity, source: Entity, elapsed: crate::units::Seconds) -> Option<Observation> {
+pub fn observe(
+    world: &World,
+    listener: Entity,
+    source: Entity,
+    elapsed: Seconds,
+) -> Option<Observation> {
     let from = position_of(world.get::<Transform>(listener)?)?;
     let source_component = world.get::<SoundSource>(source)?;
     let to = position_of(world.get::<Transform>(source)?)?;
     world.get::<Listener>(listener)?;
     let geo: Geometry = geometry(from, to)?;
-    let bearing: Bearing = geo.bearing.or_else(|| Finite::new(0.0).ok().map(Bearing::wrap))?;
-    let (course, speed) = match world.get_resource::<PairStates>().and_then(|s| s.earlier_positions.get(&source)) {
+    let bearing: Bearing = geo
+        .bearing
+        .or_else(|| Finite::new(0.0).ok().map(Bearing::wrap))?;
+    let (course, speed) = match world
+        .get_resource::<PairStates>()
+        .and_then(|s| s.earlier_positions.get(&source))
+    {
         Some(before) => {
             let moved = geometry(*before, to);
             let course = moved
-                .filter(|m| m.horizontal.get() > MIN_MOVE_M)
+                .filter(|m| m.horizontal.get() > MIN_MOVE_M.get())
                 .and_then(|m| m.bearing)
                 .and_then(|b| Finite::new(b.get()).ok())
                 .map(Heading::wrap);
-            let speed = moved.and_then(|m| seconds_to_kt(m.distance, elapsed.get()));
+            let speed = moved.and_then(|m| seconds_to_kt(m.distance, elapsed));
             (course, speed)
         }
         None => (None, None),
     };
-    Some(Observation { bearing, distance: geo.distance, course, speed, kind: source_component.kind })
+    Some(Observation {
+        bearing,
+        distance: geo.distance,
+        course,
+        speed,
+        kind: source_component.kind,
+    })
 }
 
 /// Q-03 能動の反響の候補。死角は適用しない。入力が無ければ空。
@@ -270,22 +339,26 @@ pub fn active_echo_candidates(world: &mut World, listener: Entity) -> Vec<EchoCa
     let thermocline = current_thermocline(world);
     collect_sources(world)
         .into_iter()
-        .filter(|view| view.entity != listener && view.source.kind.returns_echo())
+        .filter(|view| {
+            view.entity != listener && view.source.kind.returns_echo() == EchoReturn::Returns
+        })
         .filter_map(|view| {
             let geo = geometry(from, view.source.position)?;
             let limit = match layer_relation(thermocline, from, view.source.position) {
                 LayerRelation::Separated => {
                     let strength = thermocline.map_or(0.0, |t| t.strength().get());
-                    ACTIVE_RANGE * (1.0 - ACTIVE_LAYER_SHRINK * strength)
+                    ACTIVE_RANGE.get() * (1.0 - ACTIVE_LAYER_SHRINK.get() * strength)
                 }
-                LayerRelation::SameSide => ACTIVE_RANGE,
+                LayerRelation::SameSide => ACTIVE_RANGE.get(),
             };
             if geo.distance.get() > limit {
                 return None;
             }
             Some(EchoCandidate {
                 source: view.entity,
-                bearing: geo.bearing.or_else(|| Finite::new(0.0).ok().map(Bearing::wrap))?,
+                bearing: geo
+                    .bearing
+                    .or_else(|| Finite::new(0.0).ok().map(Bearing::wrap))?,
                 distance: geo.distance,
                 kind: view.source.kind,
             })
@@ -295,9 +368,16 @@ pub fn active_echo_candidates(world: &mut World, listener: Entity) -> Vec<EchoCa
 
 /// いま探知中の（聞き手, 音源）の組。C-19 が、敵艦の追跡の位置を探知のあいだ更新し続けるために読む。
 pub fn detected_pairs(world: &World) -> Vec<(Entity, Entity)> {
-    world.get_resource::<PairStates>().map_or_else(Vec::new, |states| {
-        states.pairs.iter().filter(|(_, p)| p.detection == DetectionState::Detected).map(|(key, _)| *key).collect()
-    })
+    world
+        .get_resource::<PairStates>()
+        .map_or_else(Vec::new, |states| {
+            states
+                .pairs
+                .iter()
+                .filter(|(_, p)| p.detection == DetectionState::Detected)
+                .map(|(key, _)| *key)
+                .collect()
+        })
 }
 
 /// Q-04 その音源を死角の中に置いている聞き手。
@@ -305,5 +385,10 @@ pub fn listeners_with_baffle_containing(world: &World, source: Entity) -> Vec<En
     let Some(states) = world.get_resource::<PairStates>() else {
         return Vec::new();
     };
-    states.pairs.iter().filter(|((_, s), p)| *s == source && p.in_baffle).map(|((l, _), _)| *l).collect()
+    states
+        .pairs
+        .iter()
+        .filter(|((_, s), p)| *s == source && p.in_baffle == Baffle::InBaffle)
+        .map(|((l, _), _)| *l)
+        .collect()
 }

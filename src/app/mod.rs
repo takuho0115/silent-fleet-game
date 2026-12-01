@@ -4,10 +4,10 @@
 //! 任務の時計（`MissionClock`）を書くのは C-11 だけで、ここは決まった時計を読んで各段へ渡す。
 
 pub mod bodies;
-mod frame;
-pub mod visibility;
 #[cfg(all(test, feature = "test-support"))]
 mod flow_check;
+mod frame;
+pub mod visibility;
 
 use std::time::Duration;
 
@@ -21,10 +21,13 @@ use crate::bridge::{BridgePlugin, NotificationSink};
 use crate::camera::CameraPlugin;
 use crate::environment::EnvironmentPlugin;
 use crate::mission::{CoreParts, Mission};
-use crate::submarine::model::ModelPlugin;
 use crate::submarine::OwnShipPlugin;
+use crate::submarine::model::ModelPlugin;
 use crate::terrain::material::ContourMaterialPlugin;
-use crate::units::{Finite, FrameDeltaSeconds, MissionClock};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::units::WireJson;
+use crate::units::{FrameDeltaSeconds, MissionClock, RelativePath};
+use std::num::NonZeroU8;
 
 /// 描画の方式。どちらを使うかは Cargo の機能で決まる（2 つを同時には有効にしない）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,50 +46,37 @@ pub enum StartupError {
 }
 
 /// `scripts/build-wasm.sh` の出力。2 つのディレクトリで同じ名前にし、C-31 はディレクトリ名だけで選ぶ。
-pub const WASM_OUTPUTS: [&str; 4] = [ // primitive-ok: 出力ファイルの相対パス
-    "web/wasm/webgpu/silent_fleet.js",
-    "web/wasm/webgpu/silent_fleet_bg.wasm",
-    "web/wasm/webgl2/silent_fleet.js",
-    "web/wasm/webgl2/silent_fleet_bg.wasm",
+pub const WASM_OUTPUTS: [RelativePath; 4] = [
+    RelativePath::new("web/wasm/webgpu/silent_fleet.js"),
+    RelativePath::new("web/wasm/webgpu/silent_fleet_bg.wasm"),
+    RelativePath::new("web/wasm/webgl2/silent_fleet.js"),
+    RelativePath::new("web/wasm/webgl2/silent_fleet_bg.wasm"),
 ];
 
 /// このビルドの描画方式。
 pub fn active_backend() -> Backend {
-    if cfg!(feature = "webgpu") { Backend::WebGpu } else { Backend::WebGl2 }
-}
-
-/// 値は呼び出し側が 0 か 1 だけを渡す。どちらも `FrameDeltaSeconds` の範囲の中。
-fn fixed_delta(raw: f32) -> FrameDeltaSeconds { // primitive-ok: 定数の 0 と 1 を渡す生成の入口
-    let finite: Finite = Finite::new(raw).expect("0 と 1 は有限");
-    FrameDeltaSeconds::new(finite).expect("0 と 1 は 0〜1 秒の中")
+    if cfg!(feature = "webgpu") {
+        Backend::WebGpu
+    } else {
+        Backend::WebGl2
+    }
 }
 
 /// エンジンの 1 フレームの時間の上限（要件 8.2）。物理の上限と同じ値にそろえる。
 pub fn max_frame_delta() -> FrameDeltaSeconds {
-    fixed_delta(crate::units::FRAME_DELTA_MAX_SECONDS)
+    FrameDeltaSeconds::MAX
 }
 
 /// 物理エンジンが 1 回に進める時間の上限。どちらかだけが大きいと、戻った最初のフレームで物理だけが先へ進む。
 pub fn physics_timestep_cap() -> FrameDeltaSeconds {
-    fixed_delta(crate::units::FRAME_DELTA_MAX_SECONDS)
-}
-
-/// エンジンの生の差を 1 フレームの時間にする。負と有限でない値は 0、1 秒を超える分は 1 秒に丸める。
-pub fn frame_real_delta(raw: f32) -> FrameDeltaSeconds { // primitive-ok: エンジンの境界で型が決まる
-    match Finite::new(raw) {
-        Ok(finite) if finite.get() > 0.0 => {
-            let capped: f32 = finite.get().min(max_frame_delta().get()); // primitive-ok: 計算の途中値
-            Finite::new(capped).ok().and_then(|f| FrameDeltaSeconds::new(f).ok()).unwrap_or_else(|| fixed_delta(0.0))
-        }
-        _ => fixed_delta(0.0),
-    }
+    FrameDeltaSeconds::MAX
 }
 
 /// 物理エンジンへ渡す時間。任務の時計が止まっている間は 0。
 pub fn physics_step_seconds(clock: MissionClock) -> FrameDeltaSeconds {
     match clock {
         MissionClock::Running(delta) => delta,
-        MissionClock::Stopped => fixed_delta(0.0),
+        MissionClock::Stopped => FrameDeltaSeconds::ZERO,
     }
 }
 
@@ -116,33 +106,15 @@ pub enum Step {
     C16Water,
 }
 
-impl Step {
-    pub fn label(self) -> &'static str { // primitive-ok: 順序の確認に使う名前
-        match self {
-            Step::F1ApplyCommands => "F1_apply_commands",
-            Step::F2DecideClock => "F2_decide_clock",
-            Step::F3Simulation => "F3_simulation",
-            Step::C03Ocean => "C03",
-            Step::C04Acoustics => "C04",
-            Step::C05OwnShip => "C05",
-            Step::C07Sonar => "C07",
-            Step::C08Weapons => "C08",
-            Step::C09Uqc => "C09",
-            Step::C06Vessels => "C06",
-            Step::F4Situation => "F4_situation",
-            Step::F5Judge => "F5_judge",
-            Step::F6Report => "F6_report",
-            Step::F7RenderPrep => "F7_render_prep",
-            Step::C18ShipVisuals => "C18_ship_visuals",
-            Step::C17Camera => "C17_camera",
-            Step::C16Water => "C16_water",
-        }
-    }
-}
-
 /// F1〜F6（`PreUpdate`）。F7 は `Update` で、`PreUpdate` の後に動く。
-const SIMULATION_STAGES: [Step; 6] =
-    [Step::F1ApplyCommands, Step::F2DecideClock, Step::F3Simulation, Step::F4Situation, Step::F5Judge, Step::F6Report];
+const SIMULATION_STAGES: [Step; 6] = [
+    Step::F1ApplyCommands,
+    Step::F2DecideClock,
+    Step::F3Simulation,
+    Step::F4Situation,
+    Step::F5Judge,
+    Step::F6Report,
+];
 /// F3 の中。C-03 は実行時に進める処理を持たない（海洋環境は準備で作った値を引かれるだけ）ので、順序の印だけを置く。
 const SIMULATION_STEPS: [Step; 7] = [
     Step::C03Ocean,
@@ -157,16 +129,18 @@ const RENDER_PREP_STEPS: [Step; 3] = [Step::C18ShipVisuals, Step::C17Camera, Ste
 
 /// 宣言した順序の記録。順序の試験が読む。順序の宣言と同じ場所で作るので、食い違わない。
 #[derive(Resource, Debug, Clone, Default)]
-pub struct ScheduleOrder(pub Vec<&'static str>); // primitive-ok: 順序の確認に使う名前
+pub struct ScheduleOrder(pub Vec<Step>);
 
-/// 宣言した順序の名前を、実行する順に返す。
+/// 宣言した順序の段を、実行する順に返す。
 #[cfg(feature = "test-support")]
-pub fn schedule_order_labels(app: &App) -> Vec<String> { // primitive-ok: 順序の確認に使う名前
-    app.world().get_resource::<ScheduleOrder>().map_or_else(Vec::new, |order| order.0.iter().map(|s| (*s).to_owned()).collect())
+pub fn schedule_order_labels(app: &App) -> Vec<Step> {
+    app.world()
+        .get_resource::<ScheduleOrder>()
+        .map_or_else(Vec::new, |order| order.0.clone())
 }
 
 fn declare_order(app: &mut App) {
-    let mut order: Vec<&'static str> = Vec::new(); // primitive-ok: 順序の確認に使う名前
+    let mut order: Vec<Step> = Vec::new();
     let mut previous: Option<Step> = None;
     for stage in SIMULATION_STAGES {
         match previous {
@@ -176,28 +150,30 @@ fn declare_order(app: &mut App) {
         previous = Some(stage);
     }
     for stage in SIMULATION_STAGES {
-        order.push(stage.label());
+        order.push(stage);
         if stage == Step::F3Simulation {
             let mut before: Option<Step> = None;
             for step in SIMULATION_STEPS {
                 match before {
-                    Some(prior) => app.configure_sets(PreUpdate, step.in_set(Step::F3Simulation).after(prior)),
+                    Some(prior) => {
+                        app.configure_sets(PreUpdate, step.in_set(Step::F3Simulation).after(prior))
+                    }
                     None => app.configure_sets(PreUpdate, step.in_set(Step::F3Simulation)),
                 };
-                order.push(step.label());
+                order.push(step);
                 before = Some(step);
             }
         }
     }
     app.configure_sets(Update, Step::F7RenderPrep);
-    order.push(Step::F7RenderPrep.label());
+    order.push(Step::F7RenderPrep);
     let mut before: Option<Step> = None;
     for step in RENDER_PREP_STEPS {
         match before {
             Some(prior) => app.configure_sets(Update, step.in_set(Step::F7RenderPrep).after(prior)),
             None => app.configure_sets(Update, step.in_set(Step::F7RenderPrep)),
         };
-        order.push(step.label());
+        order.push(step);
         before = Some(step);
     }
     app.insert_resource(ScheduleOrder(order));
@@ -217,7 +193,7 @@ struct DiscardSink;
 
 #[cfg(not(target_arch = "wasm32"))]
 impl NotificationSink for DiscardSink {
-    fn deliver(&mut self, _json: &str) -> Result<(), crate::bridge::deliver::SinkFault> { // primitive-ok: 受け口の約束
+    fn deliver(&mut self, _json: &WireJson) -> Result<(), crate::bridge::deliver::SinkFault> {
         Ok(())
     }
 }
@@ -245,7 +221,10 @@ pub fn build_app(backend: Backend) -> App {
     ));
     declare_order(&mut app);
     frame::add_systems(&mut app);
-    app.add_systems(Update, visibility::hide_beyond_fog.in_set(Step::C18ShipVisuals));
+    app.add_systems(
+        Update,
+        visibility::hide_beyond_fog.in_set(Step::C18ShipVisuals),
+    );
     app
 }
 
@@ -285,6 +264,8 @@ fn add_engine(app: &mut App) {
             title: "SILENT FLEET".into(),
             canvas: Some("#bevy-canvas".into()),
             fit_canvas_to_parent: true,
+            // Tab などの既定動作を止めると、HTML のボタンと欄に Tab が届かない。ゲームのキーは web 側の keydown で受ける
+            prevent_default_event_handling: false,
             ..default()
         }),
         ..default()
@@ -303,8 +284,14 @@ pub enum GraphicsAvailability {
 }
 
 /// 終了コード。エンジンは理由を文字列で返さないので、起動の途中で失敗を見つけた系が、この値で種別を伝える。
-pub const EXIT_PIPELINE_FAILED: u8 = 3; // primitive-ok: 終了コードはエンジンの境界で型が決まる
-pub const EXIT_INVALID_GEOMETRY: u8 = 4; // primitive-ok: 終了コードはエンジンの境界で型が決まる
+pub const EXIT_PIPELINE_FAILED: NonZeroU8 = match NonZeroU8::new(3) {
+    Some(code) => code,
+    None => panic!("終了コードは 0 以外"),
+};
+pub const EXIT_INVALID_GEOMETRY: NonZeroU8 = match NonZeroU8::new(4) {
+    Some(code) => code,
+    None => panic!("終了コードは 0 以外"),
+};
 
 /// 起動の前に、描画の方式が使えるかを確かめた結果を、失敗の種別にする。
 pub fn check_graphics(availability: GraphicsAvailability) -> Result<(), StartupError> {
@@ -319,8 +306,10 @@ pub fn check_graphics(availability: GraphicsAvailability) -> Result<(), StartupE
 pub fn startup_result(exit: &AppExit) -> Result<(), StartupError> {
     match exit {
         AppExit::Success => Ok(()),
-        AppExit::Error(code) if code.get() == EXIT_PIPELINE_FAILED => Err(StartupError::PipelineFailed),
-        AppExit::Error(code) if code.get() == EXIT_INVALID_GEOMETRY => Err(StartupError::InvalidGeometry),
+        AppExit::Error(code) if *code == EXIT_PIPELINE_FAILED => Err(StartupError::PipelineFailed),
+        AppExit::Error(code) if *code == EXIT_INVALID_GEOMETRY => {
+            Err(StartupError::InvalidGeometry)
+        }
         AppExit::Error(_) => Err(StartupError::DeviceCreationFailed),
     }
 }
@@ -329,18 +318,20 @@ pub fn startup_result(exit: &AppExit) -> Result<(), StartupError> {
 mod probe {
     use wasm_bindgen::prelude::*;
 
-    #[wasm_bindgen(inline_js = "export function sf_has_webgpu() { return typeof navigator !== 'undefined' && !!navigator.gpu; } export function sf_has_webgl2() { try { return !!document.createElement('canvas').getContext('webgl2'); } catch (e) { return false; } }")]
+    #[wasm_bindgen(
+        inline_js = "export function sf_has_webgpu() { return typeof navigator !== 'undefined' && !!navigator.gpu; } export function sf_has_webgl2() { try { return !!document.createElement('canvas').getContext('webgl2'); } catch (e) { return false; } }"
+    )]
     extern "C" {
-        fn sf_has_webgpu() -> bool; // primitive-ok: JS の呼び出しの約束
-        fn sf_has_webgl2() -> bool; // primitive-ok: JS の呼び出しの約束
+        fn sf_has_webgpu() -> bool; // primitive-ok: 外部の API の型（wasm-bindgen の extern 関数 sf_has_webgpu の戻り値）
+        fn sf_has_webgl2() -> bool; // primitive-ok: 外部の API の型（wasm-bindgen の extern 関数 sf_has_webgl2 の戻り値）
     }
 
     pub fn availability(backend: super::Backend) -> super::GraphicsAvailability {
-        let usable: bool = match backend { // primitive-ok: JS の呼び出しの結果
-            super::Backend::WebGpu => sf_has_webgpu(),
-            super::Backend::WebGl2 => sf_has_webgl2(),
-        };
-        if usable { super::GraphicsAvailability::Available } else { super::GraphicsAvailability::Unavailable }
+        match backend {
+            super::Backend::WebGpu if sf_has_webgpu() => super::GraphicsAvailability::Available,
+            super::Backend::WebGl2 if sf_has_webgl2() => super::GraphicsAvailability::Available,
+            _ => super::GraphicsAvailability::Unavailable,
+        }
     }
 }
 
@@ -370,28 +361,42 @@ pub fn run() -> Result<(), StartupError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::num::NonZero;
 
-    fn exit(code: u8) -> AppExit { // primitive-ok: 終了コード
-        AppExit::Error(NonZero::new(code).expect("0 以外"))
+    fn exit(code: NonZeroU8) -> AppExit {
+        AppExit::Error(code)
     }
 
     #[test]
     fn unavailable_graphics_is_no_graphics_backend() {
-        assert_eq!(check_graphics(GraphicsAvailability::Unavailable), Err(StartupError::NoGraphicsBackend));
+        assert_eq!(
+            check_graphics(GraphicsAvailability::Unavailable),
+            Err(StartupError::NoGraphicsBackend)
+        );
         assert_eq!(check_graphics(GraphicsAvailability::Available), Ok(()));
     }
 
     #[test]
     fn exit_codes_map_to_distinct_kinds() {
         assert_eq!(startup_result(&AppExit::Success), Ok(()));
-        assert_eq!(startup_result(&exit(EXIT_PIPELINE_FAILED)), Err(StartupError::PipelineFailed));
-        assert_eq!(startup_result(&exit(EXIT_INVALID_GEOMETRY)), Err(StartupError::InvalidGeometry));
+        assert_eq!(
+            startup_result(&exit(EXIT_PIPELINE_FAILED)),
+            Err(StartupError::PipelineFailed)
+        );
+        assert_eq!(
+            startup_result(&exit(EXIT_INVALID_GEOMETRY)),
+            Err(StartupError::InvalidGeometry)
+        );
     }
 
     #[test]
     fn unknown_exit_codes_fall_back_to_device_creation_failed() {
-        assert_eq!(startup_result(&exit(1)), Err(StartupError::DeviceCreationFailed));
-        assert_eq!(startup_result(&exit(200)), Err(StartupError::DeviceCreationFailed));
+        assert_eq!(
+            startup_result(&exit(NonZeroU8::new(1).expect("0 以外"))),
+            Err(StartupError::DeviceCreationFailed)
+        );
+        assert_eq!(
+            startup_result(&exit(NonZeroU8::new(200).expect("0 以外"))),
+            Err(StartupError::DeviceCreationFailed)
+        );
     }
 }

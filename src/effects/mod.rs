@@ -2,8 +2,8 @@
 //! 量と動きの計算は `motion`・`quality` の純関数に置き、ここは Bevy の実体へ反映するだけにする。
 //! コンピュートシェーダーを使わず、WebGPU と WebGL2 で同じ実装にする（設計 3.1.3）。
 
-pub mod motion;
 mod grain;
+pub mod motion;
 mod particles;
 mod post;
 pub mod quality;
@@ -13,7 +13,7 @@ pub mod vessel_look;
 use bevy::prelude::*;
 
 use crate::app::{ActiveBackend, Backend, CurrentClock};
-use crate::units::MissionClock;
+use crate::units::{FrameDeltaSeconds, MissionClock, Seconds};
 
 pub use quality::{EffectQuality, QualityProfile};
 
@@ -30,19 +30,31 @@ impl EffectSettings {
 }
 
 /// 効果の時計（秒）。任務の時計が止まっている間は進まず、粒子と気泡が止まる。
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
 pub struct EffectClock {
-    pub running_secs: f32, // primitive-ok: 型定義に 積算の秒 の型が無い
+    pub running_secs: Seconds,
     /// このフレームで進んだ秒。一時停止中は 0。
-    pub step_secs: f32, // primitive-ok: 型定義に 積算の秒 の型が無い
+    pub step_secs: FrameDeltaSeconds,
+}
+
+impl Default for EffectClock {
+    fn default() -> EffectClock {
+        EffectClock {
+            running_secs: Seconds::from_const(0.0),
+            step_secs: FrameDeltaSeconds::ZERO,
+        }
+    }
 }
 
 /// 一時停止なら 0、進行中は任務の時計の差、時計が無い（組み立ての外）ときはエンジンの差。
-pub fn step_seconds(clock: Option<MissionClock>, engine_delta_s: f32) -> f32 { // primitive-ok: 計算の入出力
+pub fn step_seconds(
+    clock: Option<MissionClock>,
+    engine_delta: FrameDeltaSeconds,
+) -> FrameDeltaSeconds {
     match clock {
-        Some(MissionClock::Running(dt)) => dt.get(),
-        Some(MissionClock::Stopped) => 0.0,
-        None => engine_delta_s.clamp(0.0, 1.0),
+        Some(MissionClock::Running(dt)) => dt,
+        Some(MissionClock::Stopped) => FrameDeltaSeconds::ZERO,
+        None => engine_delta,
     }
 }
 
@@ -61,13 +73,23 @@ impl Plugin for EffectsPlugin {
                 Update,
                 (
                     advance_clock,
-                    (grain::spawn_grain, grain::update_grain, particles::update_marine_snow, particles::update_bubbles, shafts::update_shafts, post::apply_post),
+                    (
+                        grain::spawn_grain,
+                        grain::update_grain,
+                        particles::update_marine_snow,
+                        particles::update_bubbles,
+                        shafts::update_shafts,
+                        post::apply_post,
+                    ),
                 )
                     .chain()
                     .in_set(crate::app::Step::C16Water),
             );
         #[cfg(feature = "dof")]
-        app.add_systems(Update, post::update_focus.in_set(crate::app::Step::C16Water));
+        app.add_systems(
+            Update,
+            post::update_focus.in_set(crate::app::Step::C16Water),
+        );
     }
 }
 
@@ -76,10 +98,11 @@ fn advance_clock(
     clock: Option<Res<CurrentClock>>,
     mut effects: ResMut<EffectClock>,
 ) {
-    let engine: f32 = time.map_or(0.0, |t| t.delta_secs()); // primitive-ok: 計算の途中
-    let step: f32 = step_seconds(clock.map(|c| c.0), engine); // primitive-ok: 計算の途中
+    let engine: FrameDeltaSeconds =
+        FrameDeltaSeconds::from_engine(time.map_or(0.0, |t| t.delta_secs()));
+    let step: FrameDeltaSeconds = step_seconds(clock.map(|c| c.0), engine);
     effects.step_secs = step;
-    effects.running_secs += step;
+    effects.running_secs = effects.running_secs + Seconds::from(step);
 }
 
 #[cfg(test)]
@@ -89,13 +112,31 @@ mod tests {
 
     #[test]
     fn paused_clock_freezes_effects() {
-        assert_eq!(step_seconds(Some(MissionClock::Stopped), 0.5), 0.0);
+        assert_eq!(
+            step_seconds(
+                Some(MissionClock::Stopped),
+                FrameDeltaSeconds::from_engine(0.5)
+            )
+            .get(),
+            0.0
+        );
     }
 
     #[test]
     fn running_clock_uses_the_mission_delta() {
-        let dt: FrameDeltaSeconds = FrameDeltaSeconds::new(Finite::new(0.25).expect("有限")).expect("0〜1");
-        assert_eq!(step_seconds(Some(MissionClock::Running(dt)), 0.9), 0.25);
-        assert_eq!(step_seconds(None, 5.0), 1.0);
+        let dt: FrameDeltaSeconds =
+            FrameDeltaSeconds::new(Finite::new(0.25).expect("有限")).expect("0〜1");
+        assert_eq!(
+            step_seconds(
+                Some(MissionClock::Running(dt)),
+                FrameDeltaSeconds::from_engine(0.9)
+            )
+            .get(),
+            0.25
+        );
+        assert_eq!(
+            step_seconds(None, FrameDeltaSeconds::from_engine(5.0)).get(),
+            1.0
+        );
     }
 }

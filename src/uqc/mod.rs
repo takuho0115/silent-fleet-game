@@ -3,22 +3,17 @@
 //! 出典: `docs/detailed-design/vessels-weapons.md` 2.3。C-09 は C-06 を知らない。
 //! 受け手は「放送の受け手である」印の付いた実体の ID と、自艦からの距離の組で渡される。
 
-use crate::units::{Distance, Finite, Seconds, VesselId};
+use crate::units::{BroadcastStatus, Distance, Seconds, VesselId};
 
 #[cfg(feature = "test-support")]
 pub mod testing;
 
-/// 放送が届く範囲（m）。含む。サーモクラインの影響は受けない。
-const BROADCAST_RANGE_M: f32 = 1500.0; // primitive-ok: 設計値の定数
-/// 放送の長さ（秒）。
-const BROADCAST_SECONDS: f32 = 30.0; // primitive-ok: 設計値の定数
-/// 時間の比較の許容差（秒）。f32 の引き算で 30 - 29.9 - 0.1 が 0 にならないため。
-const TIME_EPSILON: f32 = 1e-4; // primitive-ok: 設計値の定数
-
-fn seconds_of(raw: f32) -> Seconds { // primitive-ok: 生成関数への橋渡し
-    let finite = Finite::new(raw.max(0.0)).unwrap_or_else(|_| Finite::new(0.0).expect("0 は有限"));
-    Seconds::new(finite).expect("0 以上に丸めた")
-}
+/// 放送が届く範囲。含む。サーモクラインの影響は受けない。
+const BROADCAST_RANGE: Distance = Distance::from_const(1500.0);
+/// 放送の長さ。
+const BROADCAST_DURATION: Seconds = Seconds::from_const(30.0);
+/// 時間の比較の許容差。f32 の引き算で 30 - 29.9 - 0.1 が 0 にならないため。
+const TIME_EPSILON: Seconds = Seconds::from_const(1e-4);
 
 /// 放送する曲を使えるか。未取得の間は「使えない」として扱う。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +71,11 @@ pub struct Uqc {
 
 impl Default for Uqc {
     fn default() -> Uqc {
-        Uqc { music: MusicAvailability::Unknown, state: BroadcastState::Idle, pause: PauseState::Running }
+        Uqc {
+            music: MusicAvailability::Unknown,
+            state: BroadcastState::Idle,
+            pause: PauseState::Running,
+        }
     }
 }
 
@@ -93,7 +92,10 @@ impl Uqc {
     }
 
     /// CMD-17。同じ値の再設定は何もしない（`None`）。変えたときは新しい値を返す。
-    pub fn set_music_availability(&mut self, music: MusicAvailability) -> Option<MusicAvailability> {
+    pub fn set_music_availability(
+        &mut self,
+        music: MusicAvailability,
+    ) -> Option<MusicAvailability> {
         if self.music == music {
             return None;
         }
@@ -105,31 +107,40 @@ impl Uqc {
         self.music
     }
 
-    pub fn is_broadcasting(&self) -> bool { // primitive-ok: 真偽の判定結果
-        matches!(self.state, BroadcastState::Broadcasting { .. })
+    pub fn is_broadcasting(&self) -> BroadcastStatus {
+        match self.state {
+            BroadcastState::Broadcasting { .. } => BroadcastStatus::OnAir,
+            BroadcastState::Idle => BroadcastStatus::Idle,
+        }
     }
 
     /// 放送の残り時間。放送していないときは 0。
     pub fn remaining(&self) -> Seconds {
         match self.state {
             BroadcastState::Broadcasting { remaining } => remaining,
-            BroadcastState::Idle => seconds_of(0.0),
+            BroadcastState::Idle => Seconds::from_const(0.0),
         }
     }
 
     /// CMD-10。受け手ごとの距離は、放送を始めた瞬間に 1 回だけ判定する。
     pub fn start_broadcast(&mut self, receivers: &[(VesselId, Distance)]) -> UqcEvent {
         if self.music != MusicAvailability::Available {
-            return UqcEvent::BroadcastRefused { reason: BroadcastRefusal::MusicUnavailable };
+            return UqcEvent::BroadcastRefused {
+                reason: BroadcastRefusal::MusicUnavailable,
+            };
         }
-        if self.is_broadcasting() {
-            return UqcEvent::BroadcastRefused { reason: BroadcastRefusal::AlreadyBroadcasting };
+        if self.is_broadcasting() == BroadcastStatus::OnAir {
+            return UqcEvent::BroadcastRefused {
+                reason: BroadcastRefusal::AlreadyBroadcasting,
+            };
         }
-        self.state = BroadcastState::Broadcasting { remaining: seconds_of(BROADCAST_SECONDS) };
+        self.state = BroadcastState::Broadcasting {
+            remaining: BROADCAST_DURATION,
+        };
         let mut events = vec![UqcEvent::BroadcastStarted];
         let reached = receivers
             .iter()
-            .filter(|(_, distance)| distance.get() <= BROADCAST_RANGE_M)
+            .filter(|(_, distance)| distance.get() <= BROADCAST_RANGE.get())
             .map(|(target, _)| UqcEvent::ReachedEnemy { target: *target });
         events.extend(reached);
         if events.len() == 1 {
@@ -154,12 +165,12 @@ impl Uqc {
         let BroadcastState::Broadcasting { remaining } = self.state else {
             return Vec::new();
         };
-        let left = remaining.get() - dt.get();
-        if left <= TIME_EPSILON {
+        let left = remaining.saturating_sub(dt);
+        if left.get() <= TIME_EPSILON.get() {
             self.state = BroadcastState::Idle;
             return vec![UqcEvent::BroadcastEnded];
         }
-        self.state = BroadcastState::Broadcasting { remaining: seconds_of(left) };
+        self.state = BroadcastState::Broadcasting { remaining: left };
         Vec::new()
     }
 }

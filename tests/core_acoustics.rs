@@ -8,28 +8,28 @@
 //       SoundSource::new(SourceKind, Position, NoiseLevel),
 //       RearBaffle::new(BaffleHalfAngle, Distance), BaffleHalfAngle::new(Finite) -> Result<_, _>,
 //       Environment::new(Option<Thermocline>, Vec<Masker>, DetectionState),
-//       Thermocline::new(Depth, ThermoclineStrength), Masker::new(Position, NoiseLevel),
+//       Thermocline::new(Depth, LayerStrength), Masker::new(Position, NoiseLevel),
 //       DetectionState::{Detected, NotDetected}, DetectionVerdict, NotDetectedReason, LayerRelation, BaffleRelation,
-//       MaskingRelation, ListenerPreset, SourceKind, DetectionBreakdown{verdict, signal, required, layer, baffle, masking},
+//       ListenerPreset, SourceKind, DetectionBreakdown{verdict, signal, required, layer, baffle, masking},
 //       DetectionEvent::{SourceDetected{listener, source, bearing}, SourceLost{..}, SourceEnteredBaffle{..}, SourceLeftBaffle{..},
 //                        SourceMasked{..}, SourceUnmasked{..}}, EchoCandidate{source, bearing, distance, kind}}
-//   silent_fleet::ocean::ThermoclineStrength（0〜1。`new(Finite) -> Result<_, _>`、`get()`）
+//   silent_fleet::units::LayerStrength（0〜1。`new(Finite) -> Result<_, _>`、`get()`）
 //   SignalLevel・DetectionThreshold は `get() -> f32` を持つ
 //   silent_fleet::testing::DetectionHarness（S-01 を 1 フレームずつ進める ECS のハーネス。実装が出す。呼ぶ関数は下の各テストの使用箇所）
 // NavigationMode は ownship.md 3.2 の列挙（Normal / Silent）。
 
 use proptest::prelude::*;
 use silent_fleet::acoustics::{
-    BaffleHalfAngle, BaffleRelation, DetectionBreakdown, DetectionEvent, DetectionState, DetectionVerdict,
-    Environment, LayerRelation, Listener, ListenerPreset, Masker, MaskingRelation, NotDetectedReason,
-    RearBaffle, SoundSource, SourceKind, Thermocline, evaluate_detection, own_radiated_noise,
+    BaffleHalfAngle, BaffleRelation, DetectionBreakdown, DetectionEvent, DetectionState,
+    DetectionVerdict, Environment, LayerRelation, Listener, ListenerPreset, Masker,
+    NotDetectedReason, RearBaffle, SoundSource, SourceKind, Thermocline, evaluate_detection,
+    own_radiated_noise,
 };
-use silent_fleet::ocean::ThermoclineStrength;
 use silent_fleet::submarine::control::NavigationMode;
 use silent_fleet::testing::DetectionHarness;
 use silent_fleet::units::{
-    Depth, Distance, Finite, FrameDeltaSeconds, Heading, HorizontalPosition, MissionClock, NoiseLevel,
-    Position, Speed,
+    Depth, Distance, Finite, FrameDeltaSeconds, Heading, HorizontalPosition, LayerStrength,
+    Masking, MissionClock, NoiseLevel, Position, Speed,
 };
 
 // ---- 入力を作る関数 ----------------------------------------------------------
@@ -52,7 +52,10 @@ fn noise(v: f32) -> NoiseLevel {
 
 /// 海域の中心を原点とした位置（東・北の m）と深度（m）。
 fn pos(east: f32, north: f32, depth: f32) -> Position {
-    Position::new(HorizontalPosition::new(f(east), f(north)), Depth::new(f(depth)).unwrap())
+    Position::new(
+        HorizontalPosition::new(f(east), f(north)),
+        Depth::new(f(depth)).unwrap(),
+    )
 }
 
 fn baffle(half_angle_deg: f32, max_distance_m: f32) -> RearBaffle {
@@ -62,7 +65,12 @@ fn baffle(half_angle_deg: f32, max_distance_m: f32) -> RearBaffle {
     )
 }
 
-fn listener(preset: ListenerPreset, at: Position, heading_deg: f32, rear: Option<RearBaffle>) -> Listener {
+fn listener(
+    preset: ListenerPreset,
+    at: Position,
+    heading_deg: f32,
+    rear: Option<RearBaffle>,
+) -> Listener {
     Listener::new(preset, at, Heading::wrap(f(heading_deg)), rear)
 }
 
@@ -71,10 +79,19 @@ fn source(kind: SourceKind, at: Position, n: f32) -> SoundSource {
 }
 
 /// `thermo` は (深度, 強さ)、`maskers` は (位置, 雑音)、`prev` は直前の判定の状態。
-fn env(thermo: Option<(f32, f32)>, maskers: Vec<(Position, f32)>, prev: DetectionState) -> Environment {
+fn env(
+    thermo: Option<(f32, f32)>,
+    maskers: Vec<(Position, f32)>,
+    prev: DetectionState,
+) -> Environment {
     Environment::new(
-        thermo.map(|(d, s)| Thermocline::new(Depth::new(f(d)).unwrap(), ThermoclineStrength::new(f(s)).unwrap())),
-        maskers.into_iter().map(|(p, n)| Masker::new(p, noise(n))).collect(),
+        thermo.map(|(d, s)| {
+            Thermocline::new(Depth::new(f(d)).unwrap(), LayerStrength::new(f(s)).unwrap())
+        }),
+        maskers
+            .into_iter()
+            .map(|(p, n)| Masker::new(p, noise(n)))
+            .collect(),
         prev,
     )
 }
@@ -88,7 +105,12 @@ fn judge(l: &Listener, s: &SoundSource, e: &Environment) -> DetectionBreakdown {
 }
 
 fn sub_listener_at_origin() -> Listener {
-    listener(ListenerPreset::EnemySubmarine, pos(0.0, 0.0, 100.0), 0.0, None)
+    listener(
+        ListenerPreset::EnemySubmarine,
+        pos(0.0, 0.0, 100.0),
+        0.0,
+        None,
+    )
 }
 
 // 設計 4.2 の定数
@@ -229,29 +251,53 @@ fn build_pair_case(
     baffle_kind: usize,
     masking: usize,
 ) -> (Listener, SoundSource, Environment) {
-    let rear = if baffle_kind == 0 { None } else { Some(baffle(30.0, 1500.0)) };
+    let rear = if baffle_kind == 0 {
+        None
+    } else {
+        Some(baffle(30.0, 1500.0))
+    };
     let lis = listener(PRESETS[preset], pos(0.0, 0.0, 100.0), 0.0, rear);
     let north = if baffle_kind == 2 { -1000.0 } else { 1000.0 };
     let depth = if layer == 0 { 120.0 } else { 200.0 };
     let src = source(SourceKind::Submarine, pos(0.0, north, depth), 1.0);
-    let maskers = if masking == 1 { vec![(pos(100.0, north, depth), 1.0)] } else { vec![] };
-    (lis, src, env(Some((150.0, 0.5)), maskers, DetectionState::NotDetected))
+    let maskers = if masking == 1 {
+        vec![(pos(100.0, north, depth), 1.0)]
+    } else {
+        vec![]
+    };
+    (
+        lis,
+        src,
+        env(Some((150.0, 0.5)), maskers, DetectionState::NotDetected),
+    )
 }
 
 // FR-011 AC-035・FR-017〜FR-020（AC-046〜AC-049）: 全ペアの各行で内訳と判定が規則と整合する
 #[test]
 fn all_pairs_rows_report_factors_and_consistent_verdict() {
-    for (i, &(p, l, b, m)) in ALL_PAIRS_FACTORS.iter().chain(EXTRA_ROWS.iter()).enumerate() {
+    for (i, &(p, l, b, m)) in ALL_PAIRS_FACTORS
+        .iter()
+        .chain(EXTRA_ROWS.iter())
+        .enumerate()
+    {
         let (lis, src, environment) = build_pair_case(p, l, b, m);
         let bd = judge(&lis, &src, &environment);
 
-        let want_layer = if l == 0 { LayerRelation::SameSide } else { LayerRelation::Separated };
+        let want_layer = if l == 0 {
+            LayerRelation::SameSide
+        } else {
+            LayerRelation::Separated
+        };
         let want_baffle = match b {
             0 => BaffleRelation::NoBaffle,
             1 => BaffleRelation::Outside,
             _ => BaffleRelation::Inside,
         };
-        let want_mask = if m == 0 { MaskingRelation::NotMasked } else { MaskingRelation::Masked };
+        let want_mask = if m == 0 {
+            Masking::Clear
+        } else {
+            Masking::Masked
+        };
         assert_eq!(bd.layer, want_layer, "行 {i}: 層");
         assert_eq!(bd.baffle, want_baffle, "行 {i}: 死角");
         assert_eq!(bd.masking, want_mask, "行 {i}: 陰");
@@ -282,7 +328,10 @@ fn required_matches_threshold_of_each_preset() {
         let lis = listener(*preset, pos(0.0, 0.0, 100.0), 0.0, None);
         let s = source(SourceKind::Submarine, pos(0.0, 800.0, 100.0), 1.0);
         let bd = judge(&lis, &s, &default_env());
-        assert!((bd.required.get() - (THRESHOLDS[i] + AMBIENT)).abs() < 1e-6, "{preset:?}");
+        assert!(
+            (bd.required.get() - (THRESHOLDS[i] + AMBIENT)).abs() < 1e-6,
+            "{preset:?}"
+        );
     }
 }
 
@@ -303,7 +352,10 @@ fn detection_range_boundary_for_full_noise_submarine_listener() {
     let lis = sub_listener_at_origin();
     let inside = source(SourceKind::Submarine, pos(0.0, 8500.0, 100.0), 1.0);
     let outside = source(SourceKind::Submarine, pos(0.0, 8600.0, 100.0), 1.0);
-    assert_eq!(judge(&lis, &inside, &default_env()).verdict, DetectionVerdict::Detected);
+    assert_eq!(
+        judge(&lis, &inside, &default_env()).verdict,
+        DetectionVerdict::Detected
+    );
     assert_eq!(
         judge(&lis, &outside, &default_env()).verdict,
         DetectionVerdict::NotDetected(NotDetectedReason::BelowThreshold)
@@ -339,16 +391,28 @@ fn consideration_range_boundary() {
 // FR-017 AC-048 規則 2: 死角の角度の境界。真後ろ（南）から半角 30° 以内は死角の中、30° を超えると外
 #[test]
 fn baffle_half_angle_boundary() {
-    let lis = listener(ListenerPreset::EnemySubmarine, pos(0.0, 0.0, 100.0), 0.0, Some(baffle(30.0, 1500.0)));
+    let lis = listener(
+        ListenerPreset::EnemySubmarine,
+        pos(0.0, 0.0, 100.0),
+        0.0,
+        Some(baffle(30.0, 1500.0)),
+    );
     let at = |deg: f32| {
         let r = deg.to_radians();
-        source(SourceKind::Submarine, pos(-1000.0 * r.sin(), -1000.0 * r.cos(), 100.0), 1.0)
+        source(
+            SourceKind::Submarine,
+            pos(-1000.0 * r.sin(), -1000.0 * r.cos(), 100.0),
+            1.0,
+        )
     };
     assert_eq!(
         judge(&lis, &at(29.9), &default_env()).verdict,
         DetectionVerdict::NotDetected(NotDetectedReason::InsideBaffle)
     );
-    assert_eq!(judge(&lis, &at(30.1), &default_env()).baffle, BaffleRelation::Outside);
+    assert_eq!(
+        judge(&lis, &at(30.1), &default_env()).baffle,
+        BaffleRelation::Outside
+    );
     assert_ne!(
         judge(&lis, &at(30.1), &default_env()).verdict,
         DetectionVerdict::NotDetected(NotDetectedReason::InsideBaffle)
@@ -358,17 +422,33 @@ fn baffle_half_angle_boundary() {
 // FR-017 AC-048: 死角の最大距離の境界。1 500 m 以内は死角の中、超えると外（角度は死角の中）
 #[test]
 fn baffle_max_distance_boundary() {
-    let lis = listener(ListenerPreset::EnemySubmarine, pos(0.0, 0.0, 100.0), 0.0, Some(baffle(30.0, 1500.0)));
+    let lis = listener(
+        ListenerPreset::EnemySubmarine,
+        pos(0.0, 0.0, 100.0),
+        0.0,
+        Some(baffle(30.0, 1500.0)),
+    );
     let near = source(SourceKind::Submarine, pos(0.0, -1499.9, 100.0), 1.0);
     let far = source(SourceKind::Submarine, pos(0.0, -1500.1, 100.0), 1.0);
-    assert_eq!(judge(&lis, &near, &default_env()).baffle, BaffleRelation::Inside);
-    assert_eq!(judge(&lis, &far, &default_env()).baffle, BaffleRelation::Outside);
+    assert_eq!(
+        judge(&lis, &near, &default_env()).baffle,
+        BaffleRelation::Inside
+    );
+    assert_eq!(
+        judge(&lis, &far, &default_env()).baffle,
+        BaffleRelation::Outside
+    );
 }
 
 // FR-017 AC-048: 死角の中は、ほかの条件にかかわらず探知しない（雑音が最大でも）
 #[test]
 fn inside_baffle_is_never_detected_even_at_full_noise() {
-    let lis = listener(ListenerPreset::EnemySubmarine, pos(0.0, 0.0, 100.0), 0.0, Some(baffle(30.0, 1500.0)));
+    let lis = listener(
+        ListenerPreset::EnemySubmarine,
+        pos(0.0, 0.0, 100.0),
+        0.0,
+        Some(baffle(30.0, 1500.0)),
+    );
     let s = source(SourceKind::Submarine, pos(0.0, -300.0, 100.0), 1.0);
     assert_eq!(
         judge(&lis, &s, &default_env()).verdict,
@@ -388,7 +468,12 @@ fn listener_without_baffle_hears_behind() {
 // FR-017 AC-048 設計 2.1.3 の d = 0: 死角は方向が定まらないため Outside とし、通常どおり判定する
 #[test]
 fn zero_distance_is_outside_baffle_and_still_judged() {
-    let lis = listener(ListenerPreset::EnemySubmarine, pos(0.0, 0.0, 100.0), 0.0, Some(baffle(30.0, 1500.0)));
+    let lis = listener(
+        ListenerPreset::EnemySubmarine,
+        pos(0.0, 0.0, 100.0),
+        0.0,
+        Some(baffle(30.0, 1500.0)),
+    );
     let s = source(SourceKind::Submarine, pos(0.0, 0.0, 100.0), 1.0);
     let bd = judge(&lis, &s, &default_env());
     assert_eq!(bd.baffle, BaffleRelation::Outside);
@@ -399,21 +484,46 @@ fn zero_distance_is_outside_baffle_and_still_judged() {
 // （聞き手と音源の深度差を同じにして、距離の測り方（水平か 3 次元か）に依らず比べる）
 #[test]
 fn full_thermocline_strength_blocks_separated_pair() {
-    let lis = listener(ListenerPreset::EnemySubmarine, pos(0.0, 0.0, 140.0), 0.0, None);
+    let lis = listener(
+        ListenerPreset::EnemySubmarine,
+        pos(0.0, 0.0, 140.0),
+        0.0,
+        None,
+    );
     let s = source(SourceKind::Submarine, pos(0.0, 500.0, 180.0), 1.0);
-    let bd = judge(&lis, &s, &env(Some((150.0, 1.0)), vec![], DetectionState::NotDetected));
+    let bd = judge(
+        &lis,
+        &s,
+        &env(Some((150.0, 1.0)), vec![], DetectionState::NotDetected),
+    );
     assert_eq!(bd.layer, LayerRelation::Separated);
     assert_eq!(bd.signal.get(), 0.0);
-    assert!(matches!(bd.verdict, DetectionVerdict::NotDetected(NotDetectedReason::BelowThreshold)));
+    assert!(matches!(
+        bd.verdict,
+        DetectionVerdict::NotDetected(NotDetectedReason::BelowThreshold)
+    ));
 }
 
 // FR-018 AC-047: 強さ 0.5 のとき、層を挟む組の signal は同じ側の組の半分
 #[test]
 fn separated_layer_halves_signal_at_strength_half() {
-    let lis = listener(ListenerPreset::EnemySubmarine, pos(0.0, 0.0, 140.0), 0.0, None);
+    let lis = listener(
+        ListenerPreset::EnemySubmarine,
+        pos(0.0, 0.0, 140.0),
+        0.0,
+        None,
+    );
     let thermo = env(Some((150.0, 0.5)), vec![], DetectionState::NotDetected);
-    let same = judge(&lis, &source(SourceKind::Submarine, pos(0.0, 800.0, 100.0), 1.0), &thermo);
-    let sep = judge(&lis, &source(SourceKind::Submarine, pos(0.0, 800.0, 180.0), 1.0), &thermo);
+    let same = judge(
+        &lis,
+        &source(SourceKind::Submarine, pos(0.0, 800.0, 100.0), 1.0),
+        &thermo,
+    );
+    let sep = judge(
+        &lis,
+        &source(SourceKind::Submarine, pos(0.0, 800.0, 180.0), 1.0),
+        &thermo,
+    );
     assert_eq!(same.layer, LayerRelation::SameSide);
     assert_eq!(sep.layer, LayerRelation::Separated);
     assert!((sep.signal.get() - 0.5 * same.signal.get()).abs() < 1e-6);
@@ -422,9 +532,18 @@ fn separated_layer_halves_signal_at_strength_half() {
 // FR-018 AC-047 規則 4: 層を挟まないとき、強さは signal に効かない（強さ 1.0 でも同じ側なら減衰しない）
 #[test]
 fn same_side_ignores_strength() {
-    let lis = listener(ListenerPreset::EnemySubmarine, pos(0.0, 0.0, 50.0), 0.0, None);
+    let lis = listener(
+        ListenerPreset::EnemySubmarine,
+        pos(0.0, 0.0, 50.0),
+        0.0,
+        None,
+    );
     let s = source(SourceKind::Submarine, pos(0.0, 800.0, 60.0), 1.0);
-    let with_layer = judge(&lis, &s, &env(Some((150.0, 1.0)), vec![], DetectionState::NotDetected));
+    let with_layer = judge(
+        &lis,
+        &s,
+        &env(Some((150.0, 1.0)), vec![], DetectionState::NotDetected),
+    );
     let none = judge(&lis, &s, &default_env());
     assert_eq!(with_layer.signal, none.signal);
 }
@@ -432,9 +551,17 @@ fn same_side_ignores_strength() {
 // FR-018 AC-047: 層の情報が無い海域は strength 0 とみなし、同じ側として扱う
 #[test]
 fn no_layer_information_is_same_side() {
-    let lis = listener(ListenerPreset::EnemySubmarine, pos(0.0, 0.0, 50.0), 0.0, None);
+    let lis = listener(
+        ListenerPreset::EnemySubmarine,
+        pos(0.0, 0.0, 50.0),
+        0.0,
+        None,
+    );
     let s = source(SourceKind::Submarine, pos(0.0, 800.0, 300.0), 1.0);
-    assert_eq!(judge(&lis, &s, &default_env()).layer, LayerRelation::SameSide);
+    assert_eq!(
+        judge(&lis, &s, &default_env()).layer,
+        LayerRelation::SameSide
+    );
 }
 
 // FR-019 AC-049 規則 5: 陰。音源から 600 m 以内の雑音源だけが足し分になる
@@ -447,17 +574,25 @@ fn masking_range_boundary() {
     let out = judge(
         &lis,
         &s,
-        &env(None, vec![(pos(0.0, 2600.1, 100.0), 1.0)], DetectionState::NotDetected),
+        &env(
+            None,
+            vec![(pos(0.0, 2600.1, 100.0), 1.0)],
+            DetectionState::NotDetected,
+        ),
     );
     let inn = judge(
         &lis,
         &s,
-        &env(None, vec![(pos(0.0, 2599.0, 100.0), 1.0)], DetectionState::NotDetected),
+        &env(
+            None,
+            vec![(pos(0.0, 2599.0, 100.0), 1.0)],
+            DetectionState::NotDetected,
+        ),
     );
     assert_eq!(out.required, plain.required);
-    assert_eq!(out.masking, MaskingRelation::NotMasked);
+    assert_eq!(out.masking, Masking::Clear);
     assert!(inn.required.get() > plain.required.get());
-    assert_eq!(inn.masking, MaskingRelation::NotMasked); // 足し分 約 0.0008 は MASKED_ENTER 0.02 未満
+    assert_eq!(inn.masking, Masking::Clear); // 足し分 約 0.0008 は MASKED_ENTER 0.02 未満
 }
 
 // FR-019 AC-049 規則 5: 足し分が 0.02 以上で Masked。足し分の合計は複数の雑音源で足し合わされる
@@ -470,12 +605,15 @@ fn masking_sums_over_multiple_maskers() {
         &s,
         &env(
             None,
-            vec![(pos(100.0, 2000.0, 100.0), 0.2), (pos(-100.0, 2000.0, 100.0), 0.2)],
+            vec![
+                (pos(100.0, 2000.0, 100.0), 0.2),
+                (pos(-100.0, 2000.0, 100.0), 0.2),
+            ],
             DetectionState::NotDetected,
         ),
     );
     // 各 0.2 × 0.5 × (1 − 100/600) ≒ 0.0833 なので 2 つで 0.1667（0.02 以上）
-    assert_eq!(two.masking, MaskingRelation::Masked);
+    assert_eq!(two.masking, Masking::Masked);
     let sum = 2.0 * 0.2 * 0.5 * (1.0 - 100.0 / 600.0);
     assert!((two.required.get() - (0.020 + AMBIENT + sum)).abs() < 1e-5);
 }
@@ -489,7 +627,7 @@ proptest! {
         let s = source(SourceKind::Submarine, pos(0.0, 2000.0, 100.0), 0.5);
         let e = env(None, vec![(pos(0.0, 2000.0 - d_m, 100.0), n_m)], DetectionState::NotDetected);
         let bd = judge(&sub_listener_at_origin(), &s, &e);
-        let expected = if add >= 0.02 { MaskingRelation::Masked } else { MaskingRelation::NotMasked };
+        let expected = if add >= 0.02 { Masking::Masked } else { Masking::Clear };
         prop_assert_eq!(bd.masking, expected);
     }
 }
@@ -502,7 +640,11 @@ fn masking_raises_required_threshold() {
     let masked = judge(
         &sub_listener_at_origin(),
         &s,
-        &env(None, vec![(pos(0.0, 2100.0, 100.0), 1.0)], DetectionState::NotDetected),
+        &env(
+            None,
+            vec![(pos(0.0, 2100.0, 100.0), 1.0)],
+            DetectionState::NotDetected,
+        ),
     );
     assert!(masked.required.get() > plain.required.get());
     assert!((plain.required.get() - (0.020 + AMBIENT)).abs() < 1e-6);
@@ -526,7 +668,10 @@ fn hysteresis_boundary_examples() {
     let was = judge(&lis, &s, &env(None, vec![], DetectionState::Detected));
     let was_not = judge(&lis, &s, &default_env());
     assert_eq!(was.verdict, DetectionVerdict::Detected);
-    assert_eq!(was_not.verdict, DetectionVerdict::NotDetected(NotDetectedReason::BelowThreshold));
+    assert_eq!(
+        was_not.verdict,
+        DetectionVerdict::NotDetected(NotDetectedReason::BelowThreshold)
+    );
     // 距離 9 800 m の signal は約 0.0229（< 0.024）。探知中だった組でも失う
     let far = source(SourceKind::Submarine, pos(0.0, 9800.0, 100.0), 1.0);
     assert_eq!(
@@ -603,7 +748,10 @@ fn normal_5kt_range_follows_formula_not_rounded_table() {
     let n = own_radiated_noise(speed(5.0), NavigationMode::Normal).get();
     let inside = SoundSource::new(SourceKind::Submarine, pos(0.0, 2300.0, 100.0), noise(n));
     let outside = SoundSource::new(SourceKind::Submarine, pos(0.0, 2450.0, 100.0), noise(n));
-    assert_eq!(judge(&lis, &inside, &default_env()).verdict, DetectionVerdict::Detected);
+    assert_eq!(
+        judge(&lis, &inside, &default_env()).verdict,
+        DetectionVerdict::Detected
+    );
     assert_eq!(
         judge(&lis, &outside, &default_env()).verdict,
         DetectionVerdict::NotDetected(NotDetectedReason::BelowThreshold)
@@ -611,12 +759,20 @@ fn normal_5kt_range_follows_formula_not_rounded_table() {
 }
 
 // ---- 照会 Q-03 active_echo_candidates（AC-043、FR-015） ---------------------
-// harness: DetectionHarness::active_probe(kind, at, thermo: Option<(f32, f32)>) -> Self
+// harness: DetectionHarness::active_probe(kind, at, thermo: Option<Thermocline>) -> Self
 //   （自艦のソナーの聞き手を原点・深度 100 m に置き、音源 1 つを `at` に置く）
 //   echo_candidates() -> Vec<EchoCandidate>
 
 fn candidates(kind: SourceKind, north: f32, depth: f32, thermo: Option<(f32, f32)>) -> usize {
-    DetectionHarness::active_probe(kind, pos(0.0, north, depth), thermo).echo_candidates().len()
+    DetectionHarness::active_probe(
+        kind,
+        pos(0.0, north, depth),
+        thermo.map(|(d, s)| {
+            Thermocline::new(Depth::new(f(d)).unwrap(), LayerStrength::new(f(s)).unwrap())
+        }),
+    )
+    .echo_candidates()
+    .len()
 }
 
 // FR-015 AC-043 境界値: 3 000 m 以内は候補、超えると候補にならない
@@ -629,10 +785,19 @@ fn echo_candidate_range_boundary_is_3000m() {
 // FR-015 AC-043: 反響を返す種別は 潜水艦・水上艦・民間船・氷山。返さないのは ヘリ・魚雷・デコイ
 #[test]
 fn echo_candidate_kinds() {
-    for k in [SourceKind::Submarine, SourceKind::SurfaceShip, SourceKind::MerchantShip, SourceKind::Iceberg] {
+    for k in [
+        SourceKind::Submarine,
+        SourceKind::SurfaceShip,
+        SourceKind::MerchantShip,
+        SourceKind::Iceberg,
+    ] {
         assert_eq!(candidates(k, 1000.0, 100.0, None), 1, "{k:?}");
     }
-    for k in [SourceKind::Helicopter, SourceKind::Torpedo, SourceKind::Decoy] {
+    for k in [
+        SourceKind::Helicopter,
+        SourceKind::Torpedo,
+        SourceKind::Decoy,
+    ] {
         assert_eq!(candidates(k, 1000.0, 100.0, None), 0, "{k:?}");
     }
 }
@@ -641,12 +806,27 @@ fn echo_candidate_kinds() {
 #[test]
 fn echo_candidate_range_shrinks_across_layer() {
     // 聞き手 100 m、層 150 m、音源 200 m（層を挟む）
-    assert_eq!(candidates(SourceKind::Submarine, 1400.0, 200.0, Some((150.0, 1.0))), 1);
-    assert_eq!(candidates(SourceKind::Submarine, 1600.0, 200.0, Some((150.0, 1.0))), 0);
-    assert_eq!(candidates(SourceKind::Submarine, 2200.0, 200.0, Some((150.0, 0.5))), 1);
-    assert_eq!(candidates(SourceKind::Submarine, 2300.0, 200.0, Some((150.0, 0.5))), 0);
+    assert_eq!(
+        candidates(SourceKind::Submarine, 1400.0, 200.0, Some((150.0, 1.0))),
+        1
+    );
+    assert_eq!(
+        candidates(SourceKind::Submarine, 1600.0, 200.0, Some((150.0, 1.0))),
+        0
+    );
+    assert_eq!(
+        candidates(SourceKind::Submarine, 2200.0, 200.0, Some((150.0, 0.5))),
+        1
+    );
+    assert_eq!(
+        candidates(SourceKind::Submarine, 2300.0, 200.0, Some((150.0, 0.5))),
+        0
+    );
     // 同じ側（音源 120 m）では縮まない
-    assert_eq!(candidates(SourceKind::Submarine, 2900.0, 120.0, Some((150.0, 1.0))), 1);
+    assert_eq!(
+        candidates(SourceKind::Submarine, 2900.0, 120.0, Some((150.0, 1.0))),
+        1
+    );
 }
 
 // FR-015 AC-043 規則: 能動の反響には死角を適用しない（聞き手の真後ろでも候補になる）
@@ -658,7 +838,11 @@ fn echo_candidate_ignores_baffle() {
 // SE-11 Q-03: 入力の実体が無いとき空の一覧（パニックしない）
 #[test]
 fn echo_candidates_for_missing_listener_is_empty() {
-    assert!(DetectionHarness::empty().echo_candidates_of_missing_listener().is_empty());
+    assert!(
+        DetectionHarness::empty()
+            .echo_candidates_of_missing_listener()
+            .is_empty()
+    );
 }
 
 // ---- S-01 detection_system の出来事（AC-085、AC-087、AC-102） ---------------
@@ -680,8 +864,14 @@ fn source_detected_once_on_transition_only() {
     let mut h = DetectionHarness::own_listens(pos(0.0, 1000.0, 100.0), noise(1.0));
     let ev1 = h.step(run(0.1));
     let ev2 = h.step(run(0.1));
-    assert_eq!(count(&ev1, |e| matches!(e, DetectionEvent::SourceDetected { .. })), 1);
-    assert_eq!(count(&ev2, |e| matches!(e, DetectionEvent::SourceDetected { .. })), 0);
+    assert_eq!(
+        count(&ev1, |e| matches!(e, DetectionEvent::SourceDetected { .. })),
+        1
+    );
+    assert_eq!(
+        count(&ev2, |e| matches!(e, DetectionEvent::SourceDetected { .. })),
+        0
+    );
 }
 
 // FR-011 設計 2.1.4: 出来事は聞き手と音源の実体と、聞き手から見た方位を載せる（距離は型に無い。RL-03）
@@ -691,7 +881,11 @@ fn source_detected_carries_entities_and_bearing() {
     let mut h = DetectionHarness::own_listens(pos(1000.0, 0.0, 100.0), noise(1.0));
     let ev = h.step(run(0.1));
     let found = ev.iter().any(|e| match e {
-        DetectionEvent::SourceDetected { listener, source, bearing } => {
+        DetectionEvent::SourceDetected {
+            listener,
+            source,
+            bearing,
+        } => {
             *listener == h.listener() && *source == h.source() && (bearing.get() - 90.0).abs() < 0.5
         }
         _ => false,
@@ -708,8 +902,14 @@ fn source_lost_when_leaving_range() {
     // 判定の対象外（10 000 m 超。規則 1）になる 10 500 m に動かす（acoustics-sonar.md 2.1.3 規則 1・7）
     h.set_source_position(pos(0.0, 10_500.0, 100.0));
     let ev = h.step(run(0.1));
-    assert_eq!(count(&ev, |e| matches!(e, DetectionEvent::SourceLost { .. })), 1);
-    assert_eq!(count(&ev, |e| matches!(e, DetectionEvent::SourceDetected { .. })), 0);
+    assert_eq!(
+        count(&ev, |e| matches!(e, DetectionEvent::SourceLost { .. })),
+        1
+    );
+    assert_eq!(
+        count(&ev, |e| matches!(e, DetectionEvent::SourceDetected { .. })),
+        0
+    );
 }
 
 // FR-015 AC-085 の材料: 聞き手が対戦相手の NPC で音源が自艦の SourceDetected は、聞き手を NPC の実体として出る
@@ -734,15 +934,33 @@ fn baffle_enter_and_leave_use_hysteresis_margin() {
     };
     let mut h = DetectionHarness::enemy_listens_to_own(at(0.0, 1000.0), noise(1.0));
     let ev = h.step(run(0.1));
-    assert_eq!(count(&ev, |e| matches!(e, DetectionEvent::SourceEnteredBaffle { .. })), 1);
+    assert_eq!(
+        count(&ev, |e| matches!(
+            e,
+            DetectionEvent::SourceEnteredBaffle { .. }
+        )),
+        1
+    );
 
     // 余裕の内側（角度 32°、距離 1 550 m）: まだ死角の中のまま
     h.set_source_position(at(32.0, 1550.0));
-    assert_eq!(count(&h.step(run(0.1)), |e| matches!(e, DetectionEvent::SourceLeftBaffle { .. })), 0);
+    assert_eq!(
+        count(&h.step(run(0.1)), |e| matches!(
+            e,
+            DetectionEvent::SourceLeftBaffle { .. }
+        )),
+        0
+    );
 
     // 余裕を超える（角度 35°、距離 1 700 m）: 出る
     h.set_source_position(at(35.0, 1700.0));
-    assert_eq!(count(&h.step(run(0.1)), |e| matches!(e, DetectionEvent::SourceLeftBaffle { .. })), 1);
+    assert_eq!(
+        count(&h.step(run(0.1)), |e| matches!(
+            e,
+            DetectionEvent::SourceLeftBaffle { .. }
+        )),
+        1
+    );
 }
 
 // AC-049 設計 2.1.4: 雑音源の陰に入ったとき SourceMasked、出たとき SourceUnmasked
@@ -751,9 +969,21 @@ fn masked_and_unmasked_events() {
     let mut h = DetectionHarness::own_listens(pos(0.0, 2000.0, 100.0), noise(0.5));
     let _ = h.step(run(0.1));
     h.add_masker(pos(100.0, 2000.0, 100.0), noise(1.0));
-    assert_eq!(count(&h.step(run(0.1)), |e| matches!(e, DetectionEvent::SourceMasked { .. })), 1);
+    assert_eq!(
+        count(&h.step(run(0.1)), |e| matches!(
+            e,
+            DetectionEvent::SourceMasked { .. }
+        )),
+        1
+    );
     h.remove_masker();
-    assert_eq!(count(&h.step(run(0.1)), |e| matches!(e, DetectionEvent::SourceUnmasked { .. })), 1);
+    assert_eq!(
+        count(&h.step(run(0.1)), |e| matches!(
+            e,
+            DetectionEvent::SourceUnmasked { .. }
+        )),
+        1
+    );
 }
 
 // AC-102 設計 1.1 INV-14: 「止まっている」フレームでは判定もタイマーも動かない。出来事も出ない
@@ -767,7 +997,10 @@ fn paused_frames_do_not_judge_or_emit() {
     assert_eq!(h.breakdown(), before);
     // 再開した最初のフレームで判定が進む
     let ev = h.step(run(0.1));
-    assert_eq!(count(&ev, |e| matches!(e, DetectionEvent::SourceDetected { .. })), 1);
+    assert_eq!(
+        count(&ev, |e| matches!(e, DetectionEvent::SourceDetected { .. })),
+        1
+    );
 }
 
 // 設計 2.1.4 SE-11: 部品の欠けた実体は、その組を飛ばして続ける（パニックしない）
@@ -775,7 +1008,10 @@ fn paused_frames_do_not_judge_or_emit() {
 fn entity_missing_component_is_skipped_without_panic() {
     let mut h = DetectionHarness::with_listener_missing_component();
     let ev = h.step(run(0.1));
-    assert!(!ev.iter().any(|e| matches!(e, DetectionEvent::SourceDetected { .. })));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, DetectionEvent::SourceDetected { .. }))
+    );
 }
 
 // 設計 2.1.5 Q-01: 組が無いとき breakdown は None（ダミーの内訳を返さない）

@@ -2,7 +2,11 @@
 
 #[cfg(all(target_arch = "wasm32", feature = "webgpu", feature = "webgl2"))]
 compile_error!("features `webgpu` and `webgl2` are mutually exclusive");
-#[cfg(all(target_arch = "wasm32", not(feature = "webgpu"), not(feature = "webgl2")))]
+#[cfg(all(
+    target_arch = "wasm32",
+    not(feature = "webgpu"),
+    not(feature = "webgl2")
+))]
 compile_error!("wasm builds need exactly one of the features `webgpu` or `webgl2`");
 
 pub mod acoustics;
@@ -17,6 +21,7 @@ pub mod scenario;
 pub mod situation;
 pub mod sonar;
 pub mod submarine;
+pub mod surface_tex;
 pub mod terrain;
 pub mod units;
 pub mod uqc;
@@ -24,8 +29,8 @@ pub mod vessels;
 pub mod weapons;
 
 pub use app::{
-    active_backend, build_app, frame_real_delta, max_frame_delta, physics_step_seconds, physics_timestep_cap, run,
-    Backend, StartupError, WASM_OUTPUTS,
+    Backend, StartupError, WASM_OUTPUTS, active_backend, build_app, max_frame_delta,
+    physics_step_seconds, physics_timestep_cap, run,
 };
 #[cfg(feature = "test-support")]
 pub use app::{build_headless_app, schedule_order_labels};

@@ -15,7 +15,9 @@
 
 use proptest::prelude::*;
 use silent_fleet::scenario::EntityKind;
-use silent_fleet::units::{Depth, Finite, HorizontalPosition, Seconds, VesselId};
+use silent_fleet::units::{
+    Acceptance, Depth, Finite, HorizontalPosition, Presence, Seconds, VesselId,
+};
 use silent_fleet::vessels::{
     EnemyBehavior, Fighting, ListenerKind, VesselDefinition, VesselEvent, VesselKind, VesselMark,
     VesselSource, Vessels,
@@ -113,47 +115,47 @@ fn fresh_vessels(defs: Vec<VesselDefStub>) -> Vessels {
 // 定義にある艦艇ごとに実体を作り、印を付ける（AC-010）
 #[test]
 fn prepare_creates_one_entity_per_definition_with_marks() {
-    let v = fresh_vessels(vec![
-        enemy_def(1, "水上艦"),
-        tanker_def(2),
-    ]);
-    assert_eq!(v.count(), 2);
-    assert_eq!(v.mark_of(vid(1)), Some(VesselMark::Enemy(VesselKind::SurfaceShip)));
+    let v = fresh_vessels(vec![enemy_def(1, "水上艦"), tanker_def(2)]);
+    assert_eq!(v.count().get(), 2);
+    assert_eq!(
+        v.mark_of(vid(1)),
+        Some(VesselMark::Enemy(VesselKind::SurfaceShip))
+    );
     assert_eq!(v.mark_of(vid(2)), Some(VesselMark::MerchantShip));
 }
 
 // 2.1.1 エラー: 種別が C-06 の知らない値のとき、その艦艇だけ作らない（SE-11）。ほかは作る
 #[test]
 fn unknown_kind_skips_only_that_vessel() {
-    let v = fresh_vessels(vec![
-        enemy_def(1, "未知の艦"),
-        enemy_def(2, "対潜ヘリ"),
-    ]);
-    assert_eq!(v.count(), 1);
+    let v = fresh_vessels(vec![enemy_def(1, "未知の艦"), enemy_def(2, "対潜ヘリ")]);
+    assert_eq!(v.count().get(), 1);
     assert_eq!(v.mark_of(vid(1)), None);
-    assert_eq!(v.mark_of(vid(2)), Some(VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter)));
+    assert_eq!(
+        v.mark_of(vid(2)),
+        Some(VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter))
+    );
 }
 
 // INV-45: 1 件の配置定義から作られる実体は 1 つ（同じ ID を 2 回作らない）
 #[test]
 fn each_definition_yields_exactly_one_entity() {
     let v = fresh_vessels(vec![tanker_def(1), tanker_def(1)]);
-    assert_eq!(v.count_with_id(vid(1)), 1);
+    assert_eq!(v.count_with_id(vid(1)).get(), 1);
 }
 
 // 2.1.1: 氷山は氷山の印。民間船と氷山に「放送の受け手である」印は付かない（2.3.5）
 #[test]
 fn merchant_and_iceberg_do_not_receive_broadcast_receiver_mark() {
     let v = fresh_vessels(vec![tanker_def(1)]);
-    assert!(!v.has_broadcast_receiver_mark(vid(1)));
+    assert_eq!(v.has_broadcast_receiver_mark(vid(1)), Presence::Absent);
 }
 
 // FR-030 / AC-067: 敵艦・民間船・氷山は衝突形状を持つ（C-05 の相手になる）
 #[test]
 fn enemy_merchant_and_iceberg_all_have_collision_shape() {
     let v = fresh_vessels(vec![enemy_def(1, "水上艦"), tanker_def(2)]);
-    assert!(v.has_collision_shape(vid(1)));
-    assert!(v.has_collision_shape(vid(2)));
+    assert_eq!(v.has_collision_shape(vid(1)), Presence::Present);
+    assert_eq!(v.has_collision_shape(vid(2)), Presence::Present);
 }
 
 // 2.1.1 エラー: 経路の点が 0 個の艦艇は動かず、その場にいる（巡航速力を 0 として扱う）
@@ -173,7 +175,7 @@ fn cleanup_succeeds_when_nothing_to_remove() {
     let mut v = Vessels::default();
     v.cleanup();
     v.cleanup();
-    assert_eq!(v.count(), 0);
+    assert_eq!(v.count().get(), 0);
 }
 
 // AC-068: 片付けのあと準備すると、開始時の位置に戻る（再挑戦）
@@ -192,7 +194,7 @@ fn cleanup_then_prepare_restores_initial_positions() {
 // 経路の航行と雑音源（2.1.2）  AC-050, FR-020
 // ---------------------------------------------------------------------
 
-// 速力は 1.1 の値（水上艦の巡航 12 kt）。任務の時計で進んだ時間の分だけ進む（RL-07）
+// AC-050: 速力は 1.1 の値（水上艦の巡航 12 kt）。プレイヤーの操作なしに、任務の時計で進んだ時間の分だけ進む（RL-07）
 #[test]
 fn surface_ship_moves_at_cruise_speed_over_task_clock() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
@@ -212,7 +214,17 @@ fn zero_elapsed_time_does_not_move_vessel() {
     assert_eq!(v.position_of(vid(1)), start);
 }
 
-// 経路の最後の点に着いたら最初の点へ向かう（周回。U-VW-07）
+// AC-050: 民間船も、操作なしに経路に沿って進む（民間タンカー 10 kt = 5.144 m/s、100 秒で約 514 m）
+#[test]
+fn merchant_tanker_moves_along_route_without_operation() {
+    let mut v = fresh_vessels(vec![tanker_def(1)]);
+    let start = v.position_of(vid(1));
+    v.advance(secs(100.0));
+    let moved = dist_between(v.position_of(vid(1)), start);
+    assert!((moved - 514.4).abs() < 1.0);
+}
+
+// AC-050: 経路の最後の点に着いたら最初の点へ向かう（周回。U-VW-07）
 #[test]
 fn route_wraps_from_last_point_to_first_point() {
     let mut def = enemy_def(1, "水上艦");
@@ -277,17 +289,17 @@ fn each_enemy_kind_gets_its_listener_depth_and_blind_zone() {
     let s = v.listener_of(vid(1)).expect("水上艦の聞き手");
     assert_eq!(s.kind(), ListenerKind::HullSonar);
     assert_eq!(s.depth().get(), 5.0);
-    assert!(s.has_rear_blind_zone());
+    assert_eq!(s.has_rear_blind_zone(), Presence::Present);
 
     let h = v.listener_of(vid(2)).expect("対潜ヘリの聞き手");
     assert_eq!(h.kind(), ListenerKind::DippingSonar);
     assert_eq!(h.depth().get(), 60.0);
     // 対潜ヘリの死角は要確認（FR-019 未確定）。ここでは「設計どおり死角なし」で書く
-    assert!(!h.has_rear_blind_zone());
+    assert_eq!(h.has_rear_blind_zone(), Presence::Absent);
 
     let sub = v.listener_of(vid(3)).expect("敵原潜の聞き手");
     assert_eq!(sub.kind(), ListenerKind::BowSonar);
-    assert!(sub.has_rear_blind_zone());
+    assert_eq!(sub.has_rear_blind_zone(), Presence::Present);
 }
 
 // 2.1.3 エラー: 付ける手段が C-04 に無いとき、聞き手を付けず、探知しない敵艦として動かす（SE-11）
@@ -341,25 +353,115 @@ fn chase_position_exists_only_while_chasing() {
     assert!(v.chase_position_of(vid(1)).is_some());
 }
 
-// 探知を失っても 30 秒は最後の位置へ向かい続ける。30 秒ちょうどで経路へ戻る
+// 2.1.4 の 30 秒の数え方（5 つの規則）。実装に要る公開 API: `Vessels::on_detection_lost(listener_owner, source)`
+// （C-04 の「探知を失った」を受け取る。起点はこの呼び出しの時点。戻り値は読まない）
+
+// 規則 1（AC-088）: 探知を失っても 30 秒は最後の位置へ向かい続ける。30 秒ちょうどで経路へ戻る
 #[test]
 fn lost_detection_chases_last_position_then_returns_to_route_at_30s() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
     v.on_detection(vid(1), hpos(500.0, 200.0), VesselMark::OwnShip);
+    v.on_detection_lost(vid(1), VesselMark::OwnShip);
     v.advance(secs(29.9));
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
     let ev = v.advance(secs(0.1));
-    assert!(ev.iter().any(|e| matches!(e, VesselEvent::ChaseEnded { .. })));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, VesselEvent::ChaseEnded { .. }))
+    );
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Patrol);
 }
 
-// 2.1.4 追跡の失効時間は、任務の時計で数える（一時停止中は進まない）
+// 規則 1 の裏: 探知を失った出来事が無い間は、探知から何秒たっても追跡を続ける（起点は探知した時点ではない）
+#[test]
+fn chase_never_gives_up_without_lost_event() {
+    let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
+    v.on_detection(vid(1), hpos(500.0, 200.0), VesselMark::OwnShip);
+    let ev = v.advance(secs(1000.0));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, VesselEvent::ChaseEnded { .. }))
+    );
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
+}
+
+// 規則 2（AC-088）: 29 秒で再探知したら数えを捨てる。次に失ったときは新しい受け取り時刻から 30 秒
+#[test]
+fn redetection_within_30s_discards_count_and_next_loss_restarts_it() {
+    let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
+    v.on_detection(vid(1), hpos(500.0, 200.0), VesselMark::OwnShip);
+    v.on_detection_lost(vid(1), VesselMark::OwnShip);
+    v.advance(secs(29.0));
+    v.on_detection(vid(1), hpos(600.0, 100.0), VesselMark::OwnShip);
+    // 再探知後は数えが無いので、失わない限りいつまでも追跡する
+    let ev = v.advance(secs(100.0));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, VesselEvent::ChaseEnded { .. }))
+    );
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
+    assert_eq!(v.chase_position_of(vid(1)), Some(hpos(600.0, 100.0)));
+    // 新しい受け取り時刻から 30 秒
+    v.on_detection_lost(vid(1), VesselMark::OwnShip);
+    v.advance(secs(29.9));
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
+    v.advance(secs(0.1));
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Patrol);
+}
+
+// 規則 3（AC-088）: 数え中に「探知を失った」がもう一度来ても、起点は動かない
+#[test]
+fn repeated_loss_does_not_move_the_origin() {
+    let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
+    v.on_detection(vid(1), hpos(500.0, 200.0), VesselMark::OwnShip);
+    v.on_detection_lost(vid(1), VesselMark::OwnShip);
+    v.advance(secs(20.0));
+    v.on_detection_lost(vid(1), VesselMark::OwnShip);
+    v.advance(secs(9.9));
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
+    v.advance(secs(0.1));
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Patrol);
+}
+
+// 規則 4（AC-102）: 2.1.4 追跡の失効時間は任務の時計で数える。一時停止中は進まない
 #[test]
 fn lost_detection_timer_does_not_run_while_paused() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
     v.on_detection(vid(1), hpos(500.0, 200.0), VesselMark::OwnShip);
+    v.on_detection_lost(vid(1), VesselMark::OwnShip);
+    v.advance(secs(10.0));
     v.pause();
     v.advance(secs(1000.0));
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
+    v.resume();
+    v.advance(secs(19.9));
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
+    v.advance(secs(0.1));
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Patrol);
+}
+
+// 規則 5（AC-060）: 戦意喪失で数えを捨てる。のちに 30 秒たっても「追跡をやめた」を出さない
+#[test]
+fn morale_loss_discards_the_count() {
+    let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
+    v.on_detection(vid(1), hpos(500.0, 200.0), VesselMark::OwnShip);
+    v.on_detection_lost(vid(1), VesselMark::OwnShip);
+    v.on_broadcast_reached(vid(1));
+    let ev = v.advance(secs(60.0));
+    assert!(
+        !ev.iter()
+            .any(|e| matches!(e, VesselEvent::ChaseEnded { .. }))
+    );
+    assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Patrol);
+}
+
+// 2.1.4: 音源が自艦でない「探知を失った」は無視する（数えを始めない）
+#[test]
+fn loss_of_non_own_source_does_not_start_count() {
+    let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
+    v.on_detection(vid(1), hpos(500.0, 200.0), VesselMark::OwnShip);
+    v.on_detection_lost(vid(1), VesselMark::MerchantShip);
+    v.advance(secs(100.0));
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
 }
 
@@ -437,7 +539,10 @@ fn broadcast_reached_makes_chasing_enemy_lose_morale_and_return_to_route() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
     v.on_detection(vid(1), hpos(500.0, 0.0), VesselMark::OwnShip);
     let ev = v.on_broadcast_reached(vid(1));
-    assert!(ev.iter().any(|e| matches!(e, VesselEvent::MoraleLost { .. })));
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, VesselEvent::MoraleLost { .. }))
+    );
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Patrol);
     assert_eq!(v.morale_of(vid(1)), Fighting::Lost);
 }
@@ -466,7 +571,10 @@ fn second_reach_on_lost_morale_enemy_emits_nothing() {
 fn reach_for_other_vessel_is_ignored() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦"), enemy_def(2, "水上艦")]);
     let ev = v.on_broadcast_reached(vid(2));
-    assert!(ev.iter().all(|e| !matches!(e, VesselEvent::MoraleLost { vessel, .. } if *vessel == vid(1))));
+    assert!(
+        ev.iter()
+            .all(|e| !matches!(e, VesselEvent::MoraleLost { vessel, .. } if *vessel == vid(1)))
+    );
 }
 
 // 戦意喪失の敵艦は魚雷を発射しない（INV-48）。発射要求は出ない
@@ -522,7 +630,13 @@ fn behavior_events_carry_target_vessel_and_kind() {
 fn morale_lost_event_emitted_once() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
     let first = v.on_broadcast_reached(vid(1));
-    assert_eq!(first.iter().filter(|e| matches!(e, VesselEvent::MoraleLost { .. })).count(), 1);
+    assert_eq!(
+        first
+            .iter()
+            .filter(|e| matches!(e, VesselEvent::MoraleLost { .. }))
+            .count(),
+        1
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -531,9 +645,9 @@ fn morale_lost_event_emitted_once() {
 
 #[derive(Debug, Clone)]
 enum VesselOp {
-    DetectOwn(u32, f64),   // 敵 ID, 距離（自艦を探知）
-    DetectOther(u32),      // 民間船など、自艦以外の音源
-    Reached(u32),          // 放送が届いた
+    DetectOwn(u32, f64), // 敵 ID, 距離（自艦を探知）
+    DetectOther(u32),    // 民間船など、自艦以外の音源
+    Reached(u32),        // 放送が届いた
     Advance(f64),
     Pause,
     Resume,
@@ -662,7 +776,7 @@ proptest! {
             for r in reqs {
                 let i = r.source().get() as usize;
                 if let Some(t) = elapsed_since[i] {
-                    prop_assert!(t >= 40.0 || v.last_fire_refused_for_test(r.source()));
+                    prop_assert!(t >= 40.0 || v.last_fire_refused_for_test(r.source()) == Acceptance::Refused);
                 }
                 elapsed_since[i] = Some(0.0);
             }
@@ -690,7 +804,7 @@ proptest! {
             apply_vessel_op(&mut v, &op);
         }
         v.cleanup();
-        prop_assert_eq!(v.count(), 0);
+        prop_assert_eq!(v.count().get(), 0);
     }
 }
 

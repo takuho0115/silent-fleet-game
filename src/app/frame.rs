@@ -6,12 +6,11 @@
 use bevy::prelude::*;
 use bevy_rapier3d::prelude::TimestepMode;
 
-use super::{
-    bodies, frame_real_delta, physics_step_seconds, physics_timestep_cap, CurrentClock, Outbox, Step,
-};
+use super::{CurrentClock, Outbox, Step, bodies, physics_step_seconds, physics_timestep_cap};
 use crate::acoustics::{self, DetectionEvent, SoundSource};
 use crate::bridge::{
-    commands, deliver_all, dispatch_with_world_sea, own_ship_state, Dispatched, Notification, PublishView, Publisher,
+    Dispatched, Notification, PublishView, Publisher, commands, deliver_all,
+    dispatch_with_world_sea, own_ship_state,
 };
 use crate::mission::{CoreParts, Emitted, Mission};
 use crate::ocean::OceanEnvironment;
@@ -19,7 +18,8 @@ use crate::situation::FrameFacts;
 use crate::sonar::{self, SonarEvent};
 use crate::submarine::{self, OwnShipEvent};
 use crate::units::{
-    Depth, Finite, FrameDeltaSeconds, HorizontalPosition, MissionClock, NoiseLevel, Seconds, TargetId,
+    Count, Depth, Finite, FrameDeltaSeconds, HorizontalPosition, MissionClock, NoiseLevel, Seconds,
+    TargetId, UnitFraction,
 };
 use crate::uqc::UqcEvent;
 use crate::weapons::{self, LaunchPose, WeaponsEvent};
@@ -32,7 +32,9 @@ pub struct FrameTiming {
 
 impl Default for FrameTiming {
     fn default() -> FrameTiming {
-        FrameTiming { real: frame_real_delta(0.0) }
+        FrameTiming {
+            real: FrameDeltaSeconds::from_engine(0.0),
+        }
     }
 }
 
@@ -69,11 +71,15 @@ pub fn add_systems(app: &mut App) {
 }
 
 fn seconds_of(delta: FrameDeltaSeconds) -> Option<Seconds> {
-    Finite::new(delta.get()).ok().and_then(|raw| Seconds::new(raw).ok())
+    Finite::new(delta.get())
+        .ok()
+        .and_then(|raw| Seconds::new(raw).ok())
 }
 
 fn current_clock(world: &World) -> MissionClock {
-    world.get_resource::<CurrentClock>().map_or(MissionClock::Stopped, |clock| clock.0)
+    world
+        .get_resource::<CurrentClock>()
+        .map_or(MissionClock::Stopped, |clock| clock.0)
 }
 
 /// 進むフレームの差だけを返す。止まっているフレームは「なし」。
@@ -88,27 +94,32 @@ fn running_seconds(world: &World) -> Option<Seconds> {
 
 /// 積まれた下令を、積まれた順に取り出して渡す。実時間の差は 1 秒で丸めて設定する。
 fn apply_commands(world: &mut World) {
-    let raw: f32 = world.get_resource::<Time>().map_or(0.0, Time::delta_secs); // primitive-ok: エンジンの境界
-    world.insert_resource(FrameTiming { real: frame_real_delta(raw) });
+    let real: FrameDeltaSeconds = world
+        .get_resource::<Time>()
+        .map_or(FrameDeltaSeconds::ZERO, |time| {
+            FrameDeltaSeconds::from_engine(time.delta_secs())
+        });
+    world.insert_resource(FrameTiming { real });
 
     let pending = commands::take_pending();
     let detected: Vec<TargetId> = weapons::tracked_target_ids(world);
     let receivers = world.resource::<CoreParts>().vessels.broadcast_receivers();
-    let dispatched: Dispatched = world.resource_scope(|world: &mut World, mut mission: Mut<Mission>| {
-        world.resource_scope(|world: &mut World, mut parts: Mut<CoreParts>| {
-            world.resource_scope(|world: &mut World, mut publisher: Mut<Publisher>| {
-                dispatch_with_world_sea(
-                    pending,
-                    world,
-                    &mut mission,
-                    &mut parts,
-                    &mut publisher,
-                    &detected,
-                    &receivers,
-                )
+    let dispatched: Dispatched =
+        world.resource_scope(|world: &mut World, mut mission: Mut<Mission>| {
+            world.resource_scope(|world: &mut World, mut parts: Mut<CoreParts>| {
+                world.resource_scope(|world: &mut World, mut publisher: Mut<Publisher>| {
+                    dispatch_with_world_sea(
+                        pending,
+                        world,
+                        &mut mission,
+                        &mut parts,
+                        &mut publisher,
+                        &detected,
+                        &receivers,
+                    )
+                })
             })
-        })
-    });
+        });
     // 放送が敵艦に届いた出来事は、同じフレームのうちに C-06 の戦意へ反映する。
     let mut parts = world.resource_mut::<CoreParts>();
     for event in &dispatched.uqc {
@@ -127,9 +138,17 @@ fn decide_clock(world: &mut World) {
     let real: FrameDeltaSeconds = world.resource::<FrameTiming>().real;
     let clock: MissionClock = world.resource_mut::<Mission>().decide_clock(real);
     world.insert_resource(CurrentClock(clock));
-    let scale: f32 = if physics_step_seconds(clock).get() > 0.0 { 1.0 } else { 0.0 }; // primitive-ok: エンジンの設定値
+    let scale: UnitFraction = if physics_step_seconds(clock).get() > 0.0 {
+        UnitFraction::from_const(1.0)
+    } else {
+        UnitFraction::from_const(0.0)
+    };
     if let Some(mut mode) = world.get_resource_mut::<TimestepMode>() {
-        *mode = TimestepMode::Variable { max_dt: physics_timestep_cap().get(), time_scale: scale, substeps: 1 };
+        *mode = TimestepMode::Variable {
+            max_dt: physics_timestep_cap().get(),
+            time_scale: scale.get(),
+            substeps: 1,
+        };
     }
 }
 
@@ -140,7 +159,8 @@ fn detect(world: &mut World) {
     bodies::sync(world);
     let events: Vec<DetectionEvent> = acoustics::run_detection(world, clock);
     if matches!(clock, MissionClock::Running(_)) {
-        let own: Option<HorizontalPosition> = own_ship_state(world).map(|state| state.position().horizontal());
+        let own: Option<HorizontalPosition> =
+            own_ship_state(world).map(|state| state.position().horizontal());
         bodies::route_detections(world, own);
     }
     world.resource_mut::<FrameLog>().detections = events;
@@ -154,7 +174,8 @@ fn move_own_ship(world: &mut World) {
 
 fn run_sonar_step(world: &mut World) {
     let clock: MissionClock = current_clock(world);
-    let detections: Vec<DetectionEvent> = std::mem::take(&mut world.resource_mut::<FrameLog>().detections);
+    let detections: Vec<DetectionEvent> =
+        std::mem::take(&mut world.resource_mut::<FrameLog>().detections);
     let events: Vec<SonarEvent> = sonar::run_sonar(world, clock, &detections);
     let mut log = world.resource_mut::<FrameLog>();
     log.detections = detections;
@@ -163,8 +184,10 @@ fn run_sonar_step(world: &mut World) {
 
 /// 自艦の発射位置と、探知中の目標の位置・雑音を魚雷の誘導へ渡してから進める。
 fn advance_weapons(world: &mut World) {
-    let pose: Option<LaunchPose> =
-        own_ship_state(world).map(|state| LaunchPose { position: state.position(), heading: state.heading() });
+    let pose: Option<LaunchPose> = own_ship_state(world).map(|state| LaunchPose {
+        position: state.position(),
+        heading: state.heading(),
+    });
     let ids: Vec<TargetId> = weapons::tracked_target_ids(world);
     let contacts: Vec<(TargetId, HorizontalPosition, NoiseLevel)> = sonar::tracked_targets(world)
         .iter()
@@ -203,10 +226,13 @@ fn advance_uqc(world: &mut World) {
 
 /// 艦艇を進め、追跡中の敵艦の発射の要求を C-08 へ渡す。発射の出来事は同じフレームの魚雷の出来事に足す。
 fn advance_vessels(world: &mut World) {
-    let own: Option<HorizontalPosition> = own_ship_state(world).map(|state| state.position().horizontal());
+    let own: Option<HorizontalPosition> =
+        own_ship_state(world).map(|state| state.position().horizontal());
     let dt: Option<Seconds> = running_seconds(world);
     let mut parts = world.resource_mut::<CoreParts>();
-    let CoreParts { weapons, vessels, .. } = &mut *parts;
+    let CoreParts {
+        weapons, vessels, ..
+    } = &mut *parts;
     if let Some(position) = own {
         vessels.set_own_ship_position(position);
     }
@@ -222,7 +248,13 @@ fn advance_vessels(world: &mut World) {
 
 /// F3 の出来事を通知の元にする。下令から出た分は `dispatch` が出し済みなので、ここには含めない。
 fn notify_simulation(world: &mut World) {
-    let torpedoes: usize = world.resource::<CoreParts>().weapons.flying_torpedoes().len(); // primitive-ok: 本数
+    let torpedoes: Count = Count::of_len(
+        world
+            .resource::<CoreParts>()
+            .weapons
+            .flying_torpedoes()
+            .len(),
+    );
     let elapsed = world.resource::<Mission>().elapsed();
     world.resource_scope(|world: &mut World, log: Mut<FrameLog>| {
         world.resource_scope(|world: &mut World, mut publisher: Mut<Publisher>| {
@@ -245,7 +277,13 @@ fn judge(world: &mut World) {
     log.own_ship.append(&mut log.dispatched_own_ship);
     log.weapons.append(&mut log.dispatched_weapons);
     log.uqc.append(&mut log.dispatched_uqc);
-    let torpedoes: usize = world.resource::<CoreParts>().weapons.flying_torpedoes().len(); // primitive-ok: 本数
+    let torpedoes: Count = Count::of_len(
+        world
+            .resource::<CoreParts>()
+            .weapons
+            .flying_torpedoes()
+            .len(),
+    );
     let emitted: Emitted = world.resource_scope(|world: &mut World, mut mission: Mut<Mission>| {
         let facts: FrameFacts<'_> = FrameFacts {
             detections: &log.detections,
@@ -272,22 +310,26 @@ fn judge(world: &mut World) {
 /// 溜めた通知を組み立てて、受け口へ渡す。
 fn report(world: &mut World) {
     let real: Seconds = seconds_of(world.resource::<FrameTiming>().real).unwrap_or_else(|| {
-        Finite::new(0.0).ok().and_then(|raw| Seconds::new(raw).ok()).expect("0 は 0 以上の有限値")
+        Finite::new(0.0)
+            .ok()
+            .and_then(|raw| Seconds::new(raw).ok())
+            .expect("0 は 0 以上の有限値")
     });
-    let batch: Vec<Notification> = world.resource_scope(|world: &mut World, mut publisher: Mut<Publisher>| {
-        let tracked = sonar::tracked_targets(world);
-        let parts = world.resource::<CoreParts>();
-        let view: PublishView<'_> = PublishView {
-            state: world.resource::<Mission>().state(),
-            own_ship: own_ship_state(world),
-            tracked: &tracked,
-            designated: parts.weapons.designated_target(),
-            torpedo_stock: parts.weapons.torpedo_stock(),
-            decoy_stock: parts.weapons.decoy_stock(),
-        };
-        publisher.flush(&view, real);
-        publisher.take()
-    });
+    let batch: Vec<Notification> =
+        world.resource_scope(|world: &mut World, mut publisher: Mut<Publisher>| {
+            let tracked = sonar::tracked_targets(world);
+            let parts = world.resource::<CoreParts>();
+            let view: PublishView<'_> = PublishView {
+                state: world.resource::<Mission>().state(),
+                own_ship: own_ship_state(world),
+                tracked: &tracked,
+                designated: parts.weapons.designated_target(),
+                torpedo_stock: parts.weapons.torpedo_stock(),
+                decoy_stock: parts.weapons.decoy_stock(),
+            };
+            publisher.flush(&view, real);
+            publisher.take()
+        });
     if batch.is_empty() {
         return;
     }

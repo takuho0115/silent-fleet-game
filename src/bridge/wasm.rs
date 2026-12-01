@@ -7,20 +7,21 @@ use wasm_bindgen::prelude::*;
 
 use super::commands::push_command;
 use super::deliver::{NotificationSink, SinkFault};
+use crate::units::WireJson;
 
 #[wasm_bindgen]
 extern "C" {
     // window.__sfBridge が無い・例外を投げたときは `catch` で受けて、その通知だけを捨てる（SE-10）。
     #[wasm_bindgen(js_namespace = ["window", "__sfBridge"], js_name = onEvent, catch)]
-    fn on_event(json: &str) -> Result<(), JsValue>; // primitive-ok: JS の呼び出しの約束
+    fn on_event(json: &str) -> Result<(), JsValue>; // primitive-ok: 外部の API の型（wasm-bindgen の onEvent の引数）
 }
 
 /// JS の `window.__sfBridge.onEvent` へ渡す受け口。
 pub struct JsSink;
 
 impl NotificationSink for JsSink {
-    fn deliver(&mut self, json: &str) -> Result<(), SinkFault> { // primitive-ok: JS の呼び出しの約束
-        on_event(json).map_err(|_| SinkFault)
+    fn deliver(&mut self, json: &WireJson) -> Result<(), SinkFault> {
+        on_event(json.as_str()).map_err(|_| SinkFault)
     }
 }
 
@@ -33,6 +34,8 @@ pub fn start() -> Result<(), JsError> {
 
 /// 下令の JSON 文字列 1 つをキューに積む。判定は C-12 が行う。
 #[wasm_bindgen]
-pub fn send_command(json: &str) { // primitive-ok: wasm-bindgen の約束
-    push_command(json);
+// primitive-ok: 外部の API の型（wasm-bindgen が JS から受ける send_command の引数。検査は C-12 が行う）
+pub fn send_command(json: &str) {
+    // primitive-ok: 外部の API の型（wasm-bindgen の export の引数）
+    push_command(&WireJson::new(json.to_owned()));
 }

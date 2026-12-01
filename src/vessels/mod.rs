@@ -6,52 +6,54 @@
 //! 自艦の探知（C-04 の出来事）と放送の到達（C-09 の出来事）は引数で受け取り、C-04・C-09 を直接は読まない。
 
 use crate::scenario::{AreaDefinition, EntityKind};
-use crate::uqc::UqcEvent;
 use crate::units::{
-    Depth, Distance, Finite, Heading, HorizontalPosition, NoiseLevel, Position, Seconds, Speed, VesselId,
+    Acceptance, Count, Depth, Distance, Finite, Generation, Heading, HorizontalPosition,
+    IntervalDue, ItemIndex, MissionElapsed, NoiseLevel, Position, Presence, Pursuit, Seconds,
+    Speed, VesselId,
 };
+use crate::uqc::UqcEvent;
 use crate::weapons::{LaunchPose, Weapons, WeaponsEvent};
 
 #[cfg(feature = "test-support")]
 pub mod testing;
 
 // ---- 設計値（1.1）。テストプレイでの調整はここだけを変える -------------------------------------
-const SURFACE_CRUISE_KT: f32 = 12.0; // primitive-ok: 設計値の定数
-const SURFACE_CHASE_KT: f32 = 25.0; // primitive-ok: 設計値の定数
-const HELICOPTER_CRUISE_KT: f32 = 60.0; // primitive-ok: 設計値の定数
-const HELICOPTER_CHASE_KT: f32 = 100.0; // primitive-ok: 設計値の定数
-const SUBMARINE_CRUISE_KT: f32 = 8.0; // primitive-ok: 設計値の定数
-const SUBMARINE_CHASE_KT: f32 = 15.0; // primitive-ok: 設計値の定数
-const TANKER_KT: f32 = 10.0; // primitive-ok: 設計値の定数
-const ICEBERG_KT: f32 = 0.5; // primitive-ok: 設計値の定数
-const TANKER_NOISE: f32 = 0.6; // primitive-ok: 設計値の定数
-const ICEBERG_NOISE: f32 = 0.3; // primitive-ok: 設計値の定数
-const SURFACE_NOISE: (f32, f32) = (0.3, 0.6); // primitive-ok: 設計値の定数（巡航, 追跡）
-const HELICOPTER_NOISE: (f32, f32) = (0.5, 0.7); // primitive-ok: 設計値の定数（巡航, 追跡）
-const SUBMARINE_NOISE: (f32, f32) = (0.3, 0.6); // primitive-ok: 設計値の定数（巡航, 追跡）
-const SURFACE_LISTENER_DEPTH_M: f32 = 5.0; // primitive-ok: 設計値の定数
-const HELICOPTER_LISTENER_DEPTH_M: f32 = 60.0; // primitive-ok: 設計値の定数
+const SURFACE_CRUISE_KT: Speed = Speed::from_const(12.0);
+const SURFACE_CHASE_KT: Speed = Speed::from_const(25.0);
+const HELICOPTER_CRUISE_KT: Speed = Speed::from_const(60.0);
+const HELICOPTER_CHASE_KT: Speed = Speed::from_const(100.0);
+const SUBMARINE_CRUISE_KT: Speed = Speed::from_const(8.0);
+const SUBMARINE_CHASE_KT: Speed = Speed::from_const(15.0);
+const TANKER_KT: Speed = Speed::from_const(10.0);
+const ICEBERG_KT: Speed = Speed::from_const(0.5);
+const TANKER_NOISE: NoiseLevel = NoiseLevel::from_const(0.6);
+const ICEBERG_NOISE: NoiseLevel = NoiseLevel::from_const(0.3);
+const SURFACE_NOISE: (NoiseLevel, NoiseLevel) =
+    (NoiseLevel::from_const(0.3), NoiseLevel::from_const(0.6)); // （巡航, 追跡）
+const HELICOPTER_NOISE: (NoiseLevel, NoiseLevel) =
+    (NoiseLevel::from_const(0.5), NoiseLevel::from_const(0.7)); // （巡航, 追跡）
+const SUBMARINE_NOISE: (NoiseLevel, NoiseLevel) =
+    (NoiseLevel::from_const(0.3), NoiseLevel::from_const(0.6)); // （巡航, 追跡）
+const SURFACE_LISTENER_DEPTH_M: Depth = Depth::from_const(5.0);
+const HELICOPTER_LISTENER_DEPTH_M: Depth = Depth::from_const(60.0);
 /// 探知を失ってから経路へ戻るまで（FR-021 未確定の仮の値）。
-const CHASE_GIVE_UP_S: f64 = 30.0; // primitive-ok: 設計値の定数
+const CHASE_GIVE_UP_S: Seconds = Seconds::from_const(30.0);
 /// 魚雷を撃つ、追跡の位置までの距離。
-const FIRE_RANGE_M: f32 = 2000.0; // primitive-ok: 設計値の定数
+const FIRE_RANGE_M: Distance = Distance::from_const(2000.0);
 /// 同じ敵艦の発射の間隔。
-const FIRE_INTERVAL_S: f64 = 40.0; // primitive-ok: 設計値の定数
+const FIRE_INTERVAL_S: Seconds = Seconds::from_const(40.0);
 /// 拒否が続くときの要求の間隔。
-const FIRE_REQUEST_THROTTLE_S: f64 = 1.0; // primitive-ok: 設計値の定数
+const FIRE_REQUEST_THROTTLE_S: Seconds = Seconds::from_const(1.0);
 /// 海底から空ける間隔。値は ownship が決めるため、決まるまでの仮の値。
-const SEABED_CLEARANCE_M: f32 = 10.0; // primitive-ok: 設計値の定数
+const SEABED_CLEARANCE_M: Distance = Distance::from_const(10.0);
 /// 海域の外とみなす、原点からの距離。海域の広さを受け取るまでの既定。
-const DEFAULT_AREA_RADIUS_M: f32 = 50_000.0; // primitive-ok: 設計値の定数
+const DEFAULT_AREA_RADIUS_M: Distance = Distance::from_const(50_000.0);
 /// 時間の比較の許容差（f32 の丸めで境界ちょうどが外れないようにする）。
-const TIME_EPSILON_S: f64 = 1e-3; // primitive-ok: 設計値の定数
+const TIME_EPSILON_S: Seconds = Seconds::from_const(1e-3);
 /// 発射間隔の比較の許容差。試験が別の足し方で数えた経過時間と食い違わないよう小さくする。
-const FIRE_EPSILON_S: f64 = 1e-6; // primitive-ok: 設計値の定数
+const FIRE_EPSILON_S: Seconds = Seconds::from_const(1e-6);
 /// 到着とみなす距離。
-const ARRIVAL_EPSILON_M: f32 = 1e-3; // primitive-ok: 設計値の定数
-
-/// 時計の積算に使う秒。f32 では長い任務で境界の比較が粗くなる。
-type ClockSeconds = f64; // primitive-ok: 型定義に 積算の時計 の型が無い
+const ARRIVAL_EPSILON_M: Distance = Distance::from_const(1e-3);
 
 /// 敵艦の種別。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +100,7 @@ pub struct VesselListener {
     owner: VesselId,
     kind: ListenerKind,
     depth: Depth,
-    rear_blind_zone: bool, // primitive-ok: 死角の有無（C-04 の聞き手の引数に渡す）
+    rear_blind_zone: Presence,
 }
 
 impl VesselListener {
@@ -114,7 +116,7 @@ impl VesselListener {
         self.depth
     }
 
-    pub fn has_rear_blind_zone(&self) -> bool { // primitive-ok: 真偽の判定結果
+    pub fn has_rear_blind_zone(&self) -> Presence {
         self.rear_blind_zone
     }
 }
@@ -162,7 +164,13 @@ impl VesselDefinition {
         depth: Option<Depth>,
         route: Vec<HorizontalPosition>,
     ) -> VesselDefinition {
-        VesselDefinition { id, kind, start, depth, route }
+        VesselDefinition {
+            id,
+            kind,
+            start,
+            depth,
+            route,
+        }
     }
 }
 
@@ -199,10 +207,14 @@ enum PauseState {
 }
 
 /// 行動。追跡の位置は追跡のときだけ持つ（RL-05）。
+/// `lost_since` は「探知を失った」を受け取った任務の時刻。`None` は数えていない（見失っていない）ことを表す。
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Stance {
     Patrol,
-    Chase { position: HorizontalPosition, since_detection: ClockSeconds },
+    Chase {
+        position: HorizontalPosition,
+        lost_since: Option<MissionElapsed>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -210,10 +222,10 @@ struct EnemyState {
     kind: VesselKind,
     stance: Stance,
     morale: Fighting,
-    last_fire: Option<ClockSeconds>,
-    previous_fire: Option<ClockSeconds>,
-    last_request: Option<ClockSeconds>,
-    refused: bool, // primitive-ok: 直近の要求が拒否されたかどうか
+    last_fire: Option<MissionElapsed>,
+    previous_fire: Option<MissionElapsed>,
+    last_request: Option<MissionElapsed>,
+    refused: Acceptance,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -224,7 +236,7 @@ struct Vessel {
     depth: Depth,
     heading: Heading,
     route: Vec<HorizontalPosition>,
-    next: usize, // primitive-ok: 経路の添字
+    next: ItemIndex,
     seabed: Option<Depth>,
     enemy: Option<EnemyState>,
 }
@@ -234,11 +246,11 @@ struct Vessel {
 pub struct Vessels {
     vessels: Vec<Vessel>,
     pause: PauseState,
-    clock: ClockSeconds,
+    clock: MissionElapsed,
     own_ship: HorizontalPosition,
     area_radius: Distance,
     /// 準備か片付けのたびに増える。実体を作る側（C-19）が、作り直す時機を知るために読む。
-    generation: u32, // primitive-ok: 作り直しの世代の数
+    generation: Generation,
 }
 
 impl Default for Vessels {
@@ -246,43 +258,38 @@ impl Default for Vessels {
         Vessels {
             vessels: Vec::new(),
             pause: PauseState::Running,
-            clock: 0.0,
+            clock: MissionElapsed::ZERO,
             own_ship: origin(),
-            area_radius: distance_of(DEFAULT_AREA_RADIUS_M),
-            generation: 0,
+            area_radius: DEFAULT_AREA_RADIUS_M,
+            generation: Generation::new(0),
         }
     }
 }
 
-fn finite_or_zero(raw: f32) -> Finite { // primitive-ok: 生成関数への橋渡し
-    Finite::new(raw).unwrap_or_else(|_| Finite::new(0.0).expect("0 は有限"))
-}
-
-fn distance_of(raw: f32) -> Distance { // primitive-ok: 生成関数への橋渡し
-    Distance::new(finite_or_zero(raw.max(0.0))).expect("0 以上に丸めた")
-}
-
-fn depth_of_raw(raw: f32) -> Depth { // primitive-ok: 生成関数への橋渡し
-    Depth::new(finite_or_zero(raw.max(0.0))).expect("0 以上に丸めた")
-}
-
-fn noise_of_raw(raw: f32) -> NoiseLevel { // primitive-ok: 生成関数への橋渡し
-    NoiseLevel::saturating(finite_or_zero(raw))
-}
-
-fn speed_of_kt(raw: f32) -> Speed { // primitive-ok: 生成関数への橋渡し
-    Speed::new(finite_or_zero(raw))
-}
-
 fn origin() -> HorizontalPosition {
-    HorizontalPosition::new(finite_or_zero(0.0), finite_or_zero(0.0))
+    HorizontalPosition::from_const(0.0, 0.0)
 }
 
-/// 2 点の水平距離（m）。
-fn separation(from: HorizontalPosition, to: HorizontalPosition) -> f32 { // primitive-ok: 計算の途中の値
+/// 2 点の水平距離。
+fn separation(from: HorizontalPosition, to: HorizontalPosition) -> Distance {
     let east = to.east().get() - from.east().get();
     let north = to.north().get() - from.north().get();
-    (east * east + north * north).sqrt()
+    Distance::saturating(Finite::or_zero((east * east + north * north).sqrt()))
+}
+
+/// 間隔が `span` 以上たったかどうか。`tolerance` だけ早くても数える（f32 の丸めで境界ちょうどが外れないように）。
+fn interval_due(
+    now: MissionElapsed,
+    since: MissionElapsed,
+    span: Seconds,
+    tolerance: Seconds,
+) -> IntervalDue {
+    let elapsed = now.as_secs() - since.as_secs();
+    if elapsed >= f64::from(span.get()) - f64::from(tolerance.get()) {
+        IntervalDue::Due
+    } else {
+        IntervalDue::NotYet
+    }
 }
 
 fn kind_of(entity: EntityKind) -> VesselMark {
@@ -297,93 +304,102 @@ fn kind_of(entity: EntityKind) -> VesselMark {
 
 impl Vessel {
     fn cruise_speed(&self) -> Speed {
-        speed_of_kt(match self.mark {
+        match self.mark {
             VesselMark::Enemy(VesselKind::SurfaceShip) => SURFACE_CRUISE_KT,
             VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter) => HELICOPTER_CRUISE_KT,
             VesselMark::Enemy(VesselKind::EnemySubmarine) => SUBMARINE_CRUISE_KT,
             VesselMark::MerchantShip => TANKER_KT,
             VesselMark::Iceberg | VesselMark::OwnShip => ICEBERG_KT,
-        })
+        }
     }
 
     fn chase_speed(&self) -> Speed {
-        speed_of_kt(match self.mark {
+        match self.mark {
             VesselMark::Enemy(VesselKind::SurfaceShip) => SURFACE_CHASE_KT,
             VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter) => HELICOPTER_CHASE_KT,
             VesselMark::Enemy(VesselKind::EnemySubmarine) => SUBMARINE_CHASE_KT,
-            _ => 0.0,
-        })
+            _ => Speed::from_const(0.0),
+        }
     }
 
-    fn is_chasing(&self) -> bool { // primitive-ok: 真偽の判定結果
-        matches!(self.enemy.as_ref().map(|e| e.stance), Some(Stance::Chase { .. }))
+    fn pursuit(&self) -> Pursuit {
+        match self.enemy.as_ref().map(|e| e.stance) {
+            Some(Stance::Chase { .. }) => Pursuit::Chasing,
+            _ => Pursuit::NotChasing,
+        }
     }
 
     fn noise(&self) -> NoiseLevel {
-        let pick = |pair: (f32, f32)| if self.is_chasing() { pair.1 } else { pair.0 }; // primitive-ok: 巡航と追跡の値
-        noise_of_raw(match self.mark {
+        let chasing = self.pursuit() == Pursuit::Chasing;
+        let pick = |pair: (NoiseLevel, NoiseLevel)| if chasing { pair.1 } else { pair.0 };
+        match self.mark {
             VesselMark::Enemy(VesselKind::SurfaceShip) => pick(SURFACE_NOISE),
             VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter) => pick(HELICOPTER_NOISE),
             VesselMark::Enemy(VesselKind::EnemySubmarine) => pick(SUBMARINE_NOISE),
             VesselMark::MerchantShip => TANKER_NOISE,
             VesselMark::Iceberg | VesselMark::OwnShip => ICEBERG_NOISE,
-        })
+        }
     }
 
     /// 向かう先へ `distance` だけ進む。着いたら止まる。進んだ距離を返す。
-    fn move_toward(&mut self, target: HorizontalPosition, distance: f32) -> f32 { // primitive-ok: 計算の途中の値
+    fn move_toward(&mut self, target: HorizontalPosition, distance: Distance) -> Distance {
         let gap = separation(self.position, target);
-        if gap <= ARRIVAL_EPSILON_M {
+        if gap.get() <= ARRIVAL_EPSILON_M.get() {
             self.position = target;
-            return 0.0;
+            return Distance::from_const(0.0);
         }
         let east = target.east().get() - self.position.east().get();
         let north = target.north().get() - self.position.north().get();
-        self.heading = Heading::wrap(finite_or_zero(east.atan2(north).to_degrees()));
-        if gap <= distance {
+        self.heading = Heading::wrap(Finite::or_zero(east.atan2(north).to_degrees()));
+        if gap.get() <= distance.get() {
             self.position = target;
             return gap;
         }
-        let ratio = distance / gap;
+        let ratio = distance.get() / gap.get();
         self.position = HorizontalPosition::new(
-            finite_or_zero(self.position.east().get() + east * ratio),
-            finite_or_zero(self.position.north().get() + north * ratio),
+            Finite::or_zero(self.position.east().get() + east * ratio),
+            Finite::or_zero(self.position.north().get() + north * ratio),
         );
         distance
     }
 
-    /// 海域の外の点を飛ばす。使える点が 1 つも無ければ `false`。
-    fn skip_points_outside(&mut self, radius: Distance) -> bool { // primitive-ok: 真偽の判定結果
+    /// 海域の内の次の点を返し、海域の外の点は飛ばす。使える点が 1 つも無ければ `None`。
+    fn next_point_in_area(&mut self, radius: Distance) -> Option<HorizontalPosition> {
         for _ in 0..self.route.len() {
-            if separation(origin(), self.route[self.next]) <= radius.get() {
-                return true;
+            let point = self.route[self.next.get()];
+            if separation(origin(), point).get() <= radius.get() {
+                return Some(point);
             }
-            self.next = (self.next + 1) % self.route.len();
+            self.next = ItemIndex::new((self.next.get() + 1) % self.route.len());
         }
-        false
+        None
     }
 
     /// 経路を `seconds` の間進む（周回）。
-    fn patrol(&mut self, seconds: f32, radius: Distance) { // primitive-ok: 計算の途中の値
+    fn patrol(&mut self, seconds: Seconds, radius: Distance) {
         let mps = self.cruise_speed().to_mps().get();
         if self.route.is_empty() || mps <= 0.0 {
             return;
         }
-        let mut left = seconds;
+        let mut left = seconds.get();
         let mut stalled = 0usize;
         while left > 0.0 && stalled <= self.route.len() {
-            if !self.skip_points_outside(radius) {
+            let Some(target) = self.next_point_in_area(radius) else {
                 return;
-            }
-            let target = self.route[self.next];
+            };
             let gap = separation(self.position, target);
-            if gap <= mps * left {
+            if gap.get() <= mps * left {
                 self.move_toward(target, gap);
-                left -= gap / mps;
-                self.next = (self.next + 1) % self.route.len();
-                stalled = if gap <= ARRIVAL_EPSILON_M { stalled + 1 } else { 0 };
+                left -= gap.get() / mps;
+                self.next = ItemIndex::new((self.next.get() + 1) % self.route.len());
+                stalled = if gap.get() <= ARRIVAL_EPSILON_M.get() {
+                    stalled + 1
+                } else {
+                    0
+                };
             } else {
-                self.move_toward(target, mps * left);
+                let travel = Distance::saturating(Finite::or_zero(mps * left));
+                self.move_toward(target, travel);
                 left = 0.0;
             }
         }
@@ -391,9 +407,10 @@ impl Vessel {
 
     fn keep_above_seabed(&mut self) {
         if let Some(seabed) = self.seabed {
-            let ceiling = (seabed.get() - SEABED_CLEARANCE_M).max(0.0);
-            if self.depth.get() > ceiling {
-                self.depth = depth_of_raw(ceiling);
+            let ceiling =
+                Depth::saturating(Finite::or_zero(seabed.get() - SEABED_CLEARANCE_M.get()));
+            if self.depth.get() > ceiling.get() {
+                self.depth = ceiling;
             }
         }
     }
@@ -406,7 +423,9 @@ impl Vessels {
     pub fn prepare(&mut self, source: &impl VesselSource) {
         self.cleanup();
         for definition in source.vessel_definitions() {
-            let Some(entity) = definition.kind else { continue };
+            let Some(entity) = definition.kind else {
+                continue;
+            };
             if self.vessels.iter().any(|v| v.id == definition.id) {
                 continue;
             }
@@ -419,7 +438,7 @@ impl Vessels {
                     last_fire: None,
                     previous_fire: None,
                     last_request: None,
-                    refused: false,
+                    refused: Acceptance::Accepted,
                 }),
                 _ => None,
             };
@@ -427,10 +446,10 @@ impl Vessels {
                 id: definition.id,
                 mark,
                 position: definition.start,
-                depth: definition.depth.unwrap_or_else(|| depth_of_raw(0.0)),
-                heading: Heading::wrap(finite_or_zero(0.0)),
+                depth: definition.depth.unwrap_or(Depth::from_const(0.0)),
+                heading: Heading::wrap(Finite::from_const(0.0)),
                 route: definition.route,
-                next: 0,
+                next: ItemIndex::new(0),
                 seabed: None,
                 enemy,
             });
@@ -440,13 +459,13 @@ impl Vessels {
     /// 消すものが無くても成功する。
     pub fn cleanup(&mut self) {
         self.vessels.clear();
-        self.clock = 0.0;
+        self.clock = MissionElapsed::ZERO;
         self.pause = PauseState::Running;
-        self.generation = self.generation.wrapping_add(1);
+        self.generation = self.generation.next();
     }
 
     /// 準備か片付けのたびに変わる値。
-    pub fn generation(&self) -> u32 { // primitive-ok: 作り直しの世代の数
+    pub fn generation(&self) -> Generation {
         self.generation
     }
 
@@ -457,7 +476,8 @@ impl Vessels {
 
     /// 実体が無いときは北。
     pub fn heading_of(&self, id: VesselId) -> Heading {
-        self.find(id).map_or_else(|| Heading::wrap(finite_or_zero(0.0)), |v| v.heading)
+        self.find(id)
+            .map_or_else(|| Heading::wrap(Finite::from_const(0.0)), |v| v.heading)
     }
 
     pub fn pause(&mut self) {
@@ -487,8 +507,8 @@ impl Vessels {
 
     // ---- 照会 -----------------------------------------------------------------------------------
 
-    pub fn count(&self) -> usize { // primitive-ok: 個数
-        self.vessels.len()
+    pub fn count(&self) -> Count {
+        Count::of_len(self.vessels.len())
     }
 
     pub fn mark_of(&self, id: VesselId) -> Option<VesselMark> {
@@ -501,49 +521,68 @@ impl Vessels {
     }
 
     pub fn depth_of(&self, id: VesselId) -> Depth {
-        self.find(id).map_or_else(|| depth_of_raw(0.0), |v| v.depth)
+        self.find(id).map_or(Depth::from_const(0.0), |v| v.depth)
     }
 
     /// 経路の次の点。経路が無い・実体が無いときは今いる位置（無ければ原点）。
     pub fn next_route_point_of(&self, id: VesselId) -> HorizontalPosition {
         match self.find(id) {
-            Some(v) if !v.route.is_empty() => v.route[v.next],
+            Some(v) if !v.route.is_empty() => v.route[v.next.get()],
             Some(v) => v.position,
             None => origin(),
         }
     }
 
     pub fn noise_of(&self, id: VesselId) -> NoiseLevel {
-        self.find(id).map_or_else(|| noise_of_raw(0.0), Vessel::noise)
+        self.find(id)
+            .map_or(NoiseLevel::from_const(0.0), Vessel::noise)
     }
 
-    pub fn has_collision_shape(&self, id: VesselId) -> bool { // primitive-ok: 真偽の判定結果
-        self.find(id).is_some()
+    pub fn has_collision_shape(&self, id: VesselId) -> Presence {
+        self.find(id)
+            .map_or(Presence::Absent, |_| Presence::Present)
     }
 
     /// 放送の受け手の印は敵艦だけに付く（2.3.5）。
-    pub fn has_broadcast_receiver_mark(&self, id: VesselId) -> bool { // primitive-ok: 真偽の判定結果
-        self.find(id).is_some_and(|v| v.enemy.is_some())
+    pub fn has_broadcast_receiver_mark(&self, id: VesselId) -> Presence {
+        match self.find(id).and_then(|v| v.enemy.as_ref()) {
+            Some(_) => Presence::Present,
+            None => Presence::Absent,
+        }
     }
 
     pub fn listener_of(&self, id: VesselId) -> Option<VesselListener> {
         let v = self.find(id)?;
         let (kind, depth, rear) = match v.mark {
-            VesselMark::Enemy(VesselKind::SurfaceShip) => {
-                (ListenerKind::HullSonar, depth_of_raw(SURFACE_LISTENER_DEPTH_M), true)
+            VesselMark::Enemy(VesselKind::SurfaceShip) => (
+                ListenerKind::HullSonar,
+                SURFACE_LISTENER_DEPTH_M,
+                Presence::Present,
+            ),
+            VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter) => (
+                ListenerKind::DippingSonar,
+                HELICOPTER_LISTENER_DEPTH_M,
+                Presence::Absent,
+            ),
+            VesselMark::Enemy(VesselKind::EnemySubmarine) => {
+                (ListenerKind::BowSonar, v.depth, Presence::Present)
             }
-            VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter) => {
-                (ListenerKind::DippingSonar, depth_of_raw(HELICOPTER_LISTENER_DEPTH_M), false)
-            }
-            VesselMark::Enemy(VesselKind::EnemySubmarine) => (ListenerKind::BowSonar, v.depth, true),
             _ => return None,
         };
-        Some(VesselListener { owner: id, kind, depth, rear_blind_zone: rear })
+        Some(VesselListener {
+            owner: id,
+            kind,
+            depth,
+            rear_blind_zone: rear,
+        })
     }
 
     /// 敵艦でないときは経路の航行。
     pub fn behavior_of(&self, id: VesselId) -> EnemyBehavior {
-        if self.find(id).is_some_and(Vessel::is_chasing) {
+        if self
+            .find(id)
+            .is_some_and(|v| v.pursuit() == Pursuit::Chasing)
+        {
             EnemyBehavior::Chase
         } else {
             EnemyBehavior::Patrol
@@ -559,7 +598,9 @@ impl Vessels {
 
     /// 敵艦でないときは戦意あり。
     pub fn morale_of(&self, id: VesselId) -> Fighting {
-        self.find(id).and_then(|v| v.enemy.as_ref()).map_or(Fighting::Active, |e| e.morale)
+        self.find(id)
+            .and_then(|v| v.enemy.as_ref())
+            .map_or(Fighting::Active, |e| e.morale)
     }
 
     /// 放送の届く範囲の判定に渡す、敵艦と自艦との距離の組（C-09 の `start_broadcast` の引数）。
@@ -567,7 +608,7 @@ impl Vessels {
         self.vessels
             .iter()
             .filter(|v| v.enemy.is_some())
-            .map(|v| (v.id, distance_of(separation(v.position, self.own_ship))))
+            .map(|v| (v.id, separation(v.position, self.own_ship)))
             .collect()
     }
 
@@ -578,27 +619,37 @@ impl Vessels {
         if self.pause == PauseState::Paused {
             return Vec::new();
         }
-        let seconds = dt.get();
-        self.clock += ClockSeconds::from(seconds);
+        self.clock = self.clock.advance(dt);
+        let now = self.clock;
         let radius = self.area_radius;
         let mut events = Vec::new();
         for v in &mut self.vessels {
             let stance = v.enemy.as_ref().map(|e| e.stance);
             match stance {
-                Some(Stance::Chase { position, since_detection }) => {
-                    let reach = v.chase_speed().to_mps().get() * seconds;
+                Some(Stance::Chase {
+                    position,
+                    lost_since,
+                }) => {
+                    let reach = Distance::saturating(Finite::or_zero(
+                        v.chase_speed().to_mps().get() * dt.get(),
+                    ));
                     v.move_toward(position, reach);
-                    let since = since_detection + ClockSeconds::from(seconds);
+                    let id = v.id;
                     if let Some(enemy) = v.enemy.as_mut() {
-                        if since >= CHASE_GIVE_UP_S - TIME_EPSILON_S {
+                        let gave_up = lost_since.is_some_and(|since| {
+                            interval_due(now, since, CHASE_GIVE_UP_S, TIME_EPSILON_S)
+                                == IntervalDue::Due
+                        });
+                        if gave_up {
                             enemy.stance = Stance::Patrol;
-                            events.push(VesselEvent::ChaseEnded { vessel: v.id, kind: enemy.kind });
-                        } else {
-                            enemy.stance = Stance::Chase { position, since_detection: since };
+                            events.push(VesselEvent::ChaseEnded {
+                                vessel: id,
+                                kind: enemy.kind,
+                            });
                         }
                     }
                 }
-                _ => v.patrol(seconds, radius),
+                _ => v.patrol(dt, radius),
             }
             v.keep_above_seabed();
         }
@@ -608,6 +659,7 @@ impl Vessels {
     // ---- 行動の切り替え（2.1.4） ----------------------------------------------------------------
 
     /// 聞き手が音源を探知した。音源が自艦でない・戦意喪失・敵艦でないときは無視する。
+    /// 探知のたびに追跡の位置を更新し、見失う（`on_detection_lost`）まで追跡をやめない。
     pub fn on_detection(
         &mut self,
         listener_owner: VesselId,
@@ -624,21 +676,59 @@ impl Vessels {
             return None;
         }
         let started = matches!(enemy.stance, Stance::Patrol);
-        enemy.stance = Stance::Chase { position: detected_at, since_detection: 0.0 };
-        started.then_some(VesselEvent::ChaseStarted { vessel: id, kind: enemy.kind })
+        enemy.stance = Stance::Chase {
+            position: detected_at,
+            lost_since: None,
+        };
+        started.then_some(VesselEvent::ChaseStarted {
+            vessel: id,
+            kind: enemy.kind,
+        })
+    }
+
+    /// 聞き手が音源を見失った（C-04 の「探知を失った」）。追跡中なら、この時刻から 30 秒を数え始める。
+    /// 数え中にもう一度見失っても起点は動かさない。音源が自艦でない場合は無視する。
+    pub fn on_detection_lost(&mut self, listener_owner: VesselId, source: VesselMark) {
+        if source != VesselMark::OwnShip {
+            return;
+        }
+        let now = self.clock;
+        let Some(v) = self.find_mut(listener_owner) else {
+            return;
+        };
+        let Some(enemy) = v.enemy.as_mut() else {
+            return;
+        };
+        if let Stance::Chase {
+            position,
+            lost_since,
+        } = enemy.stance
+        {
+            enemy.stance = Stance::Chase {
+                position,
+                lost_since: lost_since.or(Some(now)),
+            };
+        }
     }
 
     /// 放送が届いた。戦意を失い、追跡中なら経路へ戻る。すでに喪失なら何も出さない。
     pub fn on_broadcast_reached(&mut self, target: VesselId) -> Vec<VesselEvent> {
-        let Some(v) = self.find_mut(target) else { return Vec::new() };
+        let Some(v) = self.find_mut(target) else {
+            return Vec::new();
+        };
         let id = v.id;
-        let Some(enemy) = v.enemy.as_mut() else { return Vec::new() };
+        let Some(enemy) = v.enemy.as_mut() else {
+            return Vec::new();
+        };
         if enemy.morale == Fighting::Lost {
             return Vec::new();
         }
         enemy.morale = Fighting::Lost;
         enemy.stance = Stance::Patrol;
-        vec![VesselEvent::MoraleLost { vessel: id, kind: enemy.kind }]
+        vec![VesselEvent::MoraleLost {
+            vessel: id,
+            kind: enemy.kind,
+        }]
     }
 
     /// C-09 の出来事から「放送が敵艦に届いた」を拾って反映する。
@@ -662,26 +752,37 @@ impl Vessels {
         let clock = self.clock;
         let mut requests = Vec::new();
         for v in &mut self.vessels {
-            let Some(enemy) = v.enemy.as_mut() else { continue };
-            let Stance::Chase { position, .. } = enemy.stance else { continue };
+            let Some(enemy) = v.enemy.as_mut() else {
+                continue;
+            };
+            let Stance::Chase { position, .. } = enemy.stance else {
+                continue;
+            };
             if enemy.morale == Fighting::Lost {
                 continue;
             }
-            if separation(v.position, position) > FIRE_RANGE_M {
+            if separation(v.position, position).get() > FIRE_RANGE_M.get() {
                 continue;
             }
-            let interval_ok = enemy.last_fire.is_none_or(|t| clock - t >= FIRE_INTERVAL_S - FIRE_EPSILON_S);
-            let throttle_ok = enemy.last_request.is_none_or(|t| clock - t >= FIRE_REQUEST_THROTTLE_S - FIRE_EPSILON_S);
+            let interval_ok = enemy.last_fire.is_none_or(|t| {
+                interval_due(clock, t, FIRE_INTERVAL_S, FIRE_EPSILON_S) == IntervalDue::Due
+            });
+            let throttle_ok = enemy.last_request.is_none_or(|t| {
+                interval_due(clock, t, FIRE_REQUEST_THROTTLE_S, FIRE_EPSILON_S) == IntervalDue::Due
+            });
             if !(interval_ok && throttle_ok) {
                 continue;
             }
             enemy.previous_fire = enemy.last_fire;
             enemy.last_fire = Some(clock);
             enemy.last_request = Some(clock);
-            enemy.refused = false;
+            enemy.refused = Acceptance::Accepted;
             requests.push(FireRequest {
                 source: v.id,
-                pose: LaunchPose { position: Position::new(v.position, v.depth), heading: v.heading },
+                pose: LaunchPose {
+                    position: Position::new(v.position, v.depth),
+                    heading: v.heading,
+                },
             });
         }
         requests
@@ -691,7 +792,7 @@ impl Vessels {
     pub fn report_fire_refused(&mut self, id: VesselId) {
         if let Some(enemy) = self.find_mut(id).and_then(|v| v.enemy.as_mut()) {
             enemy.last_fire = enemy.previous_fire;
-            enemy.refused = true;
+            enemy.refused = Acceptance::Refused;
         }
     }
 
@@ -700,7 +801,10 @@ impl Vessels {
         let mut events = Vec::new();
         for request in self.tick_fire_requests() {
             let event = weapons.fire_enemy_torpedo(request.pose());
-            if matches!(event, WeaponsEvent::TorpedoRefused { .. } | WeaponsEvent::NoEvent) {
+            if matches!(
+                event,
+                WeaponsEvent::TorpedoRefused { .. } | WeaponsEvent::NoEvent
+            ) {
                 self.report_fire_refused(request.source());
             }
             events.push(event);

@@ -11,12 +11,12 @@ use bevy::log::error;
 use bevy::prelude::*;
 use bevy_rapier3d::prelude::RigidBody;
 
-pub use crate::scenario::LayerStrength;
-pub use crate::scenario::LayerStrength as ThermoclineStrength;
 use crate::scenario::{AreaDefinition, Current, DefinitionFault, Polynya, Thermocline};
 use crate::terrain::heightfield::Heightfield;
-use crate::terrain::{seabed_collider, Seabed};
-use crate::units::{AreaId, Depth, HorizontalPosition};
+use crate::terrain::{Seabed, seabed_collider};
+pub use crate::units::LayerStrength;
+pub use crate::units::LayerStrength as ThermoclineStrength;
+use crate::units::{AreaId, Containment, Depth, HorizontalPosition};
 
 /// 準備が中止された理由（SE-11）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +53,11 @@ impl OceanEnvironment {
     /// IF-03-04。氷盤が無い海域、またはポリニアの中（境界の上を含む）は「なし」。
     pub fn ice_underside(&self, position: HorizontalPosition) -> Option<Depth> {
         let underside: Depth = self.ice_underside?;
-        if self.polynyas.iter().any(|p| p.contains_inclusive(position)) {
+        if self
+            .polynyas
+            .iter()
+            .any(|p| p.contains_inclusive(position) == Containment::Inside)
+        {
             None
         } else {
             Some(underside)
@@ -80,7 +84,12 @@ pub fn prepare(world: &mut World, definition: &AreaDefinition) -> Result<(), Pre
         return Err(PrepareFault::InvalidDefinition(fault));
     }
     let grid: Heightfield = Heightfield::generate(&definition.terrain());
-    world.spawn((Seabed, RigidBody::Fixed, seabed_collider(&grid), Transform::IDENTITY));
+    world.spawn((
+        Seabed,
+        RigidBody::Fixed,
+        seabed_collider(&grid),
+        Transform::IDENTITY,
+    ));
     world.insert_resource(OceanEnvironment {
         area_id: definition.id().clone(),
         grid,
@@ -95,7 +104,10 @@ pub fn prepare(world: &mut World, definition: &AreaDefinition) -> Result<(), Pre
 /// IF-03-02 片付け。海洋環境が無くても何もしない。
 pub fn teardown(world: &mut World) {
     world.remove_resource::<OceanEnvironment>();
-    let seabeds: Vec<Entity> = world.query_filtered::<Entity, With<Seabed>>().iter(world).collect();
+    let seabeds: Vec<Entity> = world
+        .query_filtered::<Entity, With<Seabed>>()
+        .iter(world)
+        .collect();
     for entity in seabeds {
         world.despawn(entity);
     }

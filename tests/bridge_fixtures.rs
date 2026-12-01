@@ -56,14 +56,17 @@ const NOTIFICATIONS: [(&str, &str); 11] = [
 const MAX_COMMAND_BYTES: u64 = 1024; // 2.2
 
 fn fixtures_dir(sub: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bridge").join(sub)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/bridge")
+        .join(sub)
 }
 
 // 1 ディレクトリの JSON ファイルを全部読む（ファイル名, 中身の Value, バイト数）
 fn load_all(sub: &str) -> Vec<(String, Value, u64)> {
     let dir = fixtures_dir(sub);
     let mut out = Vec::new();
-    for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{} が読めない: {e}", dir.display())) {
+    for entry in fs::read_dir(&dir).unwrap_or_else(|e| panic!("{} が読めない: {e}", dir.display()))
+    {
         let path = entry.unwrap().path();
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
@@ -83,7 +86,11 @@ fn load_all(sub: &str) -> Vec<(String, Value, u64)> {
 fn id_of(name: &str, prefix: &str) -> Option<String> {
     let rest = name.strip_prefix(prefix)?;
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.len() == 2 { Some(digits) } else { None }
+    if digits.len() == 2 {
+        Some(digits)
+    } else {
+        None
+    }
 }
 
 // 2.3 / 2.5: CMD-01〜17 のそれぞれに、正常例が 1 件以上ある（番号の無い拒否例は別）
@@ -102,7 +109,9 @@ fn every_command_has_a_normal_example() {
 #[test]
 fn command_example_kind_matches_its_id() {
     for (name, value, _) in load_all("commands") {
-        let Some(id) = id_of(&name, "cmd-") else { continue };
+        let Some(id) = id_of(&name, "cmd-") else {
+            continue;
+        };
         if name.contains("rejected") {
             continue;
         }
@@ -128,7 +137,10 @@ fn command_example_kinds_are_within_the_documented_set() {
             continue;
         }
         let kind = value["kind"].as_str().unwrap_or_default();
-        assert!(known.contains(&kind), "{name} の kind {kind:?} は一覧に無い");
+        assert!(
+            known.contains(&kind),
+            "{name} の kind {kind:?} は一覧に無い"
+        );
     }
 }
 
@@ -139,8 +151,14 @@ fn adjust_enumerations_match_spec() {
         if name.contains("rejected") || value["kind"] != "adjust" {
             continue;
         }
-        assert!(matches!(value["item"].as_str(), Some("heading" | "depth" | "speed")), "{name}");
-        assert!(matches!(value["direction"].as_str(), Some("increase" | "decrease")), "{name}");
+        assert!(
+            matches!(value["item"].as_str(), Some("heading" | "depth" | "speed")),
+            "{name}"
+        );
+        assert!(
+            matches!(value["direction"].as_str(), Some("increase" | "decrease")),
+            "{name}"
+        );
     }
 }
 
@@ -151,7 +169,10 @@ fn pause_trigger_values_match_spec() {
         if name.contains("rejected") || value["kind"] != "pause" {
             continue;
         }
-        assert!(matches!(value["trigger"].as_str(), Some("requested" | "tab_hidden")), "{name}");
+        assert!(
+            matches!(value["trigger"].as_str(), Some("requested" | "tab_hidden")),
+            "{name}"
+        );
     }
 }
 
@@ -166,7 +187,10 @@ fn input_fault_values_match_spec() {
         assert!(matches!(fault, "all_blank" | "not_numeric"), "{name}");
         if let Some(items) = value.get("items").and_then(Value::as_array) {
             for item in items {
-                assert!(matches!(item.as_str(), Some("heading" | "depth" | "speed")), "{name}");
+                assert!(
+                    matches!(item.as_str(), Some("heading" | "depth" | "speed")),
+                    "{name}"
+                );
             }
         }
     }
@@ -211,7 +235,9 @@ fn keys_are_lower_camel_case() {
 #[test]
 fn notification_example_type_matches_its_id() {
     for (name, value, _) in load_all("notifications") {
-        let Some(id) = id_of(&name, "ntf-") else { continue };
+        let Some(id) = id_of(&name, "ntf-") else {
+            continue;
+        };
         let expected = NOTIFICATIONS.iter().find(|(i, _)| *i == id).unwrap().1;
         assert_eq!(value["type"], Value::String(expected.into()), "{name}");
     }
@@ -222,7 +248,9 @@ fn notification_example_type_matches_its_id() {
 fn every_notification_has_an_example() {
     let files = load_all("notifications");
     for (id, ty) in NOTIFICATIONS {
-        let found = files.iter().any(|(name, _, _)| id_of(name, "ntf-") == Some(id.to_string()));
+        let found = files
+            .iter()
+            .any(|(name, _, _)| id_of(name, "ntf-") == Some(id.to_string()));
         assert!(found, "NTF-{id}（{ty}）の例が無い");
     }
 }
@@ -236,8 +264,14 @@ fn ready_example_has_protocol_version_2_and_limits() {
         }
         assert_eq!(value["protocolVersion"], 2, "{name}");
         for item in ["heading", "depth", "speed"] {
-            assert!(value["limits"][item]["min"].is_number(), "{name} limits.{item}.min");
-            assert!(value["limits"][item]["max"].is_number(), "{name} limits.{item}.max");
+            assert!(
+                value["limits"][item]["min"].is_number(),
+                "{name} limits.{item}.min"
+            );
+            assert!(
+                value["limits"][item]["max"].is_number(),
+                "{name} limits.{item}.max"
+            );
         }
     }
 }
@@ -256,7 +290,10 @@ fn ready_goal_shapes_have_documented_fields() {
                     assert!(goal["from"].is_object() && goal["to"].is_object(), "{name}");
                 }
                 Some("encirclement_exit" | "surfacing_point") => {
-                    assert!(goal["center"].is_object() && goal["radiusM"].is_number(), "{name}");
+                    assert!(
+                        goal["center"].is_object() && goal["radiusM"].is_number(),
+                        "{name}"
+                    );
                 }
                 other => panic!("{name}: goal.kind {other:?} は 3 種のどれでもない"),
             }
@@ -276,7 +313,10 @@ fn mission_state_null_has_null_area_id() {
             matches!(state.as_str(), Some("in_progress" | "paused" | "ended")) || state.is_null(),
             "{name}: state {state}"
         );
-        assert!(value.as_object().unwrap().contains_key("areaId"), "{name}: areaId のキーが無い");
+        assert!(
+            value.as_object().unwrap().contains_key("areaId"),
+            "{name}: areaId のキーが無い"
+        );
         if state.is_null() {
             assert!(value["areaId"].is_null(), "{name}");
         }
@@ -287,8 +327,14 @@ fn mission_state_null_has_null_area_id() {
 #[test]
 fn mission_state_trigger_values_match_spec() {
     const TRIGGERS: [&str; 8] = [
-        "sortie", "retry", "pause_requested", "pause_tab_hidden", "resume",
-        "achieved", "ship_lost", "return_to_selection",
+        "sortie",
+        "retry",
+        "pause_requested",
+        "pause_tab_hidden",
+        "resume",
+        "achieved",
+        "ship_lost",
+        "return_to_selection",
     ];
     for (name, value, _) in load_all("notifications") {
         if id_of(&name, "ntf-") != Some("07".into()) {
@@ -313,8 +359,13 @@ fn standby_is_never_used_as_state() {
 #[test]
 fn mission_result_fields_follow_rules() {
     const ORDER: [&str; 7] = [
-        "silent_running", "thermocline", "baffle", "acoustic_camouflage",
-        "decoy", "backside_illumination", "uqc_broadcast",
+        "silent_running",
+        "thermocline",
+        "baffle",
+        "acoustic_camouflage",
+        "decoy",
+        "backside_illumination",
+        "uqc_broadcast",
     ];
     for (name, value, _) in load_all("notifications") {
         if id_of(&name, "ntf-") != Some("08".into()) {
@@ -326,13 +377,24 @@ fn mission_result_fields_follow_rules() {
             .unwrap_or_default();
         let positions: Vec<usize> = tactics
             .iter()
-            .map(|t| ORDER.iter().position(|o| o == t).unwrap_or_else(|| panic!("{name}: {t} は 7 種に無い")))
+            .map(|t| {
+                ORDER
+                    .iter()
+                    .position(|o| o == t)
+                    .unwrap_or_else(|| panic!("{name}: {t} は 7 種に無い"))
+            })
             .collect();
-        assert!(positions.windows(2).all(|w| w[0] < w[1]), "{name}: 重複または順序違い");
+        assert!(
+            positions.windows(2).all(|w| w[0] < w[1]),
+            "{name}: 重複または順序違い"
+        );
         match value["outcome"].as_str() {
             Some("success") => assert!(value["failureCause"].is_null(), "{name}"),
             Some("failure") => assert!(
-                matches!(value["failureCause"].as_str(), Some("enemy_torpedo" | "enemy_collision" | "seabed_collision")),
+                matches!(
+                    value["failureCause"].as_str(),
+                    Some("enemy_torpedo" | "enemy_collision" | "seabed_collision")
+                ),
                 "{name}"
             ),
             other => panic!("{name}: outcome {other:?}"),
@@ -352,7 +414,10 @@ fn tactical_example_has_stocks_and_contact_keys() {
         }
         for c in value["contacts"].as_array().cloned().unwrap_or_default() {
             for key in ["id", "bearing", "classification", "estimate", "designated"] {
-                assert!(c.as_object().unwrap().contains_key(key), "{name}: contacts に {key} が無い");
+                assert!(
+                    c.as_object().unwrap().contains_key(key),
+                    "{name}: contacts に {key} が無い"
+                );
             }
         }
     }
@@ -364,11 +429,17 @@ fn weapon_and_broadcast_enumerations_match_spec() {
     for (name, value, _) in load_all("notifications") {
         match id_of(&name, "ntf-").as_deref() {
             Some("10") => assert!(
-                matches!(value["event"].as_str(), Some("torpedo_launched" | "decoy_deployed" | "torpedo_hit" | "own_ship_hit")),
+                matches!(
+                    value["event"].as_str(),
+                    Some("torpedo_launched" | "decoy_deployed" | "torpedo_hit" | "own_ship_hit")
+                ),
                 "{name}"
             ),
             Some("11") => assert!(
-                matches!(value["state"].as_str(), Some("started" | "ended" | "morale_collapse_started")),
+                matches!(
+                    value["state"].as_str(),
+                    Some("started" | "ended" | "morale_collapse_started")
+                ),
                 "{name}"
             ),
             _ => {}
@@ -383,9 +454,81 @@ fn crew_example_role_and_text_length() {
         if id_of(&name, "ntf-") != Some("04".into()) {
             continue;
         }
-        assert!(matches!(value["role"].as_str(), Some("helm" | "sonar" | "weapons" | "xo")), "{name}");
+        assert!(
+            matches!(
+                value["role"].as_str(),
+                Some("helm" | "sonar" | "weapons" | "xo")
+            ),
+            "{name}"
+        );
         let text = value["text"].as_str().unwrap_or_default();
-        assert!((1..=120).contains(&text.chars().count()), "{name}: 本文の長さ");
+        assert!(
+            (1..=120).contains(&text.chars().count()),
+            "{name}: 本文の長さ"
+        );
+    }
+}
+
+// 3.4 調整報告の 5 種（AC-017 AC-084 AC-027）: それぞれに契約例があり、役職は heading/depth/speed_adjusted と
+// depth_limited が操舵（helm）、speed_capped が副長（xo）。本文は 3.4 の文言と一致する
+#[test]
+fn adjustment_report_kinds_have_examples_with_role_and_text() {
+    let table: [(&str, &str, &str); 5] = [
+        (
+            "heading_adjusted",
+            "helm",
+            "面舵、針路 010 ヨーソロー。範囲外のため折り返しました",
+        ),
+        (
+            "depth_adjusted",
+            "helm",
+            "範囲外のため、深度 600 に調整して受け付けました",
+        ),
+        (
+            "speed_adjusted",
+            "helm",
+            "範囲外のため、速力 30 ノットに調整して受け付けました",
+        ),
+        (
+            "depth_limited",
+            "helm",
+            "深度 500 には達せません。深度 120 に留めます",
+        ),
+        (
+            "speed_capped",
+            "xo",
+            "静粛航行中のため、速力は 5 ノットに制限します",
+        ),
+    ];
+    let files = load_all("notifications");
+    for (kind, role, text) in table {
+        let hit = files
+            .iter()
+            .find(|(_, v, _)| v["type"] == "crew" && v["kind"] == kind);
+        let (name, value, _) = hit.unwrap_or_else(|| panic!("kind {kind} の契約例が無い"));
+        assert_eq!(value["role"], role, "{name}");
+        assert_eq!(value["text"], text, "{name}");
+    }
+}
+
+// 3.4: 調整した下令は ack_* を出さない。調整報告の本文は「範囲外のため」を含み、通常の復唱（ack_*）は含まない
+#[test]
+fn adjusted_examples_say_out_of_range_and_ack_examples_do_not() {
+    for (name, value, _) in load_all("notifications") {
+        if value["type"] != "crew" {
+            continue;
+        }
+        let kind = value["kind"].as_str().unwrap_or_default();
+        let text = value["text"].as_str().unwrap_or_default();
+        if matches!(
+            kind,
+            "heading_adjusted" | "depth_adjusted" | "speed_adjusted"
+        ) {
+            assert!(text.contains("範囲外のため"), "{name}");
+        }
+        if kind.starts_with("ack_") {
+            assert!(!text.contains("範囲外のため"), "{name}");
+        }
     }
 }
 
@@ -397,7 +540,10 @@ fn telemetry_position_is_east_north_pair() {
             continue;
         }
         let pos = &value["position"];
-        assert!(pos["eastM"].is_number() && pos["northM"].is_number(), "{name}");
+        assert!(
+            pos["eastM"].is_number() && pos["northM"].is_number(),
+            "{name}"
+        );
     }
 }
 
@@ -408,7 +554,15 @@ fn fixtures_do_not_live_under_docs() {
     assert!(fixtures_dir("commands").is_dir() && fixtures_dir("notifications").is_dir());
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
     let stray: Vec<_> = fs::read_dir(&docs)
-        .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains("bridge") && p.extension().is_some_and(|x| x == "json")).collect())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.to_string_lossy().contains("bridge")
+                        && p.extension().is_some_and(|x| x == "json")
+                })
+                .collect()
+        })
         .unwrap_or_default();
     assert!(stray.is_empty(), "docs/ に契約例 JSON がある: {stray:?}");
 }

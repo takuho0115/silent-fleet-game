@@ -5,26 +5,47 @@
 
 use bevy::prelude::*;
 
-use crate::bridge::commands::{accepts, interpret, Availability, Command, CommandRejectReason, InputFault, RawCommand};
+use crate::bridge::commands::{
+    Availability, Command, CommandRejectReason, InputFault, RawCommand, accepts, interpret,
+};
 use crate::bridge::publisher::Publisher;
 use crate::mission::{CoreParts, Emitted, Mission, MissionRequest};
 use crate::ocean::OceanEnvironment;
 use crate::sonar::request_ping;
 use crate::submarine::control::{OrderRanges, StepDirection, TargetItem};
-use crate::submarine::{run_orders, sample_ocean, OwnShipEvent, OwnShipOrder, SeaSample};
-use crate::units::{Distance, HorizontalPosition, TargetId, VesselId};
+use crate::submarine::{OwnShipEvent, OwnShipOrder, SeaSample, run_orders, sample_ocean};
+use crate::units::{Acceptance, Count, Distance, HorizontalPosition, TargetId, VesselId};
 use crate::uqc::{MusicAvailability, UqcEvent};
 use crate::weapons::WeaponsEvent;
 
 /// 渡す先ごとに、要求として渡した件数。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ForwardTally {
-    pub own_ship: usize,    // primitive-ok: 件数
-    pub silent: usize,      // primitive-ok: 件数
-    pub sonar: usize,       // primitive-ok: 件数
-    pub weapons: usize,     // primitive-ok: 件数
-    pub uqc: usize,         // primitive-ok: 件数
-    pub mission: usize,     // primitive-ok: 件数
+    pub own_ship: Count,
+    pub silent: Count,
+    pub sonar: Count,
+    pub weapons: Count,
+    pub uqc: Count,
+    pub mission: Count,
+}
+
+impl Default for ForwardTally {
+    fn default() -> ForwardTally {
+        let none: Count = Count::of_len(0);
+        ForwardTally {
+            own_ship: none,
+            silent: none,
+            sonar: none,
+            weapons: none,
+            uqc: none,
+            mission: none,
+        }
+    }
+}
+
+/// 件数を 1 つ増やす。
+fn bump(count: &mut Count) {
+    *count = count.increment();
 }
 
 /// 呼ぶ側が用意する、下令を渡すときの前提。
@@ -81,8 +102,13 @@ pub fn dispatch(
                 continue;
             }
         };
-        if !accepts(command.group(), mission.state()) {
-            reject(CommandRejectReason::MissionStateMismatch, mission, publisher, &mut out);
+        if accepts(command.group(), mission.state()) == Acceptance::Refused {
+            reject(
+                CommandRejectReason::MissionStateMismatch,
+                mission,
+                publisher,
+                &mut out,
+            );
             continue;
         }
         forward(command, world, mission, parts, publisher, context, &mut out);
@@ -90,7 +116,12 @@ pub fn dispatch(
     out
 }
 
-fn reject(reason: CommandRejectReason, mission: &Mission, publisher: &mut Publisher, out: &mut Dispatched) {
+fn reject(
+    reason: CommandRejectReason,
+    mission: &Mission,
+    publisher: &mut Publisher,
+    out: &mut Dispatched,
+) {
     publisher.on_command_rejected(&reason, mission.elapsed());
     out.rejections.push(reason);
 }
@@ -105,7 +136,7 @@ fn forward(
     out: &mut Dispatched,
 ) {
     if let Some(request) = mission_request(&command) {
-        out.tally.mission += 1;
+        bump(&mut out.tally.mission);
         let emitted: Emitted = mission.apply_requests(world, parts, vec![request]);
         // C-11 の拒否（DE-12、DE-13）は無線ログにも通知にも出さない（2.4）。
         publisher.on_mission(&emitted);
@@ -114,18 +145,27 @@ fn forward(
     }
     let elapsed = mission.elapsed();
     let order: Option<OwnShipOrder> = match command {
-        Command::Heading(raw) => Some(OwnShipOrder::Heading(OrderRanges::heading(raw))),
-        Command::Depth(raw) => Some(OwnShipOrder::Depth(OrderRanges::depth(raw))),
-        Command::Speed(raw) => Some(OwnShipOrder::Speed(OrderRanges::speed(raw))),
+        Command::Heading(raw) => {
+            let (value, adjustment) = OrderRanges::heading(raw);
+            Some(OwnShipOrder::Heading(value, adjustment))
+        }
+        Command::Depth(raw) => {
+            let (value, adjustment) = OrderRanges::depth(raw);
+            Some(OwnShipOrder::Depth(value, adjustment))
+        }
+        Command::Speed(raw) => {
+            let (value, adjustment) = OrderRanges::speed(raw);
+            Some(OwnShipOrder::Speed(value, adjustment))
+        }
         Command::Adjust { item, direction } => Some(step(item.target_item(), direction)),
         Command::Silent(switch) => {
-            out.tally.silent += 1;
+            bump(&mut out.tally.silent);
             Some(OwnShipOrder::Silent(switch))
         }
         _ => None,
     };
     if let Some(order) = order {
-        out.tally.own_ship += 1;
+        bump(&mut out.tally.own_ship);
         let events: Vec<OwnShipEvent> = run_orders(world, vec![order], context.sea);
         publisher.on_own_ship(&events, elapsed);
         out.own_ship.extend(events);
@@ -133,32 +173,32 @@ fn forward(
     }
     match command {
         Command::Ping => {
-            out.tally.sonar += 1;
+            bump(&mut out.tally.sonar);
             request_ping(world);
         }
         Command::DesignateTarget(target) => {
-            out.tally.weapons += 1;
+            bump(&mut out.tally.weapons);
             let event: WeaponsEvent = parts.weapons.designate_target(target, context.detected);
             publish_weapons(event, elapsed, publisher, out);
         }
         Command::FireTorpedo => {
-            out.tally.weapons += 1;
+            bump(&mut out.tally.weapons);
             let event: WeaponsEvent = parts.weapons.fire_torpedo(context.detected);
             publish_weapons(event, elapsed, publisher, out);
         }
         Command::DeployDecoy => {
-            out.tally.weapons += 1;
+            bump(&mut out.tally.weapons);
             let event: WeaponsEvent = parts.weapons.deploy_decoy();
             publish_weapons(event, elapsed, publisher, out);
         }
         Command::StartBroadcast => {
-            out.tally.uqc += 1;
+            bump(&mut out.tally.uqc);
             let event: UqcEvent = parts.uqc.start_broadcast(context.receivers);
             publisher.on_uqc(std::slice::from_ref(&event), elapsed);
             out.uqc.push(event);
         }
         Command::BroadcastAsset(availability) => {
-            out.tally.uqc += 1;
+            bump(&mut out.tally.uqc);
             let music: MusicAvailability = match availability {
                 Availability::Available => MusicAvailability::Available,
                 Availability::Unavailable => MusicAvailability::Unavailable,
@@ -186,7 +226,12 @@ fn forward(
     }
 }
 
-fn publish_weapons(event: WeaponsEvent, elapsed: crate::mission::MissionElapsed, publisher: &mut Publisher, out: &mut Dispatched) {
+fn publish_weapons(
+    event: WeaponsEvent,
+    elapsed: crate::mission::MissionElapsed,
+    publisher: &mut Publisher,
+    out: &mut Dispatched,
+) {
     publisher.on_weapons(std::slice::from_ref(&event), elapsed);
     out.weapons.push(event);
 }
@@ -204,12 +249,20 @@ pub fn dispatch_with_world_sea(
     if world.contains_resource::<OceanEnvironment>() {
         world.resource_scope(|world: &mut World, ocean: Mut<OceanEnvironment>| {
             let sea = |at: HorizontalPosition| sample_ocean(&ocean, at);
-            let context: DispatchContext<'_> = DispatchContext { detected, receivers, sea: &sea };
+            let context: DispatchContext<'_> = DispatchContext {
+                detected,
+                receivers,
+                sea: &sea,
+            };
             dispatch(commands, world, mission, parts, publisher, &context)
         })
     } else {
         let sea = |_: HorizontalPosition| SeaSample::default();
-        let context: DispatchContext<'_> = DispatchContext { detected, receivers, sea: &sea };
+        let context: DispatchContext<'_> = DispatchContext {
+            detected,
+            receivers,
+            sea: &sea,
+        };
         dispatch(commands, world, mission, parts, publisher, &context)
     }
 }

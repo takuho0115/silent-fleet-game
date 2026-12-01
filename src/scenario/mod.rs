@@ -4,44 +4,14 @@
 
 mod data;
 
-use crate::units::{AreaId, Depth, Distance, Finite, Heading, HorizontalPosition, Speed};
+use crate::units::{
+    AreaId, Containment, Depth, Distance, Heading, HorizontalPosition, PlacementName, Speed,
+};
 
-/// 海域の一辺（m）。3 海域とも同じ。
-pub const AREA_SIDE_M: f32 = 4000.0; // primitive-ok: 型定義に 海域の広さ の定数型が無い
+pub use crate::units::{AreaName, LayerStrength, ObjectiveText, TerrainSeed};
 
-/// 海域の名称。空でなく 40 文字以内の決まった文言。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AreaName(&'static str); // primitive-ok: 型定義に 表示用の文言 の型が無い
-
-impl AreaName {
-    pub fn as_str(&self) -> &str { // primitive-ok: 型定義に 表示用の文言 の型が無い
-        self.0
-    }
-}
-
-/// 任務の目的の文言。達成条件と失敗条件の両方を含む決まった文言。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ObjectiveText(&'static str); // primitive-ok: 型定義に 表示用の文言 の型が無い
-
-impl ObjectiveText {
-    pub fn as_str(&self) -> &str { // primitive-ok: 型定義に 表示用の文言 の型が無い
-        self.0
-    }
-}
-
-/// 地形の乱数のシード。海域ごとに固定する。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct TerrainSeed(u32); // primitive-ok: 型定義に 地形のシード の型が無い
-
-impl TerrainSeed {
-    pub const fn new(raw: u32) -> TerrainSeed { // primitive-ok: 型定義に 地形のシード の型が無い
-        TerrainSeed(raw)
-    }
-
-    pub fn get(self) -> u32 { // primitive-ok: 型定義に 地形のシード の型が無い
-        self.0
-    }
-}
+/// 海域の一辺。3 海域とも同じ。
+pub const AREA_SIDE_M: Distance = Distance::from_const(4000.0);
 
 /// 地形の形の種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,20 +31,6 @@ pub struct TerrainSpec {
     pub shape: TerrainShape,
     pub shallowest: Depth,
     pub deepest: Depth,
-}
-
-/// サーモクラインの強さ。0 以上 1 以下。意味づけ（探知距離の縮み方）は C-04 が決める。
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
-pub struct LayerStrength(f32); // primitive-ok: 型定義に 層の強さ の型が無い
-
-impl LayerStrength {
-    pub fn new(raw: Finite) -> Option<LayerStrength> {
-        if (0.0..=1.0).contains(&raw.get()) { Some(LayerStrength(raw.get())) } else { None }
-    }
-
-    pub fn get(self) -> f32 { // primitive-ok: 型定義に 層の強さ の型が無い
-        self.0
-    }
 }
 
 /// サーモクライン（E-13）。海域で一様。
@@ -108,7 +64,11 @@ pub struct Current {
 impl Current {
     /// 速さが負の海流は作れない。
     pub fn new(heading: Heading, speed: Speed) -> Option<Current> {
-        if speed.get() >= 0.0 { Some(Current { heading, speed }) } else { None }
+        if speed.get() >= 0.0 {
+            Some(Current { heading, speed })
+        } else {
+            None
+        }
     }
 
     pub fn heading(self) -> Heading {
@@ -157,10 +117,15 @@ impl Circle {
     }
 
     /// 境界の上も含める（ポリニアの境界の上は「氷盤なし」とするため）。
-    pub fn contains_inclusive(self, point: HorizontalPosition) -> bool { // primitive-ok: 型定義に 真偽の判定結果 の型が無い
-        let de: f32 = point.east().get() - self.center.east().get(); // primitive-ok: 距離の計算の途中値
-        let dn: f32 = point.north().get() - self.center.north().get(); // primitive-ok: 距離の計算の途中値
-        de * de + dn * dn <= self.radius.get() * self.radius.get()
+    pub fn contains_inclusive(self, point: HorizontalPosition) -> Containment {
+        let de = point.east().get() - self.center.east().get();
+        let dn = point.north().get() - self.center.north().get();
+        let r = self.radius.get();
+        if de * de + dn * dn <= r * r {
+            Containment::Inside
+        } else {
+            Containment::Outside
+        }
     }
 }
 
@@ -191,7 +156,10 @@ impl Route {
     }
 
     pub fn stationary() -> Route {
-        Route { points: Vec::new(), mode: RouteMode::Stationary }
+        Route {
+            points: Vec::new(),
+            mode: RouteMode::Stationary,
+        }
     }
 
     pub fn points(&self) -> &[HorizontalPosition] {
@@ -213,32 +181,10 @@ pub enum EntityKind {
     Iceberg,
 }
 
-impl EntityKind {
-    pub fn is_civilian_vessel(self) -> bool { // primitive-ok: 型定義に 真偽の判定結果 の型が無い
-        self == EntityKind::CivilianTanker
-    }
-
-    pub fn is_surface_ship(self) -> bool { // primitive-ok: 型定義に 真偽の判定結果 の型が無い
-        self == EntityKind::EnemySurfaceShip
-    }
-
-    pub fn is_helicopter(self) -> bool { // primitive-ok: 型定義に 真偽の判定結果 の型が無い
-        self == EntityKind::EnemyHelicopter
-    }
-
-    pub fn is_submarine(self) -> bool { // primitive-ok: 型定義に 真偽の判定結果 の型が無い
-        self == EntityKind::EnemySubmarine
-    }
-
-    pub fn is_iceberg(self) -> bool { // primitive-ok: 型定義に 真偽の判定結果 の型が無い
-        self == EntityKind::Iceberg
-    }
-}
-
 /// 配置定義（E-17）。開始位置と経路は定義にだけ持つ。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entity {
-    name: &'static str, // primitive-ok: 型定義に 配置の名前 の型が無い
+    name: PlacementName,
     kind: EntityKind,
     start: HorizontalPosition,
     depth: Option<Depth>,
@@ -248,19 +194,25 @@ pub struct Entity {
 impl Entity {
     /// 深度を持てるのは敵原潜だけ。それ以外に深度を渡すと `None`。
     pub fn new(
-        name: &'static str, // primitive-ok: 型定義に 配置の名前 の型が無い
+        name: PlacementName,
         kind: EntityKind,
         start: HorizontalPosition,
         depth: Option<Depth>,
         route: Route,
     ) -> Option<Entity> {
-        if kind.is_submarine() != depth.is_some() {
+        if (kind == EntityKind::EnemySubmarine) != depth.is_some() {
             return None;
         }
-        Some(Entity { name, kind, start, depth, route })
+        Some(Entity {
+            name,
+            kind,
+            start,
+            depth,
+            route,
+        })
     }
 
-    pub fn name(&self) -> &str { // primitive-ok: 型定義に 配置の名前 の型が無い
+    pub fn name(&self) -> PlacementName {
         self.name
     }
 
@@ -293,7 +245,10 @@ pub enum FigureKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Figure {
     /// 南から北へ越える線分。
-    BreakthroughLine { from: HorizontalPosition, to: HorizontalPosition },
+    BreakthroughLine {
+        from: HorizontalPosition,
+        to: HorizontalPosition,
+    },
     /// 外へ出たときに達成する円。
     EncirclementArea(Circle),
     /// 中に着いたときに達成する円。
@@ -352,8 +307,18 @@ pub struct OwnStart {
 }
 
 impl OwnStart {
-    pub fn new(position: HorizontalPosition, heading: Heading, depth: Depth, speed: Speed) -> OwnStart {
-        OwnStart { position, heading, depth, speed }
+    pub fn new(
+        position: HorizontalPosition,
+        heading: Heading,
+        depth: Depth,
+        speed: Speed,
+    ) -> OwnStart {
+        OwnStart {
+            position,
+            heading,
+            depth,
+            speed,
+        }
     }
 
     pub fn position(self) -> HorizontalPosition {
@@ -386,12 +351,12 @@ impl AreaSummary {
         &self.id
     }
 
-    pub fn name(&self) -> &str { // primitive-ok: 型定義に 表示用の文言 の型が無い
-        self.name.as_str()
+    pub fn name(&self) -> AreaName {
+        self.name
     }
 
-    pub fn objective(&self) -> &str { // primitive-ok: 型定義に 表示用の文言 の型が無い
-        self.objective.as_str()
+    pub fn objective(&self) -> ObjectiveText {
+        self.objective
     }
 }
 
@@ -456,15 +421,19 @@ impl AreaDefinition {
     }
 
     pub fn summary(&self) -> AreaSummary {
-        AreaSummary { id: self.id.clone(), name: self.name, objective: self.objective }
+        AreaSummary {
+            id: self.id.clone(),
+            name: self.name,
+            objective: self.objective,
+        }
     }
 
     pub fn terrain(&self) -> TerrainSpec {
         self.terrain
     }
 
-    pub fn seed(&self) -> u32 { // primitive-ok: 型定義に 地形のシード の型が無い（試験が u32 を比べる）
-        self.terrain.seed.get()
+    pub fn seed(&self) -> TerrainSeed {
+        self.terrain.seed
     }
 
     pub fn shallowest(&self) -> Depth {
@@ -499,14 +468,14 @@ impl AreaDefinition {
         self.entities.clone()
     }
 
-    pub fn find_entity(&self, name: &str) -> Option<&Entity> { // primitive-ok: 型定義に 配置の名前 の型が無い
-        self.entities.iter().find(|e| e.name() == name)
+    pub fn find_entity(&self, name: &PlacementName) -> Option<&Entity> {
+        self.entities.iter().find(|e| e.name() == *name)
     }
 
     /// 試験用。名前が無ければパニックする（本番の経路は `find_entity`）。
     #[cfg(feature = "test-support")]
-    pub fn entity(&self, name: &str) -> Entity { // primitive-ok: 型定義に 配置の名前 の型が無い
-        self.find_entity(name).cloned().expect("known entity name")
+    pub fn entity(&self, name: PlacementName) -> Entity {
+        self.find_entity(&name).cloned().expect("known entity name")
     }
 
     pub fn achievement_figure(&self) -> Figure {
@@ -542,8 +511,9 @@ impl AreaDefinition {
         if self.terrain.shallowest >= self.terrain.deepest {
             return Err(DefinitionFault::DepthRangeInverted);
         }
-        let half: f32 = AREA_SIDE_M / 2.0; // primitive-ok: 範囲の計算の途中値
-        let inside = |p: &HorizontalPosition| p.east().get().abs() <= half && p.north().get().abs() <= half;
+        let half = AREA_SIDE_M.get() / 2.0;
+        let inside =
+            |p: &HorizontalPosition| p.east().get().abs() <= half && p.north().get().abs() <= half;
         if !self.all_positions().iter().all(inside) {
             return Err(DefinitionFault::PositionOutOfArea);
         }
@@ -564,7 +534,10 @@ impl AreaDefinition {
 
 /// 海域の一覧。順序は固定（東京湾、沖縄沖、北極海）。
 pub fn list() -> Vec<AreaSummary> {
-    data::definitions().iter().map(AreaDefinition::summary).collect()
+    data::definitions()
+        .iter()
+        .map(AreaDefinition::summary)
+        .collect()
 }
 
 /// 海域 ID から定義を引く。ID の完全一致だけで探す。

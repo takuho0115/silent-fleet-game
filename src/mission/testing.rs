@@ -1,16 +1,18 @@
 //! C-10・C-11 の試験用ハーネス（feature `test-support`）。`tests/mission.rs` が要求する名前。
 //! Bevy の World に任務を置き、1 フレームを F1〜F5 の順で進める。F3（シミュレーション）は呼ばず、
-//! 試験が出来事を直接差し込む。値は試験が f64 で渡す。
+//! 試験が出来事を直接差し込む。値は試験が型で渡す（海域の ID・時間・位置・深度など）。
 
 use bevy::prelude::*;
 
-use super::judge::Goal;
+use super::judge::{Goal, SURFACING_DEPTH_LIMIT};
 use super::parts::{CoreParts, MissionParts, PartKind, PrepareOutcome};
 use super::{
-    DevLog, Emitted, Mission, MissionElapsed, MissionEvent, MissionOutcome, MissionRejectReason, MissionRequest,
-    MissionResult, MissionState, MissionStateChanged, PauseTrigger, TransitionCause,
+    DevLog, DevLogCode, Emitted, Mission, MissionElapsed, MissionEvent, MissionOutcome,
+    MissionRejectReason, MissionRequest, MissionResult, MissionState, MissionStateChanged,
+    PauseTrigger, TransitionCause,
 };
 use crate::acoustics::DetectionEvent;
+use crate::bridge::{CrewReport, Notification};
 use crate::scenario::{self, Circle};
 use crate::situation::{
     EnemyShip, FrameFacts, LevelChanged, SituationEvent, SituationLevel, TacticKind, TacticSet,
@@ -20,60 +22,38 @@ use crate::submarine::control::{ContactSpeed, CrossingDirection, NavigationMode}
 use crate::submarine::{OwnShip, OwnShipEvent, OwnShipState};
 use crate::terrain::Seabed;
 use crate::units::{
-    AreaId, Bearing, Depth, Distance, Finite, FrameDeltaSeconds, HorizontalPosition, TargetId, TorpedoId, VesselId,
+    AreaId, Bearing, ContactPartner, Count, DecoyStock, Depth, Distance, FrameDeltaSeconds,
+    HorizontalPosition, IceCover, LOADOUT, Party, Seconds, ShipLoss, TargetId, TorpedoId, VesselId,
+    WireName,
 };
 use crate::uqc::{MusicAvailability, UqcEvent};
 use crate::weapons::{HitEntity, LaunchPose, TorpedoSide, WeaponsEvent};
 
-const ICE_UNDERSIDE_M: f32 = 20.0; // primitive-ok: 試験用の値
-const FAR_M: f32 = 100_000.0; // primitive-ok: 試験用の値
-
-fn fin(raw: f64) -> Finite { // primitive-ok: 試験用の値
-    Finite::new(raw as f32).unwrap_or_else(|_| Finite::new(0.0).unwrap_or_else(|_| unreachable!("0 は有限")))
+/// 「area!("tokyo-sagami")」の形で、試験の海域の ID を作る（形式が正しいものだけを書く）。
+macro_rules! area {
+    ($name:literal) => {
+        AreaId::parse($name).unwrap_or_else(|_| unreachable!("試験の海域の ID は形式が正しい"))
+    };
 }
 
-fn at(east: f64, north: f64) -> HorizontalPosition { // primitive-ok: 試験用の値
-    HorizontalPosition::new(fin(east), fin(north))
-}
-
-fn depth_of(metres: f64) -> Depth { // primitive-ok: 試験用の値
-    Depth::new(fin(metres.max(0.0))).unwrap_or_else(|_| unreachable!("0 以上に丸めた"))
-}
-
-fn delta_of(secs: f64) -> FrameDeltaSeconds { // primitive-ok: 試験用の値
-    let clamped: f64 = secs.clamp(0.0, 1.0); // primitive-ok: 試験用の値
-    FrameDeltaSeconds::new(fin(clamped)).unwrap_or_else(|_| unreachable!("0〜1 に丸めた"))
-}
-
-fn part_named(name: &str) -> Option<PartKind> { // primitive-ok: 試験用の値
-    match name {
-        "ocean" => Some(PartKind::Ocean),
-        "acoustics" => Some(PartKind::Acoustics),
-        "ownship" | "own_ship" => Some(PartKind::OwnShip),
-        "sonar" => Some(PartKind::Sonar),
-        "weapons" => Some(PartKind::Weapons),
-        "uqc" => Some(PartKind::Uqc),
-        "vessels" => Some(PartKind::Vessels),
-        _ => None,
-    }
-}
+const ICE_UNDERSIDE: Depth = Depth::from_const(20.0);
 
 /// 準備と片付けの呼び出しを数え、指定した部品の海域定義を引けない状況を作る。
 struct CountingParts {
     inner: CoreParts,
-    prepare_calls: usize, // primitive-ok: 試験用の値
-    cleanup_calls: usize, // primitive-ok: 試験用の値
+    prepare_calls: Count,
+    cleanup_calls: Count,
     missing: Option<PartKind>,
 }
 
 impl MissionParts for CountingParts {
     fn cleanup_part(&mut self, world: &mut World, part: PartKind) {
-        self.cleanup_calls += 1;
+        self.cleanup_calls = self.cleanup_calls.increment();
         self.inner.cleanup_part(world, part);
     }
 
     fn prepare_part(&mut self, world: &mut World, part: PartKind, area: &AreaId) -> PrepareOutcome {
-        self.prepare_calls += 1;
+        self.prepare_calls = self.prepare_calls.increment();
         if self.missing == Some(part) {
             return PrepareOutcome::Skipped;
         }
@@ -92,7 +72,7 @@ struct PendingFacts {
 }
 
 impl PendingFacts {
-    fn view(&self, torpedoes_in_flight: usize) -> FrameFacts<'_> { // primitive-ok: 試験用の値
+    fn view(&self, torpedoes_in_flight: Count) -> FrameFacts<'_> {
         FrameFacts {
             detections: &self.detections,
             own_ship: &self.own_ship,
@@ -103,14 +83,26 @@ impl PendingFacts {
         }
     }
 
-    fn has_loss(&self, world: &World) -> bool { // primitive-ok: 真偽の判定結果
-        self.weapons.iter().any(|e| matches!(e, WeaponsEvent::Hit { hit: HitEntity::OwnShip, .. }))
-            || self.own_ship.iter().any(|e| match e {
-                OwnShipEvent::Contacted { other, .. } => {
-                    world.get::<Seabed>(*other).is_some() || world.get::<EnemyShip>(*other).is_some()
+    fn has_loss(&self, world: &World) -> ShipLoss {
+        let lost = self.weapons.iter().any(|e| {
+            matches!(
+                e,
+                WeaponsEvent::Hit {
+                    hit: HitEntity::OwnShip,
+                    ..
                 }
-                _ => false,
-            })
+            )
+        }) || self.own_ship.iter().any(|e| match e {
+            OwnShipEvent::Contacted { other, .. } => {
+                world.get::<Seabed>(*other).is_some() || world.get::<EnemyShip>(*other).is_some()
+            }
+            _ => false,
+        });
+        if lost {
+            ShipLoss::Lost
+        } else {
+            ShipLoss::Intact
+        }
     }
 }
 
@@ -130,11 +122,9 @@ pub struct Harness {
     rejections: Vec<MissionRejectReason>,
     level_changes: Vec<LevelChanged>,
     first_uses: Vec<TacticKind>,
-    last_frame_kinds: Vec<&'static str>,
-    frame_had_loss: bool, // primitive-ok: 試験用の値
-    /// `FrameDeltaSeconds` は f32 のため、試験が渡した f64 との差を足して返す。
-    elapsed_correction: f64, // primitive-ok: 試験用の値
-    in_polynya: bool, // primitive-ok: 試験用の値
+    last_frame_kinds: Vec<WireName>,
+    frame_had_loss: ShipLoss,
+    ice_cover: IceCover,
     enemy: Option<Entity>,
     enemy2: Option<Entity>,
 }
@@ -158,16 +148,27 @@ impl Mission {
         out
     }
 
-    fn count_tactics_for_test(&mut self, world: &World, facts: &FrameFacts<'_>) -> Vec<SituationEvent> {
+    fn count_tactics_for_test(
+        &mut self,
+        world: &World,
+        facts: &FrameFacts<'_>,
+    ) -> Vec<SituationEvent> {
         self.situation.count_tactics(world, facts)
     }
 }
 
 impl Harness {
     pub fn new() -> Harness {
-        let mut parts: CountingParts =
-            CountingParts { inner: CoreParts::default(), prepare_calls: 0, cleanup_calls: 0, missing: None };
-        let _ = parts.inner.uqc.set_music_availability(MusicAvailability::Available);
+        let mut parts: CountingParts = CountingParts {
+            inner: CoreParts::default(),
+            prepare_calls: Count::from_const(0),
+            cleanup_calls: Count::from_const(0),
+            missing: None,
+        };
+        let _ = parts
+            .inner
+            .uqc
+            .set_music_availability(MusicAvailability::Available);
         Harness {
             world: World::new(),
             mission: Mission::new(),
@@ -181,9 +182,8 @@ impl Harness {
             level_changes: Vec::new(),
             first_uses: Vec::new(),
             last_frame_kinds: Vec::new(),
-            frame_had_loss: false,
-            elapsed_correction: 0.0,
-            in_polynya: false,
+            frame_had_loss: ShipLoss::Intact,
+            ice_cover: IceCover::UnderIce,
             enemy: None,
             enemy2: None,
         }
@@ -202,7 +202,7 @@ impl Harness {
 
     fn start_running(&mut self, area: AreaId) {
         self.sortie(area);
-        self.frame_with_delta_secs(0.0);
+        self.frame_with_delta_secs(Seconds::from_const(0.0));
     }
 
     /// 任務の状態を直接置く。出来事の記録は空にして返す。
@@ -218,7 +218,10 @@ impl Harness {
             Some(MissionState::Ended { area, outcome }) => {
                 h.start_running(area);
                 let out: Emitted = h.mission.force_end_for_test(outcome);
-                h.frame_had_loss = matches!(outcome, MissionOutcome::Failure { .. });
+                h.frame_had_loss = match outcome {
+                    MissionOutcome::Failure { .. } => ShipLoss::Lost,
+                    MissionOutcome::Success => ShipLoss::Intact,
+                };
                 h.ingest(out);
             }
         }
@@ -226,59 +229,63 @@ impl Harness {
         h
     }
 
-    fn running_at(area: &str) -> Harness { // primitive-ok: 試験用の値
-        Harness::with_state(Some(MissionState::Running { area: area_of(area) }))
+    fn running_at(area: AreaId) -> Harness {
+        Harness::with_state(Some(MissionState::Running { area }))
     }
 
     pub fn running_at_tokyo() -> Harness {
-        Harness::running_at("tokyo-sagami")
+        Harness::running_at(area!("tokyo-sagami"))
     }
 
     /// 突破線は y = 1800、x は −2000〜2000（東京湾・相模トラフの定義と同じ）。
     pub fn running_at_tokyo_with_crossing_line() -> Harness {
-        Harness::running_at("tokyo-sagami")
+        Harness::running_at(area!("tokyo-sagami"))
     }
 
-    pub fn running_at_tokyo_with_decoy_stock(stock: usize) -> Harness { // primitive-ok: 試験用の値
+    pub fn running_at_tokyo_with_decoy_stock(stock: DecoyStock) -> Harness {
         let mut h: Harness = Harness::running_at_tokyo();
-        for _ in 0..4usize.saturating_sub(stock) {
+        for _ in 0..(LOADOUT - stock.get()) {
             let _ = h.parts.inner.weapons.deploy_decoy();
         }
         h
     }
 
-    pub fn running_at_okinawa_with_encirclement(radius_m: f64) -> Harness { // primitive-ok: 試験用の値
-        let mut h: Harness = Harness::running_at("okinawa");
-        if let Ok(radius) = Distance::new(fin(radius_m)) {
-            h.mission.set_goal_for_test(Goal::LeaveCircle(Circle::new(at(0.0, 0.0), radius)));
-        }
+    pub fn running_at_okinawa_with_encirclement(radius: Distance) -> Harness {
+        let mut h: Harness = Harness::running_at(area!("okinawa"));
+        h.mission.set_goal_for_test(Goal::LeaveCircle(Circle::new(
+            HorizontalPosition::from_const(0.0, 0.0),
+            radius,
+        )));
         h
     }
 
     pub fn running_at_okinawa_with_encirclement_default() -> Harness {
-        Harness::running_at("okinawa")
+        Harness::running_at(area!("okinawa"))
     }
 
     /// 浮上位置の半径 500 m、深度の上限 30 m。
     pub fn running_at_arctic_with_surfacing_point() -> Harness {
-        let mut h: Harness = Harness::running_at("arctic-bering");
-        if let Ok(radius) = Distance::new(fin(500.0)) {
-            h.mission.set_goal_for_test(Goal::Surface {
-                area: Circle::new(at(0.0, 0.0), radius),
-                depth_limit: depth_of(30.0),
-            });
-        }
+        let mut h: Harness = Harness::running_at(area!("arctic-bering"));
+        h.mission.set_goal_for_test(Goal::Surface {
+            area: Circle::new(
+                HorizontalPosition::from_const(0.0, 0.0),
+                Distance::from_const(500.0),
+            ),
+            depth_limit: SURFACING_DEPTH_LIMIT,
+        });
         h
     }
 
-    pub fn make_area_definition_missing_for(&mut self, part: &str) { // primitive-ok: 試験用の値
-        self.parts.missing = part_named(part);
+    pub fn make_area_definition_missing_for(&mut self, part: PartKind) {
+        self.parts.missing = Some(part);
     }
 
     // ---- 要求（その場で適用する。出撃・再挑戦のフレームの時計は次の frame で止まる） ---------
 
     fn request_now(&mut self, request: MissionRequest) {
-        let out: Emitted = self.mission.apply_requests(&mut self.world, &mut self.parts, vec![request]);
+        let out: Emitted =
+            self.mission
+                .apply_requests(&mut self.world, &mut self.parts, vec![request]);
         self.ingest(out);
     }
 
@@ -286,8 +293,8 @@ impl Harness {
         self.request_now(MissionRequest::Sortie(area));
     }
 
-    pub fn sortie_raw(&mut self, raw: &str) { // primitive-ok: 試験用の値
-        self.sortie(area_of(raw));
+    pub fn sortie_raw(&mut self, area: AreaId) {
+        self.sortie(area);
     }
 
     pub fn retry(&mut self) {
@@ -321,20 +328,18 @@ impl Harness {
                             self.results.clear();
                             self.lost_results.clear();
                             self.facts = PendingFacts::default();
-                            self.elapsed_correction = 0.0;
                         }
                         TransitionCause::ReturnToSelect => {
                             self.results.clear();
                             self.lost_results.clear();
                             self.facts = PendingFacts::default();
-                            self.elapsed_correction = 0.0;
                         }
                         _ => {}
                     }
                     self.state_events.push(change);
                 }
                 MissionEvent::ResultFixed(result) => {
-                    if self.frame_had_loss {
+                    if self.frame_had_loss == ShipLoss::Lost {
                         self.lost_results.push(result.clone());
                     }
                     self.results.push(result);
@@ -352,30 +357,32 @@ impl Harness {
 
     // ---- 1 フレーム（F1〜F5） --------------------------------------------------------------
 
-    pub fn frame_with_delta_secs(&mut self, secs: f64) { // primitive-ok: 試験用の値
+    pub fn frame_with_delta_secs(&mut self, secs: Seconds) {
         self.last_frame_kinds.clear();
         let queued: Vec<MissionRequest> = std::mem::take(&mut self.queued);
-        let out: Emitted = self.mission.apply_requests(&mut self.world, &mut self.parts, queued);
+        let out: Emitted = self
+            .mission
+            .apply_requests(&mut self.world, &mut self.parts, queued);
         self.ingest(out);
 
-        let before: f64 = self.mission.elapsed().as_secs(); // primitive-ok: 試験用の値
-        let _clock = self.mission.decide_clock(delta_of(secs));
-        let after: f64 = self.mission.elapsed().as_secs(); // primitive-ok: 試験用の値
-        if after > before {
-            self.elapsed_correction += secs.clamp(0.0, 1.0) - (after - before);
-        }
+        let _clock = self.mission.decide_clock(FrameDeltaSeconds::capped(secs));
 
         let facts: PendingFacts = std::mem::take(&mut self.facts);
         self.frame_had_loss = facts.has_loss(&self.world);
-        let torpedoes: usize = self.parts.inner.weapons.flying_torpedoes().len(); // primitive-ok: 試験用の値
+        let torpedoes: Count = Count::of_len(self.parts.inner.weapons.flying_torpedoes().len());
         let ice = self.ice_query();
-        let out: Emitted = self.mission.finish_frame(&mut self.world, &facts.view(torpedoes), Some(&ice));
+        let out: Emitted =
+            self.mission
+                .finish_frame(&mut self.world, &facts.view(torpedoes), Some(&ice));
         self.ingest(out);
     }
 
     fn ice_query(&self) -> impl Fn(HorizontalPosition) -> Option<Depth> + use<> {
-        let in_polynya: bool = self.in_polynya; // primitive-ok: 試験用の値
-        move |_| if in_polynya { None } else { Some(depth_of(f64::from(ICE_UNDERSIDE_M))) }
+        let ice_cover: IceCover = self.ice_cover;
+        move |_| match ice_cover {
+            IceCover::Polynya => None,
+            IceCover::UnderIce => Some(ICE_UNDERSIDE),
+        }
     }
 
     /// 達成の条件を成り立たせてフレームを進める（進行中のときだけ）。
@@ -383,11 +390,11 @@ impl Harness {
         if !matches!(self.mission.state(), Some(MissionState::Running { .. })) {
             return;
         }
-        if let Ok(radius) = Distance::new(fin(1.0)) {
-            let far: f64 = f64::from(FAR_M); // primitive-ok: 試験用の値
-            self.mission.set_goal_for_test(Goal::LeaveCircle(Circle::new(at(far, far), radius)));
-        }
-        self.frame_with_delta_secs(0.0);
+        let radius: Distance = Distance::from_const(1.0);
+        let far: HorizontalPosition = HorizontalPosition::from_const(100_000.0, 100_000.0);
+        self.mission
+            .set_goal_for_test(Goal::LeaveCircle(Circle::new(far, radius)));
+        self.frame_with_delta_secs(Seconds::from_const(0.0));
     }
 
     // ---- 自艦の位置 ------------------------------------------------------------------------
@@ -400,30 +407,30 @@ impl Harness {
             .unwrap_or(Entity::PLACEHOLDER)
     }
 
-    pub fn place_own_ship_at(&mut self, east: f64, north: f64) { // primitive-ok: 試験用の値
-        self.in_polynya = false;
+    pub fn place_own_ship_at(&mut self, position: HorizontalPosition) {
+        self.ice_cover = IceCover::UnderIce;
         let own: Entity = self.own_entity();
         if let Some(mut state) = self.world.get_mut::<OwnShipState>(own) {
-            state.position = at(east, north);
+            state.position = position;
         }
     }
 
-    pub fn place_own_ship_in_polynya(&mut self, east: f64, north: f64, depth: f64) { // primitive-ok: 試験用の値
-        self.place_own_ship_at(east, north);
+    pub fn place_own_ship_in_polynya(&mut self, position: HorizontalPosition, depth: Depth) {
+        self.place_own_ship_at(position);
         self.set_own_depth(depth);
-        self.in_polynya = true;
+        self.ice_cover = IceCover::Polynya;
     }
 
-    pub fn place_own_ship_under_ice(&mut self, east: f64, north: f64, depth: f64) { // primitive-ok: 試験用の値
-        self.place_own_ship_at(east, north);
+    pub fn place_own_ship_under_ice(&mut self, position: HorizontalPosition, depth: Depth) {
+        self.place_own_ship_at(position);
         self.set_own_depth(depth);
-        self.in_polynya = false;
+        self.ice_cover = IceCover::UnderIce;
     }
 
-    fn set_own_depth(&mut self, depth: f64) { // primitive-ok: 試験用の値
+    fn set_own_depth(&mut self, depth: Depth) {
         let own: Entity = self.own_entity();
         if let Some(mut state) = self.world.get_mut::<OwnShipState>(own) {
-            state.depth = depth_of(depth);
+            state.depth = depth;
         }
     }
 
@@ -463,31 +470,41 @@ impl Harness {
         entity
     }
 
-    /// 聞き手と音源の実体を、「敵か自艦か」から選ぶ。自艦でないほうは敵艦。
-    fn pair(&mut self, listener_enemy: bool, source_own: bool) -> (Entity, Entity) { // primitive-ok: 試験用の値
+    /// 聞き手と音源の実体を、側（自艦か敵か）から選ぶ。敵の側は敵艦の実体になる。
+    fn pair(&mut self, listener: Party, source: Party) -> (Entity, Entity) {
         let own: Entity = self.own_entity();
-        let listener: Entity = if listener_enemy { self.enemy() } else { own };
-        let source: Entity = if source_own { own } else { self.enemy2() };
-        (listener, source)
+        let listener_entity: Entity = match listener {
+            Party::Enemy => self.enemy(),
+            Party::OwnShip => own,
+        };
+        let source_entity: Entity = match source {
+            Party::OwnShip => own,
+            Party::Enemy => self.enemy2(),
+        };
+        (listener_entity, source_entity)
     }
 
     fn count_now(&mut self) {
         if self.mission.state().is_none() {
             return;
         }
-        let torpedoes: usize = self.parts.inner.weapons.flying_torpedoes().len(); // primitive-ok: 試験用の値
-        let events: Vec<SituationEvent> =
-            self.mission.count_tactics_for_test(&self.world, &self.facts.view(torpedoes));
-        self.ingest(Emitted { mission: Vec::new(), situation: events });
+        let torpedoes: Count = Count::of_len(self.parts.inner.weapons.flying_torpedoes().len());
+        let events: Vec<SituationEvent> = self
+            .mission
+            .count_tactics_for_test(&self.world, &self.facts.view(torpedoes));
+        self.ingest(Emitted {
+            mission: Vec::new(),
+            situation: events,
+        });
     }
 
     fn zero_bearing() -> Bearing {
-        Bearing::wrap(fin(0.0))
+        Bearing::from_const(0.0)
     }
 
-    /// 引数は (聞き手 = 敵か, 音源 = 自艦か)。
-    pub fn emit_detection(&mut self, listener_enemy: bool, source_own: bool) { // primitive-ok: 試験用の値
-        let (listener, source): (Entity, Entity) = self.pair(listener_enemy, source_own);
+    /// 聞き手と音源の側を指定して、探知の出来事を 1 つ差し込む。
+    pub fn emit_detection(&mut self, listener: Party, source: Party) {
+        let (listener, source): (Entity, Entity) = self.pair(listener, source);
         self.facts.detections.push(DetectionEvent::SourceDetected {
             listener,
             source,
@@ -495,39 +512,45 @@ impl Harness {
         });
     }
 
-    pub fn emit_detection_and_return_enemy(&mut self, listener_enemy: bool, source_own: bool) -> Entity { // primitive-ok: 試験用の値
-        self.emit_detection(listener_enemy, source_own);
+    pub fn emit_detection_and_return_enemy(&mut self, listener: Party, source: Party) -> Entity {
+        self.emit_detection(listener, source);
         self.enemy()
     }
 
-    pub fn emit_detection_lost(&mut self, listener_enemy: bool, source_own: bool) { // primitive-ok: 試験用の値
-        let (listener, source): (Entity, Entity) = self.pair(listener_enemy, source_own);
-        self.facts.detections.push(DetectionEvent::SourceLost { listener, source });
+    pub fn emit_detection_lost(&mut self, listener: Party, source: Party) {
+        let (listener, source): (Entity, Entity) = self.pair(listener, source);
+        self.facts
+            .detections
+            .push(DetectionEvent::SourceLost { listener, source });
     }
 
-    /// 引数は (音源 = 自艦か, 聞き手 = 敵か)。
-    pub fn emit_behind_blind_spot(&mut self, source_own: bool, listener_enemy: bool) { // primitive-ok: 試験用の値
-        let (listener, source): (Entity, Entity) = self.pair(listener_enemy, source_own);
-        self.facts.detections.push(DetectionEvent::SourceEnteredBaffle { listener, source });
+    /// 音源の側と聞き手の側を指定する。
+    pub fn emit_behind_blind_spot(&mut self, source: Party, listener: Party) {
+        let (listener, source): (Entity, Entity) = self.pair(listener, source);
+        self.facts
+            .detections
+            .push(DetectionEvent::SourceEnteredBaffle { listener, source });
         self.count_now();
     }
 
-    /// 引数は (音源 = 自艦か, 聞き手 = 敵か)。
-    pub fn emit_noise_shadow(&mut self, source_own: bool, listener_enemy: bool) { // primitive-ok: 試験用の値
-        let (listener, source): (Entity, Entity) = self.pair(listener_enemy, source_own);
-        self.facts.detections.push(DetectionEvent::SourceMasked { listener, source });
+    /// 音源の側と聞き手の側を指定する。
+    pub fn emit_noise_shadow(&mut self, source: Party, listener: Party) {
+        let (listener, source): (Entity, Entity) = self.pair(listener, source);
+        self.facts
+            .detections
+            .push(DetectionEvent::SourceMasked { listener, source });
         self.count_now();
     }
 
-    pub fn emit_quiet_running_switch(&mut self, silent: bool) { // primitive-ok: 試験用の値
-        let mode: NavigationMode = if silent { NavigationMode::Silent } else { NavigationMode::Normal };
+    pub fn emit_quiet_running_switch(&mut self, mode: NavigationMode) {
         self.facts.own_ship.push(OwnShipEvent::ModeChanged(mode));
         self.count_now();
     }
 
-    pub fn emit_thermocline_crossed(&mut self, down: bool) { // primitive-ok: 試験用の値
-        let direction: CrossingDirection = if down { CrossingDirection::UpToDown } else { CrossingDirection::DownToUp };
-        self.facts.own_ship.push(OwnShipEvent::ThermoclineCrossed { direction });
+    pub fn emit_thermocline_crossed(&mut self, direction: CrossingDirection) {
+        self.facts
+            .own_ship
+            .push(OwnShipEvent::ThermoclineCrossed { direction });
         self.count_now();
     }
 
@@ -538,7 +561,9 @@ impl Harness {
 
     pub fn emit_backside_illumination(&mut self) {
         if let Some(target) = TargetId::new(1) {
-            self.facts.sonar.push(SonarEvent::RearIlluminationJudged { target });
+            self.facts
+                .sonar
+                .push(SonarEvent::RearIlluminationJudged { target });
         }
         self.count_now();
     }
@@ -572,28 +597,30 @@ impl Harness {
         }
     }
 
-    /// 相手は "seabed"・"enemy"・"merchant"・"iceberg"・"ice_floe"。速さは kt。
-    pub fn emit_contact_with(&mut self, partner: &str, speed_kt: f64) { // primitive-ok: 試験用の値
+    /// 相手の種類と、相手に当たったときの速さ。
+    pub fn emit_contact_with(&mut self, partner: ContactPartner, speed: ContactSpeed) {
         let other: Entity = match partner {
-            "seabed" => self.world.spawn(Seabed).id(),
-            "enemy" => self.world.spawn(EnemyShip).id(),
-            _ => self.world.spawn_empty().id(),
+            ContactPartner::Seabed => self.world.spawn(Seabed).id(),
+            ContactPartner::Enemy => self.world.spawn(EnemyShip).id(),
+            ContactPartner::Other => self.world.spawn_empty().id(),
         };
-        self.facts.own_ship.push(OwnShipEvent::Contacted { other, speed: ContactSpeed::saturating(fin(speed_kt)) });
+        self.facts
+            .own_ship
+            .push(OwnShipEvent::Contacted { other, speed });
     }
 
     /// 達成の瞬間（同じフレーム）にデコイを放出したことにする。次の frame で F4 が数える。
     pub fn queue_decoy_deploy_and_cross_goal_in_same_frame(&mut self) {
         self.facts.weapons.push(WeaponsEvent::DecoyDeployed);
-        self.place_own_ship_at(0.0, 1810.0);
+        self.place_own_ship_at(HorizontalPosition::from_const(0.0, 1810.0));
     }
 
     pub fn apply_tactic_event<E: std::fmt::Debug>(&mut self, event: &E) {
         match format!("{event:?}").as_str() {
-            "QuietRunning" => self.emit_quiet_running_switch(true),
-            "Thermocline" => self.emit_thermocline_crossed(true),
-            "Baffle" => self.emit_behind_blind_spot(true, true),
-            "AcousticCamouflage" => self.emit_noise_shadow(true, true),
+            "QuietRunning" => self.emit_quiet_running_switch(NavigationMode::Silent),
+            "Thermocline" => self.emit_thermocline_crossed(CrossingDirection::UpToDown),
+            "Baffle" => self.emit_behind_blind_spot(Party::OwnShip, Party::Enemy),
+            "AcousticCamouflage" => self.emit_noise_shadow(Party::OwnShip, Party::Enemy),
             "Decoy" => self.request_decoy(),
             "BackAspectPing" => self.emit_backside_illumination(),
             "UqcBroadcast" => self.emit_broadcast_received_by_enemy(),
@@ -602,7 +629,11 @@ impl Harness {
     }
 
     pub fn add_torpedo_in_flight(&mut self) {
-        let _ = self.parts.inner.weapons.fire_enemy_torpedo(LaunchPose::default());
+        let _ = self
+            .parts
+            .inner
+            .weapons
+            .fire_enemy_torpedo(LaunchPose::default());
     }
 
     /// 航走中の魚雷を全部消す。
@@ -634,7 +665,7 @@ impl Harness {
     }
 
     pub fn elapsed(&self) -> MissionElapsed {
-        MissionElapsed::from_secs(self.mission.elapsed().as_secs() + self.elapsed_correction)
+        self.mission.elapsed()
     }
 
     pub fn outcome(&self) -> Option<MissionOutcome> {
@@ -659,43 +690,52 @@ impl Harness {
         self.results.clone()
     }
 
-    pub fn own_ship_lost_in_mission(&self, result: &MissionResult) -> bool { // primitive-ok: 真偽の判定結果
-        self.lost_results.iter().any(|lost| lost == result)
+    pub fn own_ship_lost_in_mission(&self, result: &MissionResult) -> ShipLoss {
+        if self.lost_results.iter().any(|lost| lost == result) {
+            ShipLoss::Lost
+        } else {
+            ShipLoss::Intact
+        }
     }
 
     pub fn rejections(&self) -> Vec<MissionRejectReason> {
         self.rejections.clone()
     }
 
-    pub fn crew_reports(&self) -> Vec<String> { // primitive-ok: 試験用の値
+    pub fn crew_reports(&self) -> Vec<CrewReport> {
         Vec::new()
     }
 
-    pub fn notifications(&self) -> Vec<String> { // primitive-ok: 試験用の値
+    pub fn notifications(&self) -> Vec<Notification> {
         Vec::new()
     }
 
-    pub fn event_kinds_of_last_frame(&self) -> Vec<&'static str> { // primitive-ok: 試験用の値
+    pub fn event_kinds_of_last_frame(&self) -> Vec<WireName> {
         self.last_frame_kinds.clone()
     }
 
-    pub fn dev_log_codes(&self) -> Vec<&'static str> { // primitive-ok: 試験用の値
+    pub fn dev_log_codes(&self) -> Vec<DevLogCode> {
         self.world
             .get_resource::<DevLog>()
-            .map(|log| log.entries().iter().map(|code| code.code()).collect())
+            .map(|log| log.entries().to_vec())
             .unwrap_or_default()
     }
 
-    pub fn owned_entity_count(&self) -> usize { // primitive-ok: 試験用の値
-        self.world.iter_entities().filter(|e| e.contains::<super::MissionOwned>()).count()
+    pub fn owned_entity_count(&self) -> Count {
+        Count::of_len(
+            self.world
+                .iter_entities()
+                .filter(|e| e.contains::<super::MissionOwned>())
+                .count(),
+        )
     }
 
-    pub fn prepare_calls(&self) -> usize { // primitive-ok: 試験用の値
+    pub fn prepare_calls(&self) -> Count {
         self.parts.prepare_calls
     }
 
-    pub fn prepare_and_cleanup_calls(&self) -> usize { // primitive-ok: 試験用の値
-        self.parts.prepare_calls + self.parts.cleanup_calls
+    pub fn prepare_and_cleanup_calls(&self) -> Count {
+        Count::of_len(self.parts.prepare_calls.get() + self.parts.cleanup_calls.get())
     }
 
     pub fn level(&self) -> SituationLevel {
@@ -714,11 +754,7 @@ impl Harness {
         self.mission.situation().tactics()
     }
 
-    pub fn detected_set_size(&self) -> usize { // primitive-ok: 試験用の値
+    pub fn detected_set_size(&self) -> Count {
         self.mission.situation().detecting_count()
     }
-}
-
-fn area_of(raw: &str) -> AreaId { // primitive-ok: 試験用の値
-    AreaId::parse(raw).unwrap_or_else(|_| AreaId::parse("invalid").unwrap_or_else(|_| unreachable!("形式が正しい")))
 }
