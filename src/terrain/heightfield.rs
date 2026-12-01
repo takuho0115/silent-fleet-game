@@ -19,26 +19,46 @@ const TERRAIN_WAVELENGTH: Distance = Distance::from_const(1800.0);
 /// Fbm の出力は ±1 に届きにくいので、値域を広げてから範囲に収める。
 const NOISE_CONTRAST: Ratio = Ratio::from_const(1.7);
 
+/// 範囲に対する起伏の振れ幅の割合（形の種類ごと。`TerrainShape::ALL` と同じ宣言順）。
+const RELIEF_RATIOS: [UnitFraction; 3] = [
+    UnitFraction::from_const(0.25),
+    UnitFraction::from_const(0.2),
+    UnitFraction::from_const(0.4),
+];
+
 /// 範囲に対する起伏の振れ幅の割合（形の種類ごと）。
 fn relief_ratio(shape: TerrainShape) -> UnitFraction {
-    match shape {
-        TerrainShape::Slope => UnitFraction::from_const(0.25),
-        TerrainShape::Basin => UnitFraction::from_const(0.2),
-        TerrainShape::Shelf => UnitFraction::from_const(0.4),
-    }
+    RELIEF_RATIOS[shape as usize]
 }
+
+/// 形の種類ごとの基準（0 が最浅、1 が最深）。`TerrainShape::ALL` と同じ宣言順。
+const BASE_FRACTIONS: [fn(HorizontalPosition) -> UnitFraction; 3] =
+    [slope_base, basin_base, shelf_base];
 
 /// 形の種類ごとの基準（0 が最浅、1 が最深）。位置の north は北向きが正。
 fn base_fraction(shape: TerrainShape, position: HorizontalPosition) -> UnitFraction {
+    BASE_FRACTIONS[shape as usize](position)
+}
+
+/// 斜面。南が浅く北が深い。
+fn slope_base(position: HorizontalPosition) -> UnitFraction {
+    let north = f64::from(position.north().get());
+    let half = f64::from(AREA_SIDE_M.get()) / 2.0;
+    UnitFraction::from_const(((north + half) / (2.0 * half)).clamp(0.0, 1.0) as f32)
+}
+
+/// 盆地。中央が深い。
+fn basin_base(position: HorizontalPosition) -> UnitFraction {
     let east = f64::from(position.east().get());
     let north = f64::from(position.north().get());
     let half = f64::from(AREA_SIDE_M.get()) / 2.0;
-    let raw = match shape {
-        TerrainShape::Slope => (north + half) / (2.0 * half),
-        TerrainShape::Basin => 1.0 - (east.hypot(north) / half).min(1.0),
-        TerrainShape::Shelf => 0.5,
-    };
+    let raw = 1.0 - (east.hypot(north) / half).min(1.0);
     UnitFraction::from_const(raw.clamp(0.0, 1.0) as f32)
+}
+
+/// 大陸棚。全体が中くらい。
+fn shelf_base(_position: HorizontalPosition) -> UnitFraction {
+    UnitFraction::from_const(0.5)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +221,67 @@ impl Heightfield {
                     (acc ^ u64::from(d.get().to_bits())).wrapping_mul(0x0000_0100_0000_01b3)
                 }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::units::Finite;
+
+    fn at(east: f32, north: f32) -> HorizontalPosition {
+        HorizontalPosition::new(
+            Finite::new(east).expect("有限"),
+            Finite::new(north).expect("有限"),
+        )
+    }
+
+    fn expected_relief(shape: TerrainShape) -> f32 {
+        match shape {
+            TerrainShape::Slope => 0.25,
+            TerrainShape::Basin => 0.2,
+            TerrainShape::Shelf => 0.4,
+        }
+    }
+
+    /// 形ごとの基準を、元の `match` の式で書き直したもの（表の行と比べるため）。
+    fn expected_base(shape: TerrainShape, position: HorizontalPosition) -> f32 {
+        let north = position.north().get();
+        match shape {
+            TerrainShape::Slope => ((north + 2000.0) / 4000.0).clamp(0.0, 1.0),
+            TerrainShape::Basin => {
+                (1.0 - (position.east().get().hypot(north) / 2000.0).min(1.0)).clamp(0.0, 1.0)
+            }
+            TerrainShape::Shelf => 0.5,
+        }
+    }
+
+    #[test]
+    fn relief_ratio_rows_match_each_shape() {
+        assert_eq!(RELIEF_RATIOS.len(), TerrainShape::ALL.len());
+        for (i, shape) in TerrainShape::ALL.iter().enumerate() {
+            assert_eq!(*shape as usize, i);
+            assert_eq!(relief_ratio(*shape).get(), expected_relief(*shape));
+        }
+    }
+
+    #[test]
+    fn base_fraction_rows_match_each_shape() {
+        assert_eq!(BASE_FRACTIONS.len(), TerrainShape::ALL.len());
+        let samples = [
+            at(0.0, 0.0),
+            at(0.0, 2000.0),
+            at(0.0, -2000.0),
+            at(2000.0, 0.0),
+        ];
+        for shape in TerrainShape::ALL {
+            for position in samples {
+                assert_eq!(
+                    base_fraction(shape, position).get(),
+                    expected_base(shape, position)
+                );
+            }
+        }
     }
 }
 

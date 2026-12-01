@@ -17,7 +17,7 @@
 選定根拠:
 - 決定的な軸は「ブラウザ上で 3D 描画・剛体物理・ECS をリアルタイムに動かす」ことと、ユーザーが確定済みのスタックであること。
 - 棄却: TypeScript だけで書く案（物理と ECS を自前で持つ負担が大きく、数値計算の型安全性は Rust の方が高い）、Go（wasm の実行サイズと GC の停止がリアルタイム描画に不利）、PHP（ブラウザで動かない。サーバーが無いため用途も無い）。
-- Rust の代数的データ型で、下令・イベント・探知判定のような分岐の多いドメインを表す。
+- 下令・イベント・探知判定のような分岐の多いドメインは、場合ごとの型と trait、値ごとの `const` の表で表す。データを持つ列挙を `match` で読む形は、場合を足したときの直し忘れを書いた人の注意に任せることになるので採らない。
 
 ## バックエンド（シミュレーション本体）
 
@@ -29,9 +29,9 @@
 |---|---|
 | エンティティ・状態 | Bevy の ECS（Component / Resource） |
 | ドメインの値（針路・深度・速力・雑音） | newtype（`src/units.rs`） |
-| 下令・報告 | enum（`src/bridge/commands.rs`、`events.rs`）。serde で JSON 化して境界を越える |
+| 下令・報告 | 場合ごとの型と受け手の trait（`src/bridge/commands.rs`、`events.rs`）。値を持たない種類は列挙と `const` の表で持つ。JSON にして境界を越え、JSON の読み取りは `serde_json::Value` のメソッド（`as_f64`・`as_str` など）で行う |
 | 振る舞い | Bevy の System と Plugin（機能ごとに `mod.rs` で束ねる） |
-| エラー | `Result` と enum。復唱できない命令は理由つきの報告イベントにする |
+| エラー | `Result` と、値を持たない列挙（拒否の理由）。復唱できない命令は理由つきの報告イベントにする。`Option`・`Result` は `map`・`and_then`・`ok_or`・`?` などのメソッドで扱い、`match`・`if let`・`let ... else` を書かない |
 | 物理 | bevy_rapier3d |
 | JS との境界 | wasm-bindgen（`src/bridge/wasm.rs`）。仕様は `docs/bridge-protocol.md` |
 
@@ -68,6 +68,7 @@ docs/
 | 型検査（TS） | `npm run typecheck` |
 | 型検査・静的解析（Rust） | `cargo check --all-targets`、`cargo clippy --all-targets -- -D warnings` |
 | 整形（Rust） | `cargo fmt --check` |
+| 分岐の検査 | `python3 ~/.claude/skills/typing-policy/scripts/branch_check.py src` |
 | テスト | `cargo test` と `cargo test --features webgpu --test assembly` と `cargo test --features webgl2 --test assembly` と `npm test` |
 
 ### アーキテクチャ制約

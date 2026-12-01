@@ -4,16 +4,25 @@
 //! 出典: `docs/detailed-design/ownship.md` 2.4、3.2、3.3。
 
 use crate::units::{
-    AngularAcceleration, Depth, Distance, FULL_TURN_DEG, Finite, FrameDeltaSeconds, Heading,
+    AngularAcceleration, Depth, Distance, FULL_TURN_DEG, Finite, FrameDeltaSeconds, Gate, Heading,
     HeadingDelta, InverseSeconds, KNOT_TO_MPS, LinearAcceleration, MetersPerSecond, Seconds, Speed,
-    Trim, TrimPerDescent,
+    Trim, TrimPerDescent, impl_gate,
 };
-pub use crate::units::{
-    ContactSpeed, DepthOrder, DescentRate, SilentSpeedCheck, SpeedOrder, TurnRate,
-};
+pub use crate::units::{ContactSpeed, DepthOrder, DescentRate, SpeedOrder, TurnRate};
 
 /// 静粛航行の間、操艦に使う目標速力の上限。
 const SILENT_SPEED_LIMIT: Speed = Speed::from_const(5.0);
+/// 航行モードごとの速力の上限（添字は `NavigationMode` の宣言順）。上限が無いモードは `None`。
+const SPEED_CAPS: [Option<Speed>; 2] = [None, Some(SILENT_SPEED_LIMIT)];
+/// 増減の符号（添字は `StepDirection` の宣言順）。
+const STEP_SIGNS: [Finite; 2] = [Finite::from_const(1.0), Finite::from_const(-1.0)];
+/// 操作の後の航行モード（添字は `SilentSwitch` の宣言順）。
+const SWITCH_TARGETS: [NavigationMode; 2] = [NavigationMode::Silent, NavigationMode::Normal];
+/// 航行モードの 2 次元の表（行は今のモード、列は次のモード）。変わるときだけ、移った先を返す。
+const MODE_CHANGES: [[Option<NavigationMode>; 2]; 2] = [
+    [None, Some(NavigationMode::Silent)],
+    [Some(NavigationMode::Normal), None],
+];
 /// 増減の幅。針路（度）・深度（m）・速力（kt）。
 const HEADING_STEP: HeadingDelta = HeadingDelta::from_const(10.0);
 const DEPTH_STEP: Distance = Distance::from_const(25.0);
@@ -45,6 +54,8 @@ pub enum NavigationMode {
     Normal,
     Silent,
 }
+
+impl_gate!(NavigationMode, [Some(()), None]);
 
 /// 静粛航行の操作（CMD-05）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,31 +104,13 @@ pub enum RangeAdjustment {
     Clamped,
 }
 
-/// 項目ごとの目標値。出来事（OS-EV-01、OS-EV-05）と増減の入出力が運ぶ。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum TargetValue {
-    Heading(Heading),
-    Depth(Depth),
-    Speed(SpeedOrder),
-}
-
-impl TargetValue {
-    pub fn item(self) -> TargetItem {
-        match self {
-            TargetValue::Heading(_) => TargetItem::Heading,
-            TargetValue::Depth(_) => TargetItem::Depth,
-            TargetValue::Speed(_) => TargetItem::Speed,
-        }
-    }
-}
-
 /// 下令の丸め（3.3）。純粋な関数。
 pub struct OrderRanges;
 
 impl OrderRanges {
     /// 針路は折り返す。0 以上 360 未満の外だったときだけ `Wrapped`。
     pub fn heading(raw: Finite) -> (Heading, RangeAdjustment) {
-        let adjustment = if (0.0..FULL_TURN_DEG).contains(&raw.get()) {
+        let adjustment = if raw.get() >= 0.0 && raw.get() < FULL_TURN_DEG {
             RangeAdjustment::InRange
         } else {
             RangeAdjustment::Wrapped
@@ -128,14 +121,15 @@ impl OrderRanges {
     /// 深度は 0〜600 m の端に丸める。範囲の外だったときだけ `Clamped`。
     pub fn depth(raw: Finite) -> (DepthOrder, RangeAdjustment) {
         let (lo, hi) = (0.0, DepthOrder::MAX.get());
-        let adjustment = if (lo..=hi).contains(&raw.get()) {
+        let adjustment = if raw.get() >= lo && raw.get() <= hi {
             RangeAdjustment::InRange
         } else {
             RangeAdjustment::Clamped
         };
         let clamped: Finite = Finite::or_zero(raw.get().clamp(lo, hi));
+        // 丸めた値は範囲内なので届かない枝。念のため上端に落とす
         (
-            DepthOrder::new(clamped).unwrap_or_else(|_| unreachable!("丸めた値は範囲内")),
+            DepthOrder::new(clamped).unwrap_or(DepthOrder::MAX),
             adjustment,
         )
     }
@@ -143,40 +137,44 @@ impl OrderRanges {
     /// 速力は −5〜30 kt の端に丸める。範囲の外だったときだけ `Clamped`。
     pub fn speed(raw: Finite) -> (SpeedOrder, RangeAdjustment) {
         let (lo, hi) = (SpeedOrder::MIN.get(), SpeedOrder::MAX.get());
-        let adjustment = if (lo..=hi).contains(&raw.get()) {
+        let adjustment = if raw.get() >= lo && raw.get() <= hi {
             RangeAdjustment::InRange
         } else {
             RangeAdjustment::Clamped
         };
         let clamped: Finite = Finite::or_zero(raw.get().clamp(lo, hi));
+        // 丸めた値は範囲内なので届かない枝。念のため上端に落とす
         (
-            SpeedOrder::new(clamped).unwrap_or_else(|_| unreachable!("丸めた値は範囲内")),
+            SpeedOrder::new(clamped).unwrap_or(SpeedOrder::MAX),
             adjustment,
         )
     }
 
-    /// 現在の目標値に決まった幅を足し引きして丸める。項目と値の種類が合わないときは値を変えない。
-    /// 増減は常に範囲内として扱うので、調整の種類は返さない。
-    pub fn step(item: TargetItem, direction: StepDirection, current: TargetValue) -> TargetValue {
-        let sign = match direction {
-            StepDirection::Increase => 1.0,
-            StepDirection::Decrease => -1.0,
-        };
-        match (item, current) {
-            (TargetItem::Heading, TargetValue::Heading(heading)) => TargetValue::Heading(
-                Heading::wrap(Finite::or_zero(heading.get() + sign * HEADING_STEP.get())),
-            ),
-            (TargetItem::Depth, TargetValue::Depth(depth)) => {
-                let moved: DepthOrder =
-                    OrderRanges::depth(Finite::or_zero(depth.get() + sign * DEPTH_STEP.get())).0;
-                let stepped: Depth = Depth::new(Finite::or_zero(moved.get())).unwrap_or(depth);
-                TargetValue::Depth(stepped)
-            }
-            (TargetItem::Speed, TargetValue::Speed(speed)) => TargetValue::Speed(
-                OrderRanges::speed(Finite::or_zero(speed.get() + sign * SPEED_STEP.get())).0,
-            ),
-            (_, unchanged) => unchanged,
-        }
+    /// 針路の目標を決まった幅だけ増減して折り返す。増減は常に範囲内として扱う（調整の種類は返さない）。
+    pub fn step_heading(direction: StepDirection, current: Heading) -> Heading {
+        let sign: Finite = direction.sign();
+        Heading::wrap(Finite::or_zero(
+            current.get() + sign.get() * HEADING_STEP.get(),
+        ))
+    }
+
+    /// 深度の目標を決まった幅だけ増減し、0〜600 m の端に丸める。
+    pub fn step_depth(direction: StepDirection, current: Depth) -> Depth {
+        let sign: Finite = direction.sign();
+        let moved: DepthOrder = OrderRanges::depth(Finite::or_zero(
+            current.get() + sign.get() * DEPTH_STEP.get(),
+        ))
+        .0;
+        Depth::new(Finite::or_zero(moved.get())).unwrap_or(current)
+    }
+
+    /// 速力の目標を決まった幅だけ増減し、−5〜30 kt の端に丸める。
+    pub fn step_speed(direction: StepDirection, current: SpeedOrder) -> SpeedOrder {
+        let sign: Finite = direction.sign();
+        OrderRanges::speed(Finite::or_zero(
+            current.get() + sign.get() * SPEED_STEP.get(),
+        ))
+        .0
     }
 }
 
@@ -185,27 +183,39 @@ pub fn speed_as_order(speed: Speed) -> SpeedOrder {
     OrderRanges::speed(Finite::or_zero(speed.get())).0
 }
 
-/// 静粛航行の抑えを掛けた後の目標速力。
-pub fn operating_speed(ordered: SpeedOrder, mode: NavigationMode) -> Speed {
-    let raw = match mode {
-        NavigationMode::Normal => ordered.get(),
-        NavigationMode::Silent => ordered.get().min(SILENT_SPEED_LIMIT.get()),
-    };
-    Speed::new(Finite::or_zero(raw))
-}
-
-/// 静粛航行の上限を超える命令か。
-pub fn exceeds_silent_limit(ordered: SpeedOrder) -> SilentSpeedCheck {
-    if ordered.get() > SILENT_SPEED_LIMIT.get() {
-        SilentSpeedCheck::OverLimit
-    } else {
-        SilentSpeedCheck::WithinLimit
+impl StepDirection {
+    /// 増減の符号。
+    fn sign(self) -> Finite {
+        STEP_SIGNS[self as usize]
     }
 }
 
-/// 静粛航行の速力の上限。
-pub fn silent_speed_limit() -> Speed {
-    SILENT_SPEED_LIMIT
+impl SilentSwitch {
+    /// 操作の後の航行モード。
+    pub fn target_mode(self) -> NavigationMode {
+        SWITCH_TARGETS[self as usize]
+    }
+}
+
+/// 航行モードを `to` に変えたときに、変わった後のモードを返す。変わらないときは `None`。
+pub fn mode_change(from: NavigationMode, to: NavigationMode) -> Option<NavigationMode> {
+    MODE_CHANGES[from as usize][to as usize]
+}
+
+/// そのモードで命令された速力を抑える上限。上限が無いモードは `None`。
+pub fn speed_cap(mode: NavigationMode) -> Option<Speed> {
+    SPEED_CAPS[mode as usize]
+}
+
+/// 命令された速力が、そのモードの上限を超えていれば上限を返す。
+pub fn over_speed_cap(ordered: SpeedOrder, mode: NavigationMode) -> Option<Speed> {
+    speed_cap(mode).filter(|cap| ordered.get() > cap.get())
+}
+
+/// 静粛航行の抑えを掛けた後の目標速力。
+pub fn operating_speed(ordered: SpeedOrder, mode: NavigationMode) -> Speed {
+    let raw = speed_cap(mode).map_or(ordered.get(), |cap| ordered.get().min(cap.get()));
+    Speed::new(Finite::or_zero(raw))
 }
 
 /// 旋回を 1 フレーム進める。針路偏差から目標旋回率を決め、加速度を上限で頭打ちにして積分する。

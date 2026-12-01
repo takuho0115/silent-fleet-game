@@ -3,8 +3,9 @@
 use bevy::prelude::*;
 
 use super::{
-    EstimateConfidence, SonarEvent, TargetEstimate, prepare, request_ping, run_sonar, source_of,
-    target_of, tracked_targets,
+    EchoReturned, EstimateConfidence, EstimateUpdated, PingEmitted, RearIlluminationJudged,
+    SonarFact, SonarReceiver, TargetAcquired, TargetEstimate, TargetKind, TargetLost,
+    TorpedoInbound, prepare, request_ping, run_sonar, source_of, target_of, tracked_targets,
 };
 use crate::acoustics::{
     self, Listener, ListenerPreset, RearBaffle, SoundSource, SourceKind, Thermocline,
@@ -12,14 +13,26 @@ use crate::acoustics::{
 };
 use crate::submarine::OwnShip;
 use crate::units::{
-    BaffleHalfAngle, Bearing, Count, Depth, Detection, Distance, Finite, FrameDeltaSeconds,
-    Heading, HeadingDelta, HorizontalPosition, ItemIndex, LayerStrength, MetersPerSecond,
-    MissionClock, NoiseLevel, Position, TargetId,
+    BaffleHalfAngle, Bearing, Count, Depth, Detection, Distance, EstimatedPosition, Finite,
+    FrameDeltaSeconds, Heading, HeadingDelta, HorizontalPosition, ItemIndex, LayerStrength,
+    MetersPerSecond, MissionClock, NoiseLevel, Position, TargetId,
 };
 
 const OWN_DEPTH: Depth = Depth::from_const(100.0);
 const LAYER_DEPTH: Depth = Depth::from_const(60.0);
 const OPPOSITE_DEPTH: Depth = Depth::from_const(40.0);
+
+/// 層の側ごとの、音源の水平距離と深度。宣言順（`Same`、`Opposite`）の添字で引く。
+const LAYER_PLACEMENT: [fn(Distance) -> (Distance, Depth); 2] = [
+    |distance| (distance, OWN_DEPTH),
+    |distance| {
+        let rise = OWN_DEPTH.get() - OPPOSITE_DEPTH.get();
+        let flat = Distance::saturating(Finite::or_zero(
+            (distance.get().powi(2) - rise.powi(2)).max(0.0).sqrt(),
+        ));
+        (flat, OPPOSITE_DEPTH)
+    },
+];
 const NEAR_DISTANCE: Distance = Distance::from_const(500.0);
 const NPC_BAFFLE_HALF_ANGLE: BaffleHalfAngle = BaffleHalfAngle::from_const(30.0);
 const NPC_BAFFLE_MAX_DISTANCE: Distance = Distance::from_const(1500.0);
@@ -35,6 +48,119 @@ const FRAME_SECONDS: FrameDeltaSeconds = FrameDeltaSeconds::from_const(0.1);
 pub enum LayerSide {
     Same,
     Opposite,
+}
+
+/// 試験用に、出来事を場合ごとの値として取り出した記録。`step` などが返す。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RecordedSonar {
+    TargetAcquired {
+        target: TargetId,
+        bearing: Bearing,
+        kind: TargetKind,
+    },
+    TargetLost {
+        target: TargetId,
+        position: Option<EstimatedPosition>,
+    },
+    TorpedoInbound {
+        bearing: Bearing,
+    },
+    EstimateUpdated {
+        target: TargetId,
+    },
+    PingEmitted,
+    EchoReturned {
+        target: TargetId,
+        bearing: Bearing,
+        distance: Distance,
+    },
+    RearIlluminationJudged {
+        target: TargetId,
+    },
+}
+
+/// 場合ごとのメソッドが、取り出した値を 1 件ずつ足す。
+#[derive(Default)]
+struct SonarRecorder {
+    out: Vec<RecordedSonar>,
+}
+
+impl SonarReceiver for SonarRecorder {
+    fn target_acquired(&mut self, event: &TargetAcquired) {
+        self.out.push(RecordedSonar::TargetAcquired {
+            target: event.target,
+            bearing: event.bearing,
+            kind: event.kind,
+        });
+    }
+
+    fn target_lost(&mut self, event: &TargetLost) {
+        self.out.push(RecordedSonar::TargetLost {
+            target: event.target,
+            position: event.position,
+        });
+    }
+
+    fn torpedo_inbound(&mut self, event: &TorpedoInbound) {
+        self.out.push(RecordedSonar::TorpedoInbound {
+            bearing: event.bearing,
+        });
+    }
+
+    fn estimate_updated(&mut self, event: &EstimateUpdated) {
+        self.out.push(RecordedSonar::EstimateUpdated {
+            target: event.target,
+        });
+    }
+
+    fn ping_emitted(&mut self, _event: &PingEmitted) {
+        self.out.push(RecordedSonar::PingEmitted);
+    }
+
+    fn echo_returned(&mut self, event: &EchoReturned) {
+        self.out.push(RecordedSonar::EchoReturned {
+            target: event.target,
+            bearing: event.bearing,
+            distance: event.distance,
+        });
+    }
+
+    fn rear_illumination_judged(&mut self, event: &RearIlluminationJudged) {
+        self.out.push(RecordedSonar::RearIlluminationJudged {
+            target: event.target,
+        });
+    }
+}
+
+/// 反響が戻ったかを見る受け手。戻っていれば `Some` にする。
+#[derive(Default)]
+struct EchoSeen {
+    seen: Option<()>,
+}
+
+impl SonarReceiver for EchoSeen {
+    fn target_acquired(&mut self, _event: &TargetAcquired) {}
+
+    fn target_lost(&mut self, _event: &TargetLost) {}
+
+    fn torpedo_inbound(&mut self, _event: &TorpedoInbound) {}
+
+    fn estimate_updated(&mut self, _event: &EstimateUpdated) {}
+
+    fn ping_emitted(&mut self, _event: &PingEmitted) {}
+
+    fn echo_returned(&mut self, _event: &EchoReturned) {
+        self.seen = Some(());
+    }
+
+    fn rear_illumination_judged(&mut self, _event: &RearIlluminationJudged) {}
+}
+
+/// 出した順のまま、出来事を場合ごとの記録にする。
+pub fn record_sonar(events: &[Box<dyn SonarFact>]) -> Vec<RecordedSonar> {
+    let mut recorder = SonarRecorder::default();
+    events.iter().for_each(|event| event.deliver(&mut recorder));
+    recorder.out
 }
 
 struct Placed {
@@ -74,7 +200,7 @@ fn transform(at: Position, heading: Heading) -> Transform {
 }
 
 fn running(delta: FrameDeltaSeconds) -> MissionClock {
-    MissionClock::Running(delta)
+    MissionClock::with_delta(delta)
 }
 
 impl SonarHarness {
@@ -135,19 +261,30 @@ impl SonarHarness {
         self.placed.get(handle.get()).map(|p| p.entity)
     }
 
-    fn frame(&mut self, clock: MissionClock) -> Vec<SonarEvent> {
-        if let (Some(torpedo), MissionClock::Running(delta)) = (&self.torpedo, clock)
-            && let Some(mut at) = self.world.get_mut::<Transform>(torpedo.entity)
-        {
+    fn frame(&mut self, clock: MissionClock) -> Vec<RecordedSonar> {
+        record_sonar(&self.frame_facts(clock))
+    }
+
+    fn frame_facts(&mut self, clock: MissionClock) -> Vec<Box<dyn SonarFact>> {
+        let moved = self
+            .torpedo
+            .as_ref()
+            .zip(clock.running())
+            .and_then(|(torpedo, delta)| {
+                self.world
+                    .get_mut::<Transform>(torpedo.entity)
+                    .map(|at| (at, torpedo, delta))
+            });
+        moved.into_iter().for_each(|(mut at, torpedo, delta)| {
             let radians = torpedo.course.get().to_radians();
             at.translation.x += torpedo.speed.get() * radians.sin() * delta.get();
             at.translation.z -= torpedo.speed.get() * radians.cos() * delta.get();
-        }
+        });
         let detections = run_detection(&mut self.world, clock);
         run_sonar(&mut self.world, clock, &detections)
     }
 
-    pub fn step(&mut self, clock: MissionClock) -> Vec<SonarEvent> {
+    pub fn step(&mut self, clock: MissionClock) -> Vec<RecordedSonar> {
         self.frame(clock)
     }
 
@@ -173,16 +310,8 @@ impl SonarHarness {
         distance: Distance,
         side: LayerSide,
     ) -> ItemIndex {
-        match side {
-            LayerSide::Same => self.place(kind, SILENT, due_north(distance, OWN_DEPTH)),
-            LayerSide::Opposite => {
-                let rise = OWN_DEPTH.get() - OPPOSITE_DEPTH.get();
-                let flat = Distance::saturating(Finite::or_zero(
-                    (distance.get().powi(2) - rise.powi(2)).max(0.0).sqrt(),
-                ));
-                self.place(kind, SILENT, due_north(flat, OPPOSITE_DEPTH))
-            }
-        }
+        let (flat, depth): (Distance, Depth) = LAYER_PLACEMENT[side as usize](distance);
+        self.place(kind, SILENT, due_north(flat, depth))
     }
 
     pub fn active_echo_candidates(&mut self) -> Vec<ItemIndex> {
@@ -270,34 +399,36 @@ impl SonarHarness {
     }
 
     fn set_noise(&mut self, handle: ItemIndex, level: NoiseLevel) {
-        let Some(entity) = self.entity_of(handle) else {
-            return;
-        };
-        if let Some(mut source) = self.world.get_mut::<SoundSource>(entity) {
-            source.set_noise(level);
-        }
+        self.entity_of(handle).into_iter().for_each(|entity| {
+            self.world
+                .get_mut::<SoundSource>(entity)
+                .into_iter()
+                .for_each(|mut source| source.set_noise(level));
+        });
     }
 
     pub fn lose_detection(&mut self, handle: ItemIndex) {
         let _ = self.lose_detection_with_events(handle);
     }
 
-    pub fn lose_detection_with_events(&mut self, handle: ItemIndex) -> Vec<SonarEvent> {
+    pub fn lose_detection_with_events(&mut self, handle: ItemIndex) -> Vec<RecordedSonar> {
         self.set_noise(handle, SILENT);
         self.frame(running(FrameDeltaSeconds::ZERO))
     }
 
     pub fn redetect(&mut self, handle: ItemIndex) {
-        if let Some(level) = self.placed.get(handle.get()).map(|p| p.noise) {
-            self.set_noise(handle, level);
-        }
+        self.placed
+            .get(handle.get())
+            .map(|p| p.noise)
+            .into_iter()
+            .for_each(|level| self.set_noise(handle, level));
         let _ = self.frame(running(FrameDeltaSeconds::ZERO));
     }
 
     pub fn remove_source(&mut self, handle: ItemIndex) {
-        if let Some(entity) = self.entity_of(handle) {
+        self.entity_of(handle).into_iter().for_each(|entity| {
             let _ = self.world.despawn(entity);
-        }
+        });
     }
 
     pub fn remove_own_ship(&mut self) {
@@ -317,15 +448,12 @@ impl SonarHarness {
     }
 
     fn run_until_echo(&mut self) {
-        for _ in 0..ECHO_WAIT_FRAMES.get() {
-            let events: Vec<SonarEvent> = self.frame(running(FRAME_SECONDS));
-            if events
-                .iter()
-                .any(|e| matches!(e, SonarEvent::EchoReturned { .. }))
-            {
-                break;
-            }
-        }
+        let _ = (0..ECHO_WAIT_FRAMES.get()).find(|_| {
+            let facts = self.frame_facts(running(FRAME_SECONDS));
+            let mut echo = EchoSeen::default();
+            facts.iter().for_each(|fact| fact.deliver(&mut echo));
+            echo.seen.is_some()
+        });
     }
 
     /// 雑音 0 の音源に発信し、反響が戻るまで進める。
@@ -357,13 +485,13 @@ impl SonarHarness {
             Position::new(TORPEDO_START, OWN_DEPTH),
         );
         let course: Heading = Heading::wrap(Finite::or_zero(270.0 + heading_error.get()));
-        if let Some(entity) = self.entity_of(handle) {
+        self.entity_of(handle).into_iter().for_each(|entity| {
             self.torpedo = Some(Torpedo {
                 entity,
                 speed: TORPEDO_SPEED,
                 course,
             });
-        }
+        });
     }
 }
 

@@ -74,27 +74,29 @@ fn engine_and_physics_caps_are_equal_one_second() {
 // AC-102: 任務の時計が止まっている間、物理へ渡す時間は 0
 #[test]
 fn physics_gets_zero_while_mission_clock_is_stopped() {
-    assert_eq!(physics_step_seconds(MissionClock::Stopped).get(), 0.0);
+    assert_eq!(physics_step_seconds(MissionClock::stopped()).get(), 0.0);
 }
 
 // AC-104: タブが隠れて戻った最初のフレーム（実時間は 30 秒進んだが、一時停止の要求が先に効き、時計は止まる）も物理は 0
 #[test]
 fn physics_gets_zero_when_tab_was_hidden() {
     let _real = FrameDeltaSeconds::from_engine(30.0); // 実時間の差は上限の 1 秒に丸まるが、時計が止まっていれば使わない
-    assert_eq!(physics_step_seconds(MissionClock::Stopped).get(), 0.0);
+    assert_eq!(physics_step_seconds(MissionClock::stopped()).get(), 0.0);
 }
 
 // AC-102 / 要件 8.2: 任務の時計が進むフレームでは、時計の差をそのまま渡す
 #[test]
 fn physics_gets_clock_delta_while_running() {
-    let t = physics_step_seconds(MissionClock::Running(fds(0.016)));
+    let t = physics_step_seconds(MissionClock::with_delta(fds(0.016)));
     assert!((t.get() - 0.016).abs() < 1e-6);
 }
 
 // 設計 3.4.5 境界: 進むフレームの差が上限ちょうど（1 秒）のとき、物理の 1 回は 1 秒
 #[test]
 fn physics_step_at_one_second_cap_while_running() {
-    let t = physics_step_seconds(MissionClock::Running(FrameDeltaSeconds::from_engine(5.0)));
+    let t = physics_step_seconds(MissionClock::with_delta(FrameDeltaSeconds::from_engine(
+        5.0,
+    )));
     assert_eq!(t.get(), 1.0);
 }
 
@@ -102,7 +104,7 @@ fn physics_step_at_one_second_cap_while_running() {
 #[test]
 fn physics_step_zero_delta_while_running_is_zero() {
     assert_eq!(
-        physics_step_seconds(MissionClock::Running(fds(0.0))).get(),
+        physics_step_seconds(MissionClock::with_delta(fds(0.0))).get(),
         0.0
     );
 }
@@ -111,7 +113,7 @@ fn physics_step_zero_delta_while_running_is_zero() {
 #[test]
 fn physics_stays_zero_over_many_stopped_frames() {
     for _ in 0..1000 {
-        assert_eq!(physics_step_seconds(MissionClock::Stopped).get(), 0.0);
+        assert_eq!(physics_step_seconds(MissionClock::stopped()).get(), 0.0);
     }
 }
 

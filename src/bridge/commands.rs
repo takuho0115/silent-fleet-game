@@ -1,14 +1,15 @@
-//! C-12 下令の受付の前半。JSON を読み、判定の順 ①種類 ②数値 を済ませた `Command` にする。Bevy の World を知らない。
+//! C-12 下令の受付の前半。JSON を読み、判定の順 ①種類 ②数値 を済ませた指示（`Instruction`）にする。Bevy の World を知らない。
 //!
 //! 出典: `docs/detailed-design/bridge.md` 2.2〜2.5、4.2。キューは wasm が単一スレッドなので、
 //! World を経由せず JS から直接積めるようにスレッドローカルに置く。
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::fmt::{self, Debug};
 
 use serde_json::Value;
 
-use crate::mission::{DevLogCode, MissionState, PauseTrigger};
+use crate::mission::{DevLogCode, PauseTrigger, PhaseKind};
 use crate::submarine::control::{SilentSwitch, StepDirection, TargetItem};
 use crate::units::{
     Acceptance, AreaId, Count, Enablement, Finite, FixedText, NotFinite, TargetId, UncheckedNumber,
@@ -33,110 +34,240 @@ pub enum HudItem {
     Speed,
 }
 
+/// 報告の本文に書く項目の名前（宣言順。`HudItem::ALL` と同じ並び）。
+const HUD_ITEM_LABELS: [FixedText; 3] = [
+    FixedText::new("針路"),
+    FixedText::new("深度"),
+    FixedText::new("速力"),
+];
+
+/// 指示の名前（宣言順。`HudItem::ALL` と同じ並び）。
+const HUD_ITEM_WIRE_NAMES: [WireName; 3] = [
+    WireName::new_static("heading"),
+    WireName::new_static("depth"),
+    WireName::new_static("speed"),
+];
+
+/// 目標の項目（宣言順。`HudItem::ALL` と同じ並び）。
+const HUD_ITEM_TARGETS: [TargetItem; 3] =
+    [TargetItem::Heading, TargetItem::Depth, TargetItem::Speed];
+
 impl HudItem {
+    /// 全部の値を宣言順に並べた配列（BR-01）。値を足すと、下の表の長さの検査が止まる。
+    pub const ALL: [HudItem; 3] = [HudItem::Heading, HudItem::Depth, HudItem::Speed];
+
     fn from_wire(name: &WireName) -> Option<HudItem> {
-        match name.as_str() {
-            "heading" => Some(HudItem::Heading),
-            "depth" => Some(HudItem::Depth),
-            "speed" => Some(HudItem::Speed),
-            _ => None,
-        }
+        HUD_ITEM_WIRE_NAMES
+            .iter()
+            .position(|wire| wire.as_str() == name.as_str())
+            .and_then(|index| HudItem::ALL.get(index).copied())
     }
 
     pub fn target_item(self) -> TargetItem {
-        match self {
-            HudItem::Heading => TargetItem::Heading,
-            HudItem::Depth => TargetItem::Depth,
-            HudItem::Speed => TargetItem::Speed,
-        }
+        HUD_ITEM_TARGETS[self as usize]
     }
 
     /// 報告の本文に書く項目の名前。
     pub fn label(self) -> FixedText {
-        match self {
-            HudItem::Heading => FixedText::new("針路"),
-            HudItem::Depth => FixedText::new("深度"),
-            HudItem::Speed => FixedText::new("速力"),
-        }
+        HUD_ITEM_LABELS[self as usize]
     }
 }
 
-/// 下令を受け付けない理由（2.4）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CommandRejectReason {
+/// 下令を受け付けない理由の種類（2.4 の 5 値）。値を持たない列挙で、宣言順の添字で報告を引く（BR-02）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RejectKind {
     UnknownKind,
     NotFinite,
     InputBlank,
-    InputNotNumeric { items: Vec<HudItem> },
+    InputNotNumeric,
     MissionStateMismatch,
 }
 
-/// 下令欄の不備（CMD-16）。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InputFault {
-    AllBlank,
-    NotNumeric { items: Vec<HudItem> },
+/// 拒否 1 件。項目を持つのは `InputNotNumeric` だけで、その項目は `HudItem` の一覧に限る（S-9）。
+#[derive(Clone, PartialEq, Eq)]
+pub struct Rejection {
+    kind: RejectKind,
+    items: Vec<HudItem>,
 }
+
+/// 出力の形は、列挙だったころと同じにする（`NotFinite`、項目があるときは `InputNotNumeric { items: [...] }`）。
+/// 試験の記録（`tests/fixtures/replay/`）が、この形を比べるため。
+impl Debug for Rejection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.items
+            .first()
+            .map(|_| {
+                f.debug_struct("InputNotNumeric")
+                    .field("items", &self.items)
+                    .finish()
+            })
+            .unwrap_or_else(|| Debug::fmt(&self.kind, f))
+    }
+}
+
+impl Rejection {
+    pub fn new(kind: RejectKind) -> Rejection {
+        Rejection {
+            kind,
+            items: Vec::new(),
+        }
+    }
+
+    pub fn with_items(kind: RejectKind, items: Vec<HudItem>) -> Rejection {
+        Rejection { kind, items }
+    }
+
+    pub fn kind(&self) -> RejectKind {
+        self.kind
+    }
+
+    pub fn items(&self) -> &[HudItem] {
+        &self.items
+    }
+}
+
+/// 下令欄の不備の種類（CMD-16 の `fault`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FaultKind {
+    AllBlank,
+    NotNumeric,
+}
+
+/// 不備の種類から拒否の種類へ（宣言順）。
+const FAULT_REJECT_KINDS: [RejectKind; 2] = [RejectKind::InputBlank, RejectKind::InputNotNumeric];
 
 /// JSON の値から、有限とは限らない数値を読む。数値でなければ「なし」。
 fn unchecked_from_json(value: Option<&Value>) -> UncheckedNumber {
-    match value {
-        Some(Value::Number(number)) => UncheckedNumber::new(number.as_f64()),
-        _ => UncheckedNumber::new(None),
-    }
+    UncheckedNumber::new(value.and_then(Value::as_f64))
 }
 
 /// 数値でない・「なし」・f32 に収まらない値は作れない。
 fn unchecked_finite(value: UncheckedNumber) -> Result<Finite, NotFinite> {
-    match value.get() {
-        Some(raw) => Finite::new(raw as f32),
-        None => Err(NotFinite),
+    value
+        .get()
+        .ok_or(NotFinite)
+        .and_then(|raw| Finite::new(raw as f32))
+}
+
+/// 解釈前の下令 1 件。読めないもの（大きさの超過・JSON の誤り・オブジェクトでないもの）は、種類不明の拒否として積む。
+pub type RawCommand = Result<Value, Rejection>;
+
+pub fn raw_command(json: &WireJson) -> RawCommand {
+    if json.byte_len() > max_command_bytes() {
+        return Err(Rejection::new(RejectKind::UnknownKind));
+    }
+    serde_json::from_str::<Value>(json.as_str())
+        .ok()
+        .filter(Value::is_object)
+        .ok_or(Rejection::new(RejectKind::UnknownKind))
+}
+
+/// 指示を受け取る受け手（C-12 の後ろ）。種類ごとに 1 つのメソッドを持つ。既定の実装は置かない（BR-05）。
+pub trait InstructionReceiver {
+    fn heading(&mut self, command: &HeadingCommand);
+    fn depth(&mut self, command: &DepthCommand);
+    fn speed(&mut self, command: &SpeedCommand);
+    fn adjust(&mut self, command: &AdjustCommand);
+    fn silent(&mut self, command: &SilentCommand);
+    fn ping(&mut self, command: &PingCommand);
+    fn designate_target(&mut self, command: &DesignateTargetCommand);
+    fn fire_torpedo(&mut self, command: &FireTorpedoCommand);
+    fn deploy_decoy(&mut self, command: &DeployDecoyCommand);
+    fn start_broadcast(&mut self, command: &StartBroadcastCommand);
+    fn sortie(&mut self, command: &SortieCommand);
+    fn retry(&mut self, command: &RetryCommand);
+    fn return_to_selection(&mut self, command: &ReturnToSelectionCommand);
+    fn pause(&mut self, command: &PauseCommand);
+    fn resume(&mut self, command: &ResumeCommand);
+    fn input_fault(&mut self, command: &InputFaultCommand);
+    fn broadcast_asset(&mut self, command: &BroadcastAssetCommand);
+}
+
+/// 解釈を済ませた指示。種類ごとの型が、受け手の対応するメソッドを呼ぶ。
+pub trait Instruction: Debug {
+    fn deliver(&self, receiver: &mut dyn InstructionReceiver);
+}
+
+/// CMD-01 `heading`。数値は有限だが、範囲の丸めは渡す直前に行う。
+#[derive(Debug, Clone, PartialEq)]
+pub struct HeadingCommand(pub Finite);
+
+/// CMD-02 `depth`。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DepthCommand(pub Finite);
+
+/// CMD-03 `speed`。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpeedCommand(pub Finite);
+
+/// CMD-04 `adjust`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AdjustCommand {
+    pub item: HudItem,
+    pub direction: StepDirection,
+}
+
+/// CMD-05 `silent`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SilentCommand(pub SilentSwitch);
+
+/// CMD-06 `ping`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PingCommand;
+
+/// CMD-07 `designate_target`。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignateTargetCommand(pub TargetId);
+
+/// CMD-08 `fire_torpedo`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FireTorpedoCommand;
+
+/// CMD-09 `deploy_decoy`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeployDecoyCommand;
+
+/// CMD-10 `start_broadcast`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StartBroadcastCommand;
+
+/// CMD-11 `sortie`。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SortieCommand(pub AreaId);
+
+/// CMD-12 `retry`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RetryCommand;
+
+/// CMD-13 `return_to_selection`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReturnToSelectionCommand;
+
+/// CMD-14 `pause`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PauseCommand(pub PauseTrigger);
+
+/// CMD-15 `resume`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResumeCommand;
+
+/// CMD-16 `input_fault`。項目を持つのは `NotNumeric` だけで、`AllBlank` の項目は空。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputFaultCommand {
+    pub kind: FaultKind,
+    pub items: Vec<HudItem>,
+}
+
+impl InputFaultCommand {
+    /// C-12 自身が拒否にする（DE-03）ための拒否。
+    pub fn rejection(&self) -> Rejection {
+        Rejection::with_items(FAULT_REJECT_KINDS[self.kind as usize], self.items.clone())
     }
 }
 
-/// 解釈前の下令 1 件。読めないものは「種類不明」の印を付けて積む（拒否の報告を出すため）。
-#[derive(Debug, Clone, PartialEq)]
-pub enum RawCommand {
-    Unreadable,
-    Object(Value),
-}
-
-impl RawCommand {
-    pub fn from_json(json: &WireJson) -> RawCommand {
-        if json.byte_len() > max_command_bytes() {
-            return RawCommand::Unreadable;
-        }
-        match serde_json::from_str::<Value>(json.as_str()) {
-            Ok(value @ Value::Object(_)) => RawCommand::Object(value),
-            _ => RawCommand::Unreadable,
-        }
-    }
-}
-
-/// 解釈を済ませた下令。数値は有限だが、範囲の丸めは渡す直前に行う。
-#[derive(Debug, Clone, PartialEq)]
-pub enum Command {
-    Heading(Finite),
-    Depth(Finite),
-    Speed(Finite),
-    Adjust {
-        item: HudItem,
-        direction: StepDirection,
-    },
-    Silent(SilentSwitch),
-    Ping,
-    DesignateTarget(TargetId),
-    FireTorpedo,
-    DeployDecoy,
-    StartBroadcast,
-    Sortie(AreaId),
-    Retry,
-    ReturnToSelection,
-    Pause(PauseTrigger),
-    Resume,
-    InputFault(InputFault),
-    BroadcastAsset(Availability),
-}
+/// CMD-17 `broadcast_asset`。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BroadcastAssetCommand(pub Availability);
 
 /// 放送する曲を使えるか（CMD-17）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,175 +276,392 @@ pub enum Availability {
     Unavailable,
 }
 
-/// 2.5 の表の行。
+macro_rules! deliver_to {
+    ($($kind:ty => $method:ident),* $(,)?) => {
+        $(
+            impl Instruction for $kind {
+                fn deliver(&self, receiver: &mut dyn InstructionReceiver) {
+                    receiver.$method(self);
+                }
+            }
+        )*
+    };
+}
+
+deliver_to! {
+    HeadingCommand => heading,
+    DepthCommand => depth,
+    SpeedCommand => speed,
+    AdjustCommand => adjust,
+    SilentCommand => silent,
+    PingCommand => ping,
+    DesignateTargetCommand => designate_target,
+    FireTorpedoCommand => fire_torpedo,
+    DeployDecoyCommand => deploy_decoy,
+    StartBroadcastCommand => start_broadcast,
+    SortieCommand => sortie,
+    RetryCommand => retry,
+    ReturnToSelectionCommand => return_to_selection,
+    PauseCommand => pause,
+    ResumeCommand => resume,
+    InputFaultCommand => input_fault,
+    BroadcastAssetCommand => broadcast_asset,
+}
+
+/// 2.5 の表の行（指示のグループ）。値を持たない列挙で、宣言順の添字で受付の関数を引く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandGroup {
     /// CMD-01〜10、CMD-16。進行中だけ受け付ける。
-    Crew,
+    InProgressOnly,
     /// CMD-11〜15。C-11 が判定する。
-    Mission,
+    MissionDecides,
     /// CMD-17。どの状態でも受け付ける。
-    Session,
+    AnyState,
 }
 
-impl Command {
-    pub fn group(&self) -> CommandGroup {
-        match self {
-            Command::Heading(_)
-            | Command::Depth(_)
-            | Command::Speed(_)
-            | Command::Adjust { .. }
-            | Command::Silent(_)
-            | Command::Ping
-            | Command::DesignateTarget(_)
-            | Command::FireTorpedo
-            | Command::DeployDecoy
-            | Command::StartBroadcast
-            | Command::InputFault(_) => CommandGroup::Crew,
-            Command::Sortie(_)
-            | Command::Retry
-            | Command::ReturnToSelection
-            | Command::Pause(_)
-            | Command::Resume => CommandGroup::Mission,
-            Command::BroadcastAsset(_) => CommandGroup::Session,
-        }
-    }
+/// 読み取りの関数。JSON のオブジェクトから、種類ごとの指示を作る（数値の範囲は確かめる）。
+type ReadFn = fn(&Value) -> ReadResult;
+
+/// 読み取りの結果（指示か、拒否）。
+type ReadResult = Result<Box<dyn Instruction>, Rejection>;
+
+/// 種類の名前・グループ・読み取りの関数の組。17 行あり、名前は重ならない（2.5、S-6）。
+pub struct CommandRow {
+    pub name: WireName,
+    pub group: CommandGroup,
+    read: ReadFn,
 }
+
+/// CMD-01〜17 の表。`interpret` は、`kind` の文字列をこの表から `find` で引く。
+pub static COMMAND_TABLE: [CommandRow; 17] = [
+    CommandRow {
+        name: WireName::new_static("heading"),
+        group: CommandGroup::InProgressOnly,
+        read: read_heading,
+    },
+    CommandRow {
+        name: WireName::new_static("depth"),
+        group: CommandGroup::InProgressOnly,
+        read: read_depth,
+    },
+    CommandRow {
+        name: WireName::new_static("speed"),
+        group: CommandGroup::InProgressOnly,
+        read: read_speed,
+    },
+    CommandRow {
+        name: WireName::new_static("adjust"),
+        group: CommandGroup::InProgressOnly,
+        read: read_adjust,
+    },
+    CommandRow {
+        name: WireName::new_static("silent"),
+        group: CommandGroup::InProgressOnly,
+        read: read_silent,
+    },
+    CommandRow {
+        name: WireName::new_static("ping"),
+        group: CommandGroup::InProgressOnly,
+        read: read_ping,
+    },
+    CommandRow {
+        name: WireName::new_static("designate_target"),
+        group: CommandGroup::InProgressOnly,
+        read: read_designate_target,
+    },
+    CommandRow {
+        name: WireName::new_static("fire_torpedo"),
+        group: CommandGroup::InProgressOnly,
+        read: read_fire_torpedo,
+    },
+    CommandRow {
+        name: WireName::new_static("deploy_decoy"),
+        group: CommandGroup::InProgressOnly,
+        read: read_deploy_decoy,
+    },
+    CommandRow {
+        name: WireName::new_static("start_broadcast"),
+        group: CommandGroup::InProgressOnly,
+        read: read_start_broadcast,
+    },
+    CommandRow {
+        name: WireName::new_static("sortie"),
+        group: CommandGroup::MissionDecides,
+        read: read_sortie,
+    },
+    CommandRow {
+        name: WireName::new_static("retry"),
+        group: CommandGroup::MissionDecides,
+        read: read_retry,
+    },
+    CommandRow {
+        name: WireName::new_static("return_to_selection"),
+        group: CommandGroup::MissionDecides,
+        read: read_return_to_selection,
+    },
+    CommandRow {
+        name: WireName::new_static("pause"),
+        group: CommandGroup::MissionDecides,
+        read: read_pause,
+    },
+    CommandRow {
+        name: WireName::new_static("resume"),
+        group: CommandGroup::MissionDecides,
+        read: read_resume,
+    },
+    CommandRow {
+        name: WireName::new_static("input_fault"),
+        group: CommandGroup::InProgressOnly,
+        read: read_input_fault,
+    },
+    CommandRow {
+        name: WireName::new_static("broadcast_asset"),
+        group: CommandGroup::AnyState,
+        read: read_broadcast_asset,
+    },
+];
 
 /// 任務の状態ごとの受付の対応表（2.5）。変えるときはこの 1 か所だけ直す。
-pub fn accepts(group: CommandGroup, state: Option<&MissionState>) -> Acceptance {
-    match group {
-        CommandGroup::Crew => {
-            if matches!(state, Some(MissionState::Running { .. })) {
-                Acceptance::Accepted
-            } else {
-                Acceptance::Refused
-            }
-        }
-        CommandGroup::Mission | CommandGroup::Session => Acceptance::Accepted,
-    }
+pub fn accepts(group: CommandGroup, state: PhaseKind) -> Acceptance {
+    ACCEPTANCE_BY_GROUP[group as usize](state)
 }
 
-fn number(object: &Value, key: &WireName) -> Result<Finite, CommandRejectReason> {
+/// 受付の関数の表。並びは `CommandGroup` の宣言順（InProgressOnly・MissionDecides・AnyState）。
+const ACCEPTANCE_BY_GROUP: [fn(PhaseKind) -> Acceptance; 3] =
+    [crew_acceptance, open_acceptance, open_acceptance];
+
+/// 進行中だけ受け付ける（CMD-01〜10、CMD-16）。進行中かどうかは状態の種類の表で引く。
+fn crew_acceptance(state: PhaseKind) -> Acceptance {
+    state
+        .is_in_progress()
+        .map_or(Acceptance::Refused, |()| Acceptance::Accepted)
+}
+
+/// 状態によらず受け付ける（CMD-11〜15、CMD-17）。
+fn open_acceptance(_: PhaseKind) -> Acceptance {
+    Acceptance::Accepted
+}
+
+fn boxed<T: Instruction + 'static>(instruction: T) -> Box<dyn Instruction> {
+    Box::new(instruction)
+}
+
+fn number(object: &Value, key: &WireName) -> Result<Finite, Rejection> {
     unchecked_finite(unchecked_from_json(object.get(key.as_str())))
-        .map_err(|_| CommandRejectReason::NotFinite)
+        .map_err(|_| Rejection::new(RejectKind::NotFinite))
 }
 
 /// 文字列の項目。JSON の文字列でも名前の形（英数字と `_`、1〜32 文字）に合わないものは「種類不明」にする。
-fn text(object: &Value, key: &WireName) -> Result<WireName, CommandRejectReason> {
+fn text(object: &Value, key: &WireName) -> Result<WireName, Rejection> {
     object
         .get(key.as_str())
         .and_then(Value::as_str)
         .and_then(|raw| WireName::parse(raw).ok())
-        .ok_or(CommandRejectReason::UnknownKind)
+        .ok_or(Rejection::new(RejectKind::UnknownKind))
 }
 
 /// 真偽の項目。ない・真偽でないときは「数値でない」として拒否する。
-fn flag(object: &Value, key: &WireName) -> Result<Enablement, CommandRejectReason> {
-    match object.get(key.as_str()) {
-        Some(Value::Bool(true)) => Ok(Enablement::Enabled),
-        Some(Value::Bool(false)) => Ok(Enablement::Disabled),
-        _ => Err(CommandRejectReason::NotFinite),
-    }
+fn flag(object: &Value, key: &WireName) -> Result<Enablement, Rejection> {
+    // 真偽の値が実際にあったときだけ列挙に変える（E-2）。無いときは偽に倒さず拒否する（S-3）。
+    Enablement::from_optional(object.get(key.as_str()).and_then(Value::as_bool))
+        .ok_or(Rejection::new(RejectKind::NotFinite))
 }
 
-fn input_fault(object: &Value) -> Result<InputFault, CommandRejectReason> {
+/// 名前の表と値の表を、宣言順の添字で対応させて引く。
+fn pick<T: Copy>(names: &[WireName], values: &[T], name: &WireName) -> Option<T> {
+    names
+        .iter()
+        .position(|wire| wire.as_str() == name.as_str())
+        .and_then(|index| values.get(index).copied())
+}
+
+/// 真偽の項目（Enablement）から静粛航行の操作へ（宣言順: 有効・無効）。
+const SILENT_SWITCH_BY_ENABLEMENT: [SilentSwitch; 2] = [SilentSwitch::Start, SilentSwitch::Release];
+
+/// 真偽の項目（Enablement）から放送の曲の有無へ（宣言順: 有効・無効）。
+const AVAILABILITY_BY_ENABLEMENT: [Availability; 2] =
+    [Availability::Available, Availability::Unavailable];
+
+/// 向きの名前と値（宣言順）。
+const DIRECTION_WIRE_NAMES: [WireName; 2] = [
+    WireName::new_static("increase"),
+    WireName::new_static("decrease"),
+];
+const DIRECTION_VALUES: [StepDirection; 2] = [StepDirection::Increase, StepDirection::Decrease];
+
+/// 一時停止の契機の名前と値（宣言順）。
+const PAUSE_WIRE_NAMES: [WireName; 2] = [
+    WireName::new_static("requested"),
+    WireName::new_static("tab_hidden"),
+];
+const PAUSE_TRIGGERS: [PauseTrigger; 2] = [PauseTrigger::Requested, PauseTrigger::TabHidden];
+
+/// 下令欄の不備の名前と種類（宣言順）。
+const FAULT_WIRE_NAMES: [WireName; 2] = [
+    WireName::new_static("all_blank"),
+    WireName::new_static("not_numeric"),
+];
+const FAULT_KINDS: [FaultKind; 2] = [FaultKind::AllBlank, FaultKind::NotNumeric];
+
+/// 不備の種類ごとの項目の読み取り（宣言順）。`AllBlank` は項目を見ない。
+const FAULT_ITEM_READERS: [ItemsReader; 2] = [no_items, listed_items];
+
+/// 項目の読み取りの関数（JSON のオブジェクトから、項目の一覧か拒否を返す）。
+type ItemsReader = fn(&Value) -> Result<Vec<HudItem>, Rejection>;
+
+fn no_items(_: &Value) -> Result<Vec<HudItem>, Rejection> {
+    Ok(Vec::new())
+}
+
+fn listed_items(object: &Value) -> Result<Vec<HudItem>, Rejection> {
+    let listed: &Vec<Value> = object
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or(Rejection::new(RejectKind::UnknownKind))?;
+    let mut items: Vec<HudItem> = listed
+        .iter()
+        .map(|entry| {
+            entry
+                .as_str()
+                .and_then(|raw| WireName::parse(raw).ok())
+                .and_then(|name| HudItem::from_wire(&name))
+                .ok_or(Rejection::new(RejectKind::UnknownKind))
+        })
+        .collect::<Result<Vec<HudItem>, Rejection>>()?;
+    // 受け取った順ではなく、固定の順で並べて重ねない（B-04）。
+    items.sort();
+    items.dedup();
+    Count::of_len(items.len())
+        .occupancy()
+        .into_present()
+        .map(|()| items)
+        .ok_or(Rejection::new(RejectKind::UnknownKind))
+}
+
+fn read_finite(object: &Value, make: fn(Finite) -> Box<dyn Instruction>) -> ReadResult {
+    number(object, &WireName::new_static("value")).map(make)
+}
+
+fn read_heading(object: &Value) -> ReadResult {
+    read_finite(object, |value| boxed(HeadingCommand(value)))
+}
+
+fn read_depth(object: &Value) -> ReadResult {
+    read_finite(object, |value| boxed(DepthCommand(value)))
+}
+
+fn read_speed(object: &Value) -> ReadResult {
+    read_finite(object, |value| boxed(SpeedCommand(value)))
+}
+
+fn read_adjust(object: &Value) -> ReadResult {
+    let item_name: WireName = text(object, &WireName::new_static("item"))?;
+    let item: HudItem =
+        HudItem::from_wire(&item_name).ok_or(Rejection::new(RejectKind::UnknownKind))?;
+    let direction_name: WireName = text(object, &WireName::new_static("direction"))?;
+    let direction: StepDirection = pick(&DIRECTION_WIRE_NAMES, &DIRECTION_VALUES, &direction_name)
+        .ok_or(Rejection::new(RejectKind::UnknownKind))?;
+    Ok(boxed(AdjustCommand { item, direction }))
+}
+
+fn read_silent(object: &Value) -> ReadResult {
+    flag(object, &WireName::new_static("enabled")).map(|enablement| {
+        boxed(SilentCommand(
+            SILENT_SWITCH_BY_ENABLEMENT[enablement as usize],
+        ))
+    })
+}
+
+fn read_ping(_: &Value) -> ReadResult {
+    Ok(boxed(PingCommand))
+}
+
+fn read_designate_target(object: &Value) -> ReadResult {
+    object
+        .get("targetId")
+        .and_then(Value::as_u64)
+        .and_then(|raw| u32::try_from(raw).ok())
+        .and_then(TargetId::new)
+        .map(|target| boxed(DesignateTargetCommand(target)))
+        .ok_or(Rejection::new(RejectKind::NotFinite))
+}
+
+fn read_fire_torpedo(_: &Value) -> ReadResult {
+    Ok(boxed(FireTorpedoCommand))
+}
+
+fn read_deploy_decoy(_: &Value) -> ReadResult {
+    Ok(boxed(DeployDecoyCommand))
+}
+
+fn read_start_broadcast(_: &Value) -> ReadResult {
+    Ok(boxed(StartBroadcastCommand))
+}
+
+fn read_sortie(object: &Value) -> ReadResult {
+    let area = object
+        .get("areaId")
+        .and_then(Value::as_str)
+        .ok_or(Rejection::new(RejectKind::UnknownKind))?;
+    AreaId::parse(area)
+        .map(|area| boxed(SortieCommand(area)))
+        .map_err(|_| Rejection::new(RejectKind::UnknownKind))
+}
+
+fn read_retry(_: &Value) -> ReadResult {
+    Ok(boxed(RetryCommand))
+}
+
+fn read_return_to_selection(_: &Value) -> ReadResult {
+    Ok(boxed(ReturnToSelectionCommand))
+}
+
+fn read_pause(object: &Value) -> ReadResult {
+    let trigger: WireName = text(object, &WireName::new_static("trigger"))?;
+    pick(&PAUSE_WIRE_NAMES, &PAUSE_TRIGGERS, &trigger)
+        .map(|trigger| boxed(PauseCommand(trigger)))
+        .ok_or(Rejection::new(RejectKind::UnknownKind))
+}
+
+fn read_resume(_: &Value) -> ReadResult {
+    Ok(boxed(ResumeCommand))
+}
+
+fn read_input_fault(object: &Value) -> ReadResult {
     let fault: WireName = text(object, &WireName::new_static("fault"))?;
-    match fault.as_str() {
-        "all_blank" => Ok(InputFault::AllBlank),
-        "not_numeric" => {
-            let listed: &Vec<Value> = object
-                .get("items")
-                .and_then(Value::as_array)
-                .ok_or(CommandRejectReason::UnknownKind)?;
-            let mut items: Vec<HudItem> = Vec::new();
-            for entry in listed {
-                let name: WireName = entry
-                    .as_str()
-                    .and_then(|raw| WireName::parse(raw).ok())
-                    .ok_or(CommandRejectReason::UnknownKind)?;
-                items.push(HudItem::from_wire(&name).ok_or(CommandRejectReason::UnknownKind)?);
-            }
-            // 受け取った順ではなく、固定の順で並べて重ねない（B-04）。
-            items.sort();
-            items.dedup();
-            if items.is_empty() {
-                return Err(CommandRejectReason::UnknownKind);
-            }
-            Ok(InputFault::NotNumeric { items })
-        }
-        _ => Err(CommandRejectReason::UnknownKind),
-    }
+    let kind: FaultKind = pick(&FAULT_WIRE_NAMES, &FAULT_KINDS, &fault)
+        .ok_or(Rejection::new(RejectKind::UnknownKind))?;
+    let items: Vec<HudItem> = FAULT_ITEM_READERS[kind as usize](object)?;
+    Ok(boxed(InputFaultCommand { kind, items }))
 }
 
-/// 判定の順 ①種類 ②数値。値を使わない下令は、ほかのフィールドが何であっても受け付ける。
-pub fn interpret(raw: &RawCommand) -> Result<Command, CommandRejectReason> {
-    let RawCommand::Object(object) = raw else {
-        return Err(CommandRejectReason::UnknownKind);
-    };
-    let kind: WireName = text(object, &WireName::new_static("kind"))?;
-    match kind.as_str() {
-        "heading" => number(object, &WireName::new_static("value")).map(Command::Heading),
-        "depth" => number(object, &WireName::new_static("value")).map(Command::Depth),
-        "speed" => number(object, &WireName::new_static("value")).map(Command::Speed),
-        "adjust" => {
-            let item_name: WireName = text(object, &WireName::new_static("item"))?;
-            let item: HudItem =
-                HudItem::from_wire(&item_name).ok_or(CommandRejectReason::UnknownKind)?;
-            let direction_name: WireName = text(object, &WireName::new_static("direction"))?;
-            let direction: StepDirection = match direction_name.as_str() {
-                "increase" => StepDirection::Increase,
-                "decrease" => StepDirection::Decrease,
-                _ => return Err(CommandRejectReason::UnknownKind),
-            };
-            Ok(Command::Adjust { item, direction })
-        }
-        "silent" => Ok(Command::Silent(
-            match flag(object, &WireName::new_static("enabled"))? {
-                Enablement::Enabled => SilentSwitch::Start,
-                Enablement::Disabled => SilentSwitch::Release,
-            },
-        )),
-        "ping" => Ok(Command::Ping),
-        "designate_target" => object
-            .get("targetId")
-            .and_then(Value::as_u64)
-            .and_then(|raw| u32::try_from(raw).ok())
-            .and_then(TargetId::new)
-            .map(Command::DesignateTarget)
-            .ok_or(CommandRejectReason::NotFinite),
-        "fire_torpedo" => Ok(Command::FireTorpedo),
-        "deploy_decoy" => Ok(Command::DeployDecoy),
-        "start_broadcast" => Ok(Command::StartBroadcast),
-        "sortie" => {
-            let area = object
-                .get("areaId")
-                .and_then(Value::as_str)
-                .ok_or(CommandRejectReason::UnknownKind)?;
-            AreaId::parse(area)
-                .map(Command::Sortie)
-                .map_err(|_| CommandRejectReason::UnknownKind)
-        }
-        "retry" => Ok(Command::Retry),
-        "return_to_selection" => Ok(Command::ReturnToSelection),
-        "pause" => {
-            let trigger: WireName = text(object, &WireName::new_static("trigger"))?;
-            match trigger.as_str() {
-                "requested" => Ok(Command::Pause(PauseTrigger::Requested)),
-                "tab_hidden" => Ok(Command::Pause(PauseTrigger::TabHidden)),
-                _ => Err(CommandRejectReason::UnknownKind),
-            }
-        }
-        "resume" => Ok(Command::Resume),
-        "input_fault" => input_fault(object).map(Command::InputFault),
-        "broadcast_asset" => Ok(Command::BroadcastAsset(
-            match flag(object, &WireName::new_static("available"))? {
-                Enablement::Enabled => Availability::Available,
-                Enablement::Disabled => Availability::Unavailable,
-            },
-        )),
-        _ => Err(CommandRejectReason::UnknownKind),
-    }
+fn read_broadcast_asset(object: &Value) -> ReadResult {
+    flag(object, &WireName::new_static("available")).map(|enablement| {
+        boxed(BroadcastAssetCommand(
+            AVAILABILITY_BY_ENABLEMENT[enablement as usize],
+        ))
+    })
+}
+
+/// 読み取った指示と、その指示のグループ。受付の判定は、このグループで表を引いて行う。
+#[derive(Debug)]
+pub struct Reading {
+    pub group: CommandGroup,
+    pub instruction: Box<dyn Instruction>,
+}
+
+/// 判定の順 ①種類 ②数値 を済ませる。種類は表から `find` で引き、読み取りの関数で数値を確かめる。
+pub fn interpret(raw: RawCommand) -> Result<Reading, Rejection> {
+    let object: Value = raw?;
+    let kind: WireName = text(&object, &WireName::new_static("kind"))?;
+    let row: &CommandRow = COMMAND_TABLE
+        .iter()
+        .find(|row| row.name.as_str() == kind.as_str())
+        .ok_or(Rejection::new(RejectKind::UnknownKind))?;
+    (row.read)(&object).map(|instruction| Reading {
+        group: row.group,
+        instruction,
+    })
 }
 
 /// 未解釈のキュー。
@@ -346,7 +694,7 @@ impl CommandQueue {
             self.oversized = self.oversized.increment();
             return;
         }
-        self.pending.push_back(RawCommand::from_json(json));
+        self.pending.push_back(raw_command(json));
     }
 
     /// 積んでいる件数（大きすぎて積まなかった分を含む）。
@@ -362,7 +710,10 @@ impl CommandQueue {
     pub fn take_all(&mut self) -> Vec<RawCommand> {
         let mut all: Vec<RawCommand> = self.pending.drain(..).collect();
         let oversized: Count = std::mem::replace(&mut self.oversized, Count::of_len(0));
-        all.extend(std::iter::repeat_n(RawCommand::Unreadable, oversized.get()));
+        all.extend(std::iter::repeat_n(
+            Err(Rejection::new(RejectKind::UnknownKind)),
+            oversized.get(),
+        ));
         all
     }
 
@@ -379,9 +730,7 @@ thread_local! {
 /// C-15 の `send_command` が呼ぶ。パニックしない。
 pub fn push_command(json: &WireJson) {
     INBOX.with(|queue| {
-        if let Ok(mut queue) = queue.try_borrow_mut() {
-            queue.push(json);
-        }
+        let _ = queue.try_borrow_mut().map(|mut queue| queue.push(json));
     });
 }
 
@@ -418,9 +767,9 @@ pub fn inbox_dev_log() -> Vec<DevLogCode> {
 #[cfg(feature = "test-support")]
 pub fn reset_inbox() {
     INBOX.with(|queue| {
-        if let Ok(mut queue) = queue.try_borrow_mut() {
-            *queue = CommandQueue::default();
-        }
+        let _ = queue
+            .try_borrow_mut()
+            .map(|mut queue| *queue = CommandQueue::default());
     });
 }
 
@@ -428,36 +777,86 @@ pub fn reset_inbox() {
 mod tests {
     use super::*;
 
-    /// 試験用の下令。JSON の文字列を積む形に包む。
+    /// 試験用の下令。JSON の文字列を読み、指示の中身（Debug の形）か拒否を返す。
     macro_rules! read {
         ($json:expr) => {
-            interpret(&RawCommand::from_json(&WireJson::new(($json).to_string())))
+            interpret(raw_command(&WireJson::new(($json).to_string())))
+                .map(|reading| format!("{:?}", reading.instruction))
         };
+    }
+
+    /// 全部の値を宣言順に並べた配列（BR-01）。値を足すと、下の網羅の `match` のコンパイルが止まる。
+    const HUD_ITEMS: [HudItem; 3] = [HudItem::Heading, HudItem::Depth, HudItem::Speed];
+
+    // AC-branching-01 AC-branching-09 BR-01: 値 → 期待する行の中身。表とは別の書き方（網羅の match）で、値ごとの文言を書く
+    #[test]
+    fn hud_item_label_matches_the_expected_row_for_each_value() {
+        for item in HUD_ITEMS {
+            let expected: &str = match item {
+                HudItem::Heading => "針路",
+                HudItem::Depth => "深度",
+                HudItem::Speed => "速力",
+            };
+            assert_eq!(item.label().as_str(), expected, "{item:?}");
+        }
+    }
+
+    // AC-branching-01 BR-01: 宣言順の添字（`as usize`）が並びの位置と一致する。宣言順の入れ替えを止める（W-08）
+    #[test]
+    fn hud_items_are_listed_in_declaration_order() {
+        for (i, item) in HUD_ITEMS.iter().enumerate() {
+            assert_eq!(*item as usize, i, "{item:?} の添字が宣言順と違う");
+        }
+    }
+
+    // AC-branching-01 BR-01: 値 → 目標の項目。値ごとに同じ名前の項目になる
+    #[test]
+    fn hud_item_maps_to_the_target_item_of_the_same_name() {
+        for item in HUD_ITEMS {
+            let expected: TargetItem = match item {
+                HudItem::Heading => TargetItem::Heading,
+                HudItem::Depth => TargetItem::Depth,
+                HudItem::Speed => TargetItem::Speed,
+            };
+            assert_eq!(item.target_item(), expected, "{item:?}");
+        }
+    }
+
+    // AC-branching-01 BR-01: 指示の名前 → 値。仕様の名前（heading・depth・speed）だけが引け、それ以外は引けない
+    #[test]
+    fn hud_item_is_found_only_by_its_wire_name() {
+        for (name, expected) in [
+            ("heading", Some(HudItem::Heading)),
+            ("depth", Some(HudItem::Depth)),
+            ("speed", Some(HudItem::Speed)),
+            ("Heading", None),
+            ("", None),
+            ("heading ", None),
+            ("pitch", None),
+        ] {
+            let parsed: Option<HudItem> = WireName::parse(name)
+                .ok()
+                .and_then(|wire| HudItem::from_wire(&wire));
+            assert_eq!(parsed, expected, "{name:?}");
+        }
     }
 
     #[test]
     fn unreadable_and_unknown_are_unknown_kind() {
-        assert_eq!(read!("{ nope"), Err(CommandRejectReason::UnknownKind));
-        assert_eq!(
-            read!(r#"{"kind": 3}"#),
-            Err(CommandRejectReason::UnknownKind)
-        );
-        assert_eq!(
-            read!(r#"{"kind": "Heading", "value": 1}"#),
-            Err(CommandRejectReason::UnknownKind)
-        );
+        let unknown: Rejection = Rejection::new(RejectKind::UnknownKind);
+        assert_eq!(read!("{ nope"), Err(unknown.clone()));
+        assert_eq!(read!(r#"{"kind": 3}"#), Err(unknown.clone()));
+        assert_eq!(read!(r#"{"kind": "Heading", "value": 1}"#), Err(unknown));
     }
 
     #[test]
     fn numbers_must_be_finite_numbers() {
+        let not_finite: Rejection = Rejection::new(RejectKind::NotFinite);
         assert_eq!(
             read!(r#"{"kind": "depth", "value": null}"#),
-            Err(CommandRejectReason::NotFinite)
+            Err(not_finite.clone())
         );
-        assert_eq!(
-            read!(r#"{"kind": "depth", "value": "5"}"#),
-            Err(CommandRejectReason::NotFinite)
-        );
+        assert_eq!(read!(r#"{"kind": "depth", "value": "5"}"#), Err(not_finite));
         assert!(read!(r#"{"kind": "depth", "value": 5}"#).is_ok());
     }
 
@@ -468,7 +867,7 @@ mod tests {
                 read!(format!(
                     r#"{{"kind": "designate_target", "targetId": {raw}}}"#
                 )),
-                Err(CommandRejectReason::NotFinite)
+                Err(Rejection::new(RejectKind::NotFinite))
             );
         }
     }
@@ -480,16 +879,58 @@ mod tests {
         );
         assert_eq!(
             command,
-            Ok(Command::InputFault(InputFault::NotNumeric {
-                items: vec![HudItem::Heading, HudItem::Speed]
-            }))
+            Ok("InputFaultCommand { kind: NotNumeric, items: [Heading, Speed] }".to_string())
+        );
+    }
+
+    // AC-branching-01 BR-01: ALL の長さと表の長さ（2.1 の 2 つ目）
+    #[test]
+    fn hud_item_all_and_label_table_have_the_same_length() {
+        assert_eq!(HudItem::ALL.len(), HUD_ITEM_LABELS.len());
+        assert_eq!(HudItem::ALL.len(), HUD_ITEM_WIRE_NAMES.len());
+    }
+
+    // AC-branching-04 S-3: 真偽の項目が無い・真偽でないときは、今と同じ拒否のまま（偽に倒さない）
+    #[test]
+    fn missing_or_non_boolean_flags_stay_rejected() {
+        let not_finite: Rejection = Rejection::new(RejectKind::NotFinite);
+        assert_eq!(read!(r#"{"kind": "silent"}"#), Err(not_finite.clone()));
+        assert_eq!(
+            read!(r#"{"kind": "silent", "enabled": "true"}"#),
+            Err(not_finite.clone())
+        );
+        assert_eq!(read!(r#"{"kind": "broadcast_asset"}"#), Err(not_finite));
+        assert_eq!(
+            read!(r#"{"kind": "silent", "enabled": true}"#),
+            Ok("SilentCommand(Start)".to_string())
+        );
+        assert_eq!(
+            read!(r#"{"kind": "silent", "enabled": false}"#),
+            Ok("SilentCommand(Release)".to_string())
+        );
+        assert_eq!(
+            read!(r#"{"kind": "broadcast_asset", "available": false}"#),
+            Ok("BroadcastAssetCommand(Unavailable)".to_string())
         );
     }
 
     #[test]
     fn crew_group_is_accepted_only_while_running() {
-        assert_eq!(accepts(CommandGroup::Crew, None), Acceptance::Refused);
-        assert_eq!(accepts(CommandGroup::Mission, None), Acceptance::Accepted);
-        assert_eq!(accepts(CommandGroup::Session, None), Acceptance::Accepted);
+        assert_eq!(
+            accepts(CommandGroup::InProgressOnly, PhaseKind::Standby),
+            Acceptance::Refused
+        );
+        assert_eq!(
+            accepts(CommandGroup::InProgressOnly, PhaseKind::Running),
+            Acceptance::Accepted
+        );
+        assert_eq!(
+            accepts(CommandGroup::MissionDecides, PhaseKind::Standby),
+            Acceptance::Accepted
+        );
+        assert_eq!(
+            accepts(CommandGroup::AnyState, PhaseKind::Standby),
+            Acceptance::Accepted
+        );
     }
 }

@@ -4,8 +4,16 @@
 
 mod data;
 
+use std::fmt::Debug;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use crate::bridge::events::{absolute, number};
+use crate::mission::judge::{CrossLine, Goal, LeaveCircle, SURFACING_DEPTH_LIMIT, Surface};
 use crate::units::{
-    AreaId, Containment, Depth, Distance, Heading, HorizontalPosition, PlacementName, Speed,
+    AreaId, Containment, Depth, Distance, Finite, Heading, HorizontalPosition, PlacementName,
+    Speed, WireName,
 };
 
 pub use crate::units::{AreaName, LayerStrength, ObjectiveText, TerrainSeed};
@@ -22,6 +30,15 @@ pub enum TerrainShape {
     Basin,
     /// 全体が浅い大陸棚。
     Shelf,
+}
+
+impl TerrainShape {
+    /// 宣言順の全部の値（表の添字と長さの確認に使う）。
+    pub const ALL: [TerrainShape; 3] = [
+        TerrainShape::Slope,
+        TerrainShape::Basin,
+        TerrainShape::Shelf,
+    ];
 }
 
 /// 地形のもと。
@@ -181,6 +198,60 @@ pub enum EntityKind {
     Iceberg,
 }
 
+impl EntityKind {
+    /// 宣言順の全部の値（表の添字と長さの確認に使う）。
+    pub const ALL: [EntityKind; 5] = [
+        EntityKind::CivilianTanker,
+        EntityKind::EnemySurfaceShip,
+        EntityKind::EnemyHelicopter,
+        EntityKind::EnemySubmarine,
+        EntityKind::Iceberg,
+    ];
+
+    /// 種別ごとの深度の決まり。宣言順の添字で引く。
+    fn depth_rule(self) -> DepthRule {
+        DEPTH_RULES[self as usize]
+    }
+}
+
+/// 深度の決まり。敵原潜だけが深度を持ち、ほかは持たない。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DepthRule {
+    Required,
+    Forbidden,
+}
+
+impl DepthRule {
+    /// 深度の有無が決まりに合えば、その深度を返す。合わないときは `None`。
+    /// 戻り値の外側の `Option` が拒否、内側の `Option` が深度の有無。
+    fn checked(self, depth: Option<Depth>) -> Option<Option<Depth>> {
+        DEPTH_CHECKS[self as usize](depth)
+    }
+}
+
+/// 種別ごとの深度の決まり（`EntityKind::ALL` と同じ宣言順）。
+const DEPTH_RULES: [DepthRule; 5] = [
+    DepthRule::Forbidden,
+    DepthRule::Forbidden,
+    DepthRule::Forbidden,
+    DepthRule::Required,
+    DepthRule::Forbidden,
+];
+
+/// `DepthRule` の宣言順に並べた検査の表。
+const DEPTH_CHECKS: [DepthCheck; 2] = [require_depth, forbid_depth];
+
+/// 深度の検査の型。外側の `Option` が拒否、内側の `Option` が深度の有無。
+type DepthCheck = fn(Option<Depth>) -> Option<Option<Depth>>;
+
+fn require_depth(depth: Option<Depth>) -> Option<Option<Depth>> {
+    depth.map(Some)
+}
+
+fn forbid_depth(depth: Option<Depth>) -> Option<Option<Depth>> {
+    depth.map_or(Some(None), |_| None)
+}
+
 /// 配置定義（E-17）。開始位置と経路は定義にだけ持つ。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entity {
@@ -200,9 +271,7 @@ impl Entity {
         depth: Option<Depth>,
         route: Route,
     ) -> Option<Entity> {
-        if (kind == EntityKind::EnemySubmarine) != depth.is_some() {
-            return None;
-        }
+        let depth = kind.depth_rule().checked(depth)?;
         Some(Entity {
             name,
             kind,
@@ -233,7 +302,7 @@ impl Entity {
     }
 }
 
-/// 達成条件の図形の種類。
+/// 達成条件の図形の種類。値を持たない列挙（BR-01）。NTF-01 の `goal.kind` の名前は C-14 の表が持つ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FigureKind {
     BreakthroughLine,
@@ -241,60 +310,217 @@ pub enum FigureKind {
     SurfacingPosition,
 }
 
-/// 達成条件の図形。海域ごとに別の型の値を持ち、ほかの海域の項目へ値を詰めない。判定は C-11。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Figure {
-    /// 南から北へ越える線分。
-    BreakthroughLine {
-        from: HorizontalPosition,
-        to: HorizontalPosition,
-    },
-    /// 外へ出たときに達成する円。
-    EncirclementArea(Circle),
-    /// 中に着いたときに達成する円。
-    SurfacingPosition(Circle),
+/// 達成条件の図形。場合ごとの型（`BreakthroughLine`・`EncirclementArea`・`SurfacingPosition`）が実装する。判定は C-11。
+/// 使う側が必要な値を、このメソッドから直接受け取る（既定の実装は置かない）。
+pub trait Figure: Debug + Send + Sync {
+    fn kind(&self) -> FigureKind;
+    /// 開始位置から達成条件を作る（C-11 の判定に渡す）。
+    fn goal(&self, start: HorizontalPosition) -> Box<dyn Goal>;
+    /// 図形の JSON（種類の名前は呼ぶ側が渡す）。
+    fn goal_json(&self, kind: &WireName) -> Value;
+    /// 図形の位置（突破線は 2 点、円は中心）。全部の位置の集計に使う。
+    fn points(&self) -> Vec<HorizontalPosition>;
+    /// 自艦を置く位置（試験の補助。達成させるときの位置）。
+    fn chase_point(&self, start: HorizontalPosition) -> HorizontalPosition;
+    /// 試験用。円でなければパニックする。
+    #[cfg(feature = "test-support")]
+    fn circle(&self) -> Circle;
+    /// 試験用。浮上位置でなければパニックする。
+    #[cfg(feature = "test-support")]
+    fn surfacing(&self) -> Circle;
+    /// 試験用。突破線でなければパニックする。
+    #[cfg(feature = "test-support")]
+    fn line(&self) -> (HorizontalPosition, HorizontalPosition);
 }
 
-impl Figure {
-    pub fn kind(self) -> FigureKind {
-        match self {
-            Figure::BreakthroughLine { .. } => FigureKind::BreakthroughLine,
-            Figure::EncirclementArea(_) => FigureKind::EncirclementArea,
-            Figure::SurfacingPosition(_) => FigureKind::SurfacingPosition,
-        }
+/// 円の図形の、試験の補助で使う自艦の位置（範囲の外側・半径の外へ 100 m）。
+fn outside_circle(area: Circle) -> HorizontalPosition {
+    HorizontalPosition::new(
+        Finite::or_zero(area.center().east().get() + area.radius().get() + 100.0),
+        area.center().north(),
+    )
+}
+
+/// 突破線。南から北へ越える線分。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BreakthroughLine {
+    from: HorizontalPosition,
+    to: HorizontalPosition,
+}
+
+impl BreakthroughLine {
+    pub fn new(from: HorizontalPosition, to: HorizontalPosition) -> BreakthroughLine {
+        BreakthroughLine { from, to }
+    }
+}
+
+impl Figure for BreakthroughLine {
+    fn kind(&self) -> FigureKind {
+        FigureKind::BreakthroughLine
     }
 
-    pub fn as_circle(self) -> Option<Circle> {
-        match self {
-            Figure::EncirclementArea(c) | Figure::SurfacingPosition(c) => Some(c),
-            Figure::BreakthroughLine { .. } => None,
-        }
+    fn goal(&self, start: HorizontalPosition) -> Box<dyn Goal> {
+        Box::new(CrossLine::new(self.from, self.to, start))
     }
 
-    pub fn as_line(self) -> Option<(HorizontalPosition, HorizontalPosition)> {
-        match self {
-            Figure::BreakthroughLine { from, to } => Some((from, to)),
-            _ => None,
-        }
+    fn goal_json(&self, kind: &WireName) -> Value {
+        json!({
+            "kind": kind.as_str(),
+            "from": absolute(self.from),
+            "to": absolute(self.to),
+        })
     }
 
-    /// 試験用。種類が違えばパニックする（本番の経路は `as_circle` を使う）。
+    fn points(&self) -> Vec<HorizontalPosition> {
+        vec![self.from, self.to]
+    }
+
+    fn chase_point(&self, start: HorizontalPosition) -> HorizontalPosition {
+        HorizontalPosition::new(
+            start.east(),
+            Finite::or_zero(self.from.north().get().max(self.to.north().get()) + 100.0),
+        )
+    }
+
     #[cfg(feature = "test-support")]
-    pub fn center(self) -> HorizontalPosition {
-        self.as_circle().expect("circle figure").center()
+    fn circle(&self) -> Circle {
+        panic!("円の図形ではない")
     }
 
-    /// 試験用。種類が違えばパニックする。
     #[cfg(feature = "test-support")]
-    pub fn radius(self) -> Distance {
-        self.as_circle().expect("circle figure").radius()
+    fn surfacing(&self) -> Circle {
+        panic!("浮上位置の図形ではない")
     }
 
-    /// 試験用。種類が違えばパニックする。
     #[cfg(feature = "test-support")]
-    pub fn endpoints(self) -> (HorizontalPosition, HorizontalPosition) {
-        self.as_line().expect("line figure")
+    fn line(&self) -> (HorizontalPosition, HorizontalPosition) {
+        (self.from, self.to)
     }
+}
+
+/// 包囲網の範囲。外へ出たときに達成する円。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EncirclementArea {
+    area: Circle,
+}
+
+impl EncirclementArea {
+    pub fn new(area: Circle) -> EncirclementArea {
+        EncirclementArea { area }
+    }
+}
+
+impl Figure for EncirclementArea {
+    fn kind(&self) -> FigureKind {
+        FigureKind::EncirclementArea
+    }
+
+    fn goal(&self, _start: HorizontalPosition) -> Box<dyn Goal> {
+        Box::new(LeaveCircle::new(self.area))
+    }
+
+    fn goal_json(&self, kind: &WireName) -> Value {
+        circle_goal(kind, self.area)
+    }
+
+    fn points(&self) -> Vec<HorizontalPosition> {
+        vec![self.area.center()]
+    }
+
+    fn chase_point(&self, _start: HorizontalPosition) -> HorizontalPosition {
+        outside_circle(self.area)
+    }
+
+    #[cfg(feature = "test-support")]
+    fn circle(&self) -> Circle {
+        self.area
+    }
+
+    #[cfg(feature = "test-support")]
+    fn surfacing(&self) -> Circle {
+        panic!("浮上位置の図形ではない")
+    }
+
+    #[cfg(feature = "test-support")]
+    fn line(&self) -> (HorizontalPosition, HorizontalPosition) {
+        panic!("突破線の図形ではない")
+    }
+}
+
+/// 浮上位置。中に着いたときに達成する円。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfacingPosition {
+    area: Circle,
+}
+
+impl SurfacingPosition {
+    pub fn new(area: Circle) -> SurfacingPosition {
+        SurfacingPosition { area }
+    }
+}
+
+impl Figure for SurfacingPosition {
+    fn kind(&self) -> FigureKind {
+        FigureKind::SurfacingPosition
+    }
+
+    fn goal(&self, _start: HorizontalPosition) -> Box<dyn Goal> {
+        Box::new(Surface::new(self.area, SURFACING_DEPTH_LIMIT))
+    }
+
+    fn goal_json(&self, kind: &WireName) -> Value {
+        circle_goal(kind, self.area)
+    }
+
+    fn points(&self) -> Vec<HorizontalPosition> {
+        vec![self.area.center()]
+    }
+
+    fn chase_point(&self, _start: HorizontalPosition) -> HorizontalPosition {
+        outside_circle(self.area)
+    }
+
+    #[cfg(feature = "test-support")]
+    fn circle(&self) -> Circle {
+        self.area
+    }
+
+    #[cfg(feature = "test-support")]
+    fn surfacing(&self) -> Circle {
+        self.area
+    }
+
+    #[cfg(feature = "test-support")]
+    fn line(&self) -> (HorizontalPosition, HorizontalPosition) {
+        panic!("突破線の図形ではない")
+    }
+}
+
+/// 試験用。円の図形でなければパニックする。
+#[cfg(feature = "test-support")]
+impl dyn Figure {
+    pub fn center(&self) -> HorizontalPosition {
+        self.circle().center()
+    }
+
+    /// 試験用。円の図形でなければパニックする。
+    pub fn radius(&self) -> Distance {
+        self.circle().radius()
+    }
+
+    /// 試験用。突破線でなければパニックする。
+    pub fn endpoints(&self) -> (HorizontalPosition, HorizontalPosition) {
+        self.line()
+    }
+}
+
+/// 円の図形の JSON（中心と半径）。突破線以外の場合で使う。
+pub(crate) fn circle_goal(kind: &WireName, area: Circle) -> Value {
+    json!({
+        "kind": kind.as_str(),
+        "center": absolute(area.center()),
+        "radiusM": number(Finite::or_zero(area.radius().get())),
+    })
 }
 
 /// 自艦の開始。
@@ -369,7 +595,7 @@ pub enum DefinitionFault {
 }
 
 /// 海域定義（E-05）。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct AreaDefinition {
     id: AreaId,
     name: AreaName,
@@ -381,7 +607,7 @@ pub struct AreaDefinition {
     polynyas: Vec<Polynya>,
     own_start: OwnStart,
     entities: Vec<Entity>,
-    figure: Figure,
+    figure: Arc<dyn Figure>,
 }
 
 /// 組み立てに渡す値の束。
@@ -396,7 +622,7 @@ pub(crate) struct AreaParts {
     pub polynyas: Vec<Polynya>,
     pub own_start: OwnStart,
     pub entities: Vec<Entity>,
-    pub figure: Figure,
+    pub figure: Arc<dyn Figure>,
 }
 
 impl AreaDefinition {
@@ -478,17 +704,14 @@ impl AreaDefinition {
         self.find_entity(&name).cloned().expect("known entity name")
     }
 
-    pub fn achievement_figure(&self) -> Figure {
-        self.figure
+    pub fn achievement_figure(&self) -> Arc<dyn Figure> {
+        Arc::clone(&self.figure)
     }
 
     /// 試験用。浮上位置の図形を持たない海域ではパニックする。
     #[cfg(feature = "test-support")]
     pub fn surfacing_circle(&self) -> Circle {
-        match self.figure {
-            Figure::SurfacingPosition(c) => c,
-            _ => panic!("this area has no surfacing position"),
-        }
+        self.figure.surfacing()
     }
 
     /// 開始位置・配置と経路の点・図形・ポリニアの中心をすべて返す。
@@ -498,10 +721,7 @@ impl AreaDefinition {
             out.push(e.start());
             out.extend_from_slice(e.route().points());
         }
-        match self.figure {
-            Figure::BreakthroughLine { from, to } => out.extend([from, to]),
-            Figure::EncirclementArea(c) | Figure::SurfacingPosition(c) => out.push(c.center()),
-        }
+        out.extend(self.figure.points());
         out.extend(self.polynyas.iter().map(|p| p.center()));
         out
     }
@@ -514,12 +734,14 @@ impl AreaDefinition {
         let half = AREA_SIDE_M.get() / 2.0;
         let inside =
             |p: &HorizontalPosition| p.east().get().abs() <= half && p.north().get().abs() <= half;
-        if !self.all_positions().iter().all(inside) {
-            return Err(DefinitionFault::PositionOutOfArea);
-        }
-        if self.polynyas.iter().any(|p| p.radius().get() <= 0.0) {
-            return Err(DefinitionFault::NonPositiveRadius);
-        }
+        self.all_positions()
+            .into_iter()
+            .find(|p| !inside(p))
+            .map_or(Ok(()), |_| Err(DefinitionFault::PositionOutOfArea))?;
+        self.polynyas
+            .iter()
+            .find(|p| p.radius().get() <= 0.0)
+            .map_or(Ok(()), |_| Err(DefinitionFault::NonPositiveRadius))?;
         Ok(())
     }
 
@@ -543,4 +765,58 @@ pub fn list() -> Vec<AreaSummary> {
 /// 海域 ID から定義を引く。ID の完全一致だけで探す。
 pub fn lookup(id: &AreaId) -> Option<AreaDefinition> {
     data::definitions().into_iter().find(|d| d.id() == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::units::Finite;
+
+    fn entity_kind_depth_rule_row(kind: EntityKind) -> DepthRule {
+        match kind {
+            EntityKind::CivilianTanker => DepthRule::Forbidden,
+            EntityKind::EnemySurfaceShip => DepthRule::Forbidden,
+            EntityKind::EnemyHelicopter => DepthRule::Forbidden,
+            EntityKind::EnemySubmarine => DepthRule::Required,
+            EntityKind::Iceberg => DepthRule::Forbidden,
+        }
+    }
+
+    #[test]
+    fn entity_kind_table_rows_match_each_kind() {
+        assert_eq!(EntityKind::ALL.len(), DEPTH_RULES.len());
+        for (i, kind) in EntityKind::ALL.iter().enumerate() {
+            assert_eq!(*kind as usize, i);
+            assert_eq!(kind.depth_rule(), entity_kind_depth_rule_row(*kind));
+        }
+    }
+
+    #[test]
+    fn terrain_shape_all_is_in_declaration_order() {
+        for (i, shape) in TerrainShape::ALL.iter().enumerate() {
+            assert_eq!(*shape as usize, i);
+        }
+    }
+
+    #[test]
+    fn validate_rejects_position_outside_area() {
+        let mut d: AreaDefinition = data::definitions().remove(0);
+        let outside = HorizontalPosition::new(
+            Finite::new(3000.0).expect("有限"),
+            Finite::new(0.0).expect("有限"),
+        );
+        d.own_start.position = outside;
+        assert_eq!(d.validate(), Err(DefinitionFault::PositionOutOfArea));
+    }
+
+    #[test]
+    fn validate_rejects_non_positive_radius() {
+        let mut d: AreaDefinition = data::definitions().remove(2);
+        let center = HorizontalPosition::new(
+            Finite::new(0.0).expect("有限"),
+            Finite::new(1500.0).expect("有限"),
+        );
+        d.polynyas[0] = Circle::new(center, Distance::from_const(0.0));
+        assert_eq!(d.validate(), Err(DefinitionFault::NonPositiveRadius));
+    }
 }

@@ -9,11 +9,15 @@ use crate::scenario::{Current, OwnStart};
 use crate::submarine::arrival::{ArrivalTracker, Goals, Observed};
 use crate::submarine::control::{
     ContactSpeed, CrossingDirection, DepthOrder, DescentRate, HoldCause, NavigationMode,
-    OrderRanges, RangeAdjustment, SilentSpeedCheck, SilentSwitch, SpeedOrder, StepDirection,
-    TargetItem, TargetValue, TurnRate, exceeds_silent_limit, next_depth, next_heading, next_speed,
-    next_trim, operating_speed, silent_speed_limit, speed_as_order,
+    OrderRanges, RangeAdjustment, SilentSwitch, SpeedOrder, StepDirection, TargetItem, TurnRate,
+    mode_change, next_depth, next_heading, next_speed, next_trim, operating_speed, over_speed_cap,
+    speed_as_order,
 };
-use crate::submarine::{OwnShipEvent, OwnShipOrder, SeaSample};
+use crate::submarine::{
+    Contacted, DepthTargetHeld, DepthTargetUpdated, HeadingTargetUpdated, ModeChanged,
+    OrderReceiver, OwnShipFact, OwnShipOrder, SeaSample, SetDepth, SetHeading, SetSpeed,
+    SilentSpeedLimited, SpeedTargetUpdated, StepTarget, SwitchSilent, ThermoclineCrossed,
+};
 use crate::units::{
     Depth, Distance, Finite, FrameDeltaSeconds, Heading, HorizontalPosition, KNOT_TO_MPS,
     MissionClock, NoiseLevel, Position, Speed, Trim,
@@ -55,6 +59,60 @@ struct HeldDepth {
     cause: Option<HoldCause>,
 }
 
+/// サーモクラインの一方の側から、幅の外へ抜けたときの移り先と向き。
+#[derive(Debug, Clone, Copy)]
+struct LayerExit {
+    to: LayerSide,
+    direction: CrossingDirection,
+}
+
+/// 項目ごとの増減の動き（添字は `TargetItem` の宣言順）。
+type StepAction = fn(&mut OwnShipState, StepDirection, &SeaSample) -> Vec<Box<dyn OwnShipFact>>;
+const STEP_ACTIONS: [StepAction; 3] = [
+    |state, direction, _| state.step_heading(direction),
+    |state, direction, sea| state.step_depth(direction, sea),
+    |state, direction, _| state.step_speed(direction),
+];
+
+/// 要求を 1 件ずつ状態に適用する受け手。出た出来事を出した順に溜める。
+struct OrderApplication<'a> {
+    state: &'a mut OwnShipState,
+    sea: &'a SeaSample,
+    facts: Vec<Box<dyn OwnShipFact>>,
+}
+
+impl OrderReceiver for OrderApplication<'_> {
+    fn set_heading(&mut self, order: &SetHeading) {
+        let facts: Vec<Box<dyn OwnShipFact>> =
+            self.state.set_heading(order.heading, order.adjustment);
+        self.facts.extend(facts);
+    }
+
+    fn set_depth(&mut self, order: &SetDepth) {
+        let facts: Vec<Box<dyn OwnShipFact>> =
+            self.state
+                .set_depth(order.requested, order.adjustment, self.sea);
+        self.facts.extend(facts);
+    }
+
+    fn set_speed(&mut self, order: &SetSpeed) {
+        let facts: Vec<Box<dyn OwnShipFact>> = self.state.set_speed(order.speed, order.adjustment);
+        self.facts.extend(facts);
+    }
+
+    fn step_target(&mut self, order: &StepTarget) {
+        let facts: Vec<Box<dyn OwnShipFact>> =
+            self.state
+                .step_target(order.item, order.direction, self.sea);
+        self.facts.extend(facts);
+    }
+
+    fn switch_silent(&mut self, order: &SwitchSilent) {
+        let facts: Vec<Box<dyn OwnShipFact>> = self.state.switch_silent(order.switch);
+        self.facts.extend(facts);
+    }
+}
+
 impl OwnShipState {
     /// 準備（3.5）。速力 0 kt、目標は開始値、命令された速力は 0 kt、航行モードは通常、トリムは 0°。
     pub fn new(start: OwnStart) -> OwnShipState {
@@ -63,7 +121,7 @@ impl OwnShipState {
             heading: start.heading(),
             depth: start.depth(),
             speed: Speed::new(zero),
-            trim: Trim::new(zero).unwrap_or_else(|_| unreachable!("0 は範囲内")),
+            trim: Trim::ZERO,
             position: start.position(),
             target_heading: start.heading(),
             target_depth: start.depth(),
@@ -133,31 +191,19 @@ impl OwnShipState {
         let _ = self.detect_crossing(layer);
     }
 
-    fn target_value(&self, item: TargetItem) -> TargetValue {
-        match item {
-            TargetItem::Heading => TargetValue::Heading(self.target_heading),
-            TargetItem::Depth => TargetValue::Depth(self.target_depth),
-            TargetItem::Speed => TargetValue::Speed(self.ordered_speed),
-        }
-    }
-
-    fn current_value(&self, item: TargetItem) -> TargetValue {
-        match item {
-            TargetItem::Heading => TargetValue::Heading(self.heading),
-            TargetItem::Depth => TargetValue::Depth(self.depth),
-            TargetItem::Speed => TargetValue::Speed(speed_as_order(self.speed)),
-        }
-    }
-
     /// 要求を 1 件受け付ける（OS-REQ-01〜05）。時計が止まっていても処理する。
-    pub fn apply_order(&mut self, order: OwnShipOrder, sea: &SeaSample) -> Vec<OwnShipEvent> {
-        match order {
-            OwnShipOrder::Heading(heading, adjustment) => self.set_heading(heading, adjustment),
-            OwnShipOrder::Depth(depth, adjustment) => self.set_depth(depth, adjustment, sea),
-            OwnShipOrder::Speed(speed, adjustment) => self.set_speed(speed, adjustment),
-            OwnShipOrder::Step { item, direction } => self.step_target(item, direction, sea),
-            OwnShipOrder::Silent(switch) => self.switch_silent(switch),
-        }
+    pub fn apply_order(
+        &mut self,
+        order: &dyn OwnShipOrder,
+        sea: &SeaSample,
+    ) -> Vec<Box<dyn OwnShipFact>> {
+        let mut application: OrderApplication<'_> = OrderApplication {
+            state: self,
+            sea,
+            facts: Vec::new(),
+        };
+        order.deliver(&mut application);
+        application.facts
     }
 
     /// 増減は常に範囲内として扱う（ownship.md 2.2）。
@@ -166,23 +212,45 @@ impl OwnShipState {
         item: TargetItem,
         direction: StepDirection,
         sea: &SeaSample,
-    ) -> Vec<OwnShipEvent> {
-        let in_range = RangeAdjustment::InRange;
-        match OrderRanges::step(item, direction, self.target_value(item)) {
-            TargetValue::Heading(heading) => self.set_heading(heading, in_range),
-            TargetValue::Depth(depth) => self.set_depth(
-                OrderRanges::depth(Finite::or_zero(depth.get())).0,
-                in_range,
-                sea,
-            ),
-            TargetValue::Speed(speed) => self.set_speed(speed, in_range),
-        }
+    ) -> Vec<Box<dyn OwnShipFact>> {
+        STEP_ACTIONS[item as usize](self, direction, sea)
     }
 
-    fn set_heading(&mut self, heading: Heading, adjustment: RangeAdjustment) -> Vec<OwnShipEvent> {
+    fn step_heading(&mut self, direction: StepDirection) -> Vec<Box<dyn OwnShipFact>> {
+        let next: Heading = OrderRanges::step_heading(direction, self.target_heading);
+        self.set_heading(next, RangeAdjustment::InRange)
+    }
+
+    fn step_depth(
+        &mut self,
+        direction: StepDirection,
+        sea: &SeaSample,
+    ) -> Vec<Box<dyn OwnShipFact>> {
+        let next: Depth = OrderRanges::step_depth(direction, self.target_depth);
+        self.set_depth(
+            OrderRanges::depth(Finite::or_zero(next.get())).0,
+            RangeAdjustment::InRange,
+            sea,
+        )
+    }
+
+    fn step_speed(&mut self, direction: StepDirection) -> Vec<Box<dyn OwnShipFact>> {
+        let next: SpeedOrder = OrderRanges::step_speed(direction, self.ordered_speed);
+        self.set_speed(next, RangeAdjustment::InRange)
+    }
+
+    fn set_heading(
+        &mut self,
+        heading: Heading,
+        adjustment: RangeAdjustment,
+    ) -> Vec<Box<dyn OwnShipFact>> {
         self.target_heading = heading;
         self.arrivals.arm(TargetItem::Heading);
-        vec![self.target_updated(TargetValue::Heading(heading), adjustment)]
+        vec![Box::new(HeadingTargetUpdated {
+            new_target: heading,
+            current: self.heading,
+            adjustment,
+        })]
     }
 
     fn set_depth(
@@ -190,71 +258,70 @@ impl OwnShipState {
         requested: DepthOrder,
         adjustment: RangeAdjustment,
         sea: &SeaSample,
-    ) -> Vec<OwnShipEvent> {
+    ) -> Vec<Box<dyn OwnShipFact>> {
         // 海底の深度が引けないとき（SE-11）は、目標も出来事も変えずに要求を飛ばす。
-        let Some(held) = held_depth(requested, sea) else {
-            return Vec::new();
-        };
-        self.target_depth = held.depth;
-        self.arrivals.arm(TargetItem::Depth);
-        // 留めたことは調整の種類に含めない（DE-06 は DepthTargetHeld で報告する）。
-        let mut events: Vec<OwnShipEvent> =
-            vec![self.target_updated(TargetValue::Depth(held.depth), adjustment)];
-        if let Some(cause) = held.cause {
-            events.push(OwnShipEvent::DepthTargetHeld {
-                requested,
-                held: held.depth,
-                cause,
-            });
-        }
-        events
+        held_depth(requested, sea).map_or_else(Vec::new, |held| {
+            self.target_depth = held.depth;
+            self.arrivals.arm(TargetItem::Depth);
+            // 留めたことは調整の種類に含めない（DE-06 は DepthTargetHeld で報告する）。
+            let mut events: Vec<Box<dyn OwnShipFact>> = vec![Box::new(DepthTargetUpdated {
+                new_target: held.depth,
+                current: self.depth,
+                adjustment,
+            })];
+            events.extend(held.cause.map(|cause| -> Box<dyn OwnShipFact> {
+                Box::new(DepthTargetHeld {
+                    requested,
+                    held: held.depth,
+                    cause,
+                })
+            }));
+            events
+        })
     }
 
-    fn set_speed(&mut self, ordered: SpeedOrder, adjustment: RangeAdjustment) -> Vec<OwnShipEvent> {
+    fn set_speed(
+        &mut self,
+        ordered: SpeedOrder,
+        adjustment: RangeAdjustment,
+    ) -> Vec<Box<dyn OwnShipFact>> {
         self.ordered_speed = ordered;
         self.arrivals.arm(TargetItem::Speed);
-        let mut events: Vec<OwnShipEvent> =
-            vec![self.target_updated(TargetValue::Speed(ordered), adjustment)];
-        if self.mode == NavigationMode::Silent
-            && exceeds_silent_limit(ordered) == SilentSpeedCheck::OverLimit
-        {
-            events.push(OwnShipEvent::SilentSpeedLimited {
-                requested: ordered,
-                limit: silent_speed_limit(),
-            });
-        }
-        events
-    }
-
-    fn switch_silent(&mut self, switch: SilentSwitch) -> Vec<OwnShipEvent> {
-        let next: NavigationMode = match switch {
-            SilentSwitch::Start => NavigationMode::Silent,
-            SilentSwitch::Release => NavigationMode::Normal,
-        };
-        if next == self.mode {
-            return Vec::new();
-        }
-        // 切り替えだけでは到達の待ちに入れない（U-OS-03）。
-        self.mode = next;
-        let mut events: Vec<OwnShipEvent> = vec![OwnShipEvent::ModeChanged(next)];
-        if next == NavigationMode::Silent
-            && exceeds_silent_limit(self.ordered_speed) == SilentSpeedCheck::OverLimit
-        {
-            events.push(OwnShipEvent::SilentSpeedLimited {
-                requested: self.ordered_speed,
-                limit: silent_speed_limit(),
-            });
-        }
-        events
-    }
-
-    fn target_updated(&self, new_target: TargetValue, adjustment: RangeAdjustment) -> OwnShipEvent {
-        OwnShipEvent::TargetUpdated {
-            item: new_target.item(),
-            new_target,
-            current: self.current_value(new_target.item()),
+        let mut events: Vec<Box<dyn OwnShipFact>> = vec![Box::new(SpeedTargetUpdated {
+            new_target: ordered,
+            current: speed_as_order(self.speed),
             adjustment,
-        }
+        })];
+        events.extend(
+            over_speed_cap(ordered, self.mode).map(|limit| -> Box<dyn OwnShipFact> {
+                Box::new(SilentSpeedLimited {
+                    requested: ordered,
+                    limit,
+                })
+            }),
+        );
+        events
+    }
+
+    fn switch_silent(&mut self, switch: SilentSwitch) -> Vec<Box<dyn OwnShipFact>> {
+        let wanted: NavigationMode = switch.target_mode();
+        // 切り替えだけでは到達の待ちに入れない（U-OS-03）。同じモードへの切り替えは何もしない。
+        mode_change(self.mode, wanted).map_or_else(Vec::new, |entered| self.enter_mode(entered))
+    }
+
+    /// 航行モードに入る。静粛航行に入ったときは、命令された速力が上限を超えていれば知らせる。
+    fn enter_mode(&mut self, entered: NavigationMode) -> Vec<Box<dyn OwnShipFact>> {
+        self.mode = entered;
+        let mut events: Vec<Box<dyn OwnShipFact>> = vec![Box::new(ModeChanged { mode: entered })];
+        events.extend(over_speed_cap(self.ordered_speed, entered).map(
+            |limit| -> Box<dyn OwnShipFact> {
+                Box::new(SilentSpeedLimited {
+                    requested: self.ordered_speed,
+                    limit,
+                })
+            },
+        ));
+        events
     }
 
     /// 1 フレーム進める（F3）。時計が止まっているフレームは何も変えない。
@@ -264,12 +331,19 @@ impl OwnShipState {
         clock: MissionClock,
         sea: &SeaSample,
         contacts: Vec<Entity>,
-    ) -> Vec<OwnShipEvent> {
-        let MissionClock::Running(dt) = clock else {
-            return Vec::new();
-        };
-        let mut events: Vec<OwnShipEvent> = Vec::new();
+    ) -> Vec<Box<dyn OwnShipFact>> {
+        clock
+            .running()
+            .map_or_else(Vec::new, |dt| self.advance_while_running(dt, sea, contacts))
+    }
 
+    /// 時計が進んでいるフレームの 1 フレーム分の進み。止まっているときは呼ばれない。
+    fn advance_while_running(
+        &mut self,
+        dt: FrameDeltaSeconds,
+        sea: &SeaSample,
+        contacts: Vec<Entity>,
+    ) -> Vec<Box<dyn OwnShipFact>> {
         // 到達は、そのフレームの動きを加える前の状態で判定する。
         let observed: Observed = Observed {
             heading: self.heading,
@@ -282,12 +356,8 @@ impl OwnShipState {
             depth: self.target_depth,
             speed: self.operating_speed(),
         };
-        for value in self.arrivals.poll(&observed, &goals) {
-            events.push(OwnShipEvent::Arrived {
-                item: value.item(),
-                value,
-            });
-        }
+        let mut events: Vec<Box<dyn OwnShipFact>> =
+            self.arrivals.poll(&observed, &goals).into_facts();
 
         let (heading, heading_rate): (Heading, TurnRate) =
             next_heading(self.heading, self.heading_rate, self.target_heading, dt);
@@ -303,16 +373,16 @@ impl OwnShipState {
         self.position = advanced_position(self.position, heading, speed, sea.current, dt);
         self.trim = next_trim(self.trim, self.descent_rate, speed, dt);
 
-        if let Some(direction) = self.detect_crossing(sea.thermocline) {
-            events.push(OwnShipEvent::ThermoclineCrossed { direction });
-        }
+        events.extend(self.detect_crossing(sea.thermocline).map(
+            |direction| -> Box<dyn OwnShipFact> { Box::new(ThermoclineCrossed { direction }) },
+        ));
 
         let ground: ContactSpeed = ground_speed(heading, speed, sea.current);
         for other in contacts {
-            events.push(OwnShipEvent::Contacted {
+            events.push(Box::new(Contacted {
                 other,
                 speed: ground,
-            });
+            }));
         }
         events
     }
@@ -325,12 +395,13 @@ impl OwnShipState {
             depth = floor;
             self.descent_rate = self.descent_rate.not_up();
         }
-        if let Some(seabed) = sea.seabed
-            && depth > seabed.get()
-        {
-            depth = seabed.get().max(floor);
-            self.descent_rate = self.descent_rate.not_down();
-        }
+        sea.seabed
+            .filter(|seabed| depth > seabed.get())
+            .into_iter()
+            .for_each(|seabed| {
+                depth = seabed.get().max(floor);
+                self.descent_rate = self.descent_rate.not_down();
+            });
         self.depth = Depth::new(Finite::or_zero(depth)).unwrap_or(self.depth);
     }
 
@@ -339,25 +410,35 @@ impl OwnShipState {
         let layer = layer?.get();
         let depth = self.depth.get();
         let band = THERMOCLINE_BAND.get();
-        match self.layer_side {
-            None => {
-                self.layer_side = Some(if depth < layer {
-                    LayerSide::Shallow
-                } else {
-                    LayerSide::Deep
-                });
+        // 添字は LayerSide の宣言順（Shallow・Deep）。幅の外へ抜けたときだけ移り先を持つ。
+        let exits: [Option<LayerExit>; 2] = [
+            if depth > layer + band {
+                Some(LayerExit {
+                    to: LayerSide::Deep,
+                    direction: CrossingDirection::UpToDown,
+                })
+            } else {
                 None
-            }
-            Some(LayerSide::Shallow) if depth > layer + band => {
-                self.layer_side = Some(LayerSide::Deep);
-                Some(CrossingDirection::UpToDown)
-            }
-            Some(LayerSide::Deep) if depth < layer - band => {
-                self.layer_side = Some(LayerSide::Shallow);
-                Some(CrossingDirection::DownToUp)
-            }
-            Some(_) => None,
-        }
+            },
+            if depth < layer - band {
+                Some(LayerExit {
+                    to: LayerSide::Shallow,
+                    direction: CrossingDirection::DownToUp,
+                })
+            } else {
+                None
+            },
+        ];
+        // 側が決まっていないのは最初の検出だけで、そのときは出来事にせず今いる側を決める。
+        let exit: Option<LayerExit> = self.layer_side.and_then(|side| exits[side as usize]);
+        let initial: LayerSide = if depth < layer {
+            LayerSide::Shallow
+        } else {
+            LayerSide::Deep
+        };
+        let current: LayerSide = self.layer_side.unwrap_or(initial);
+        self.layer_side = Some(exit.map_or(current, |exit| exit.to));
+        exit.map(|exit| exit.direction)
     }
 }
 
@@ -386,13 +467,12 @@ fn held_depth(requested: DepthOrder, sea: &SeaSample) -> Option<HeldDepth> {
 fn ground_velocity(heading: Heading, speed: Speed, current: Option<Current>) -> Vec2 {
     let own = speed.to_mps().get();
     let heading_rad = heading.get().to_radians();
-    let mut velocity: Vec2 = Vec2::new(own * heading_rad.sin(), own * heading_rad.cos());
-    if let Some(current) = current {
+    let own_velocity: Vec2 = Vec2::new(own * heading_rad.sin(), own * heading_rad.cos());
+    current.map_or(own_velocity, |current| {
         let drift = current.speed().get() * KNOT_TO_MPS;
         let drift_rad = current.heading().get().to_radians();
-        velocity += Vec2::new(drift * drift_rad.sin(), drift * drift_rad.cos());
-    }
-    velocity
+        own_velocity + Vec2::new(drift * drift_rad.sin(), drift * drift_rad.cos())
+    })
 }
 
 fn ground_speed(heading: Heading, speed: Speed, current: Option<Current>) -> ContactSpeed {

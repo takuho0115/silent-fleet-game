@@ -384,10 +384,11 @@ fn new_mesh(
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh.insert_indices(Indices::U32(indices));
-    match normals {
-        Some(n) => mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n),
-        None => mesh.compute_smooth_normals(),
-    }
+    normals
+        .map(|n| {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, n);
+        })
+        .unwrap_or_else(|| mesh.compute_smooth_normals());
     mesh
 }
 
@@ -789,30 +790,29 @@ fn attach_model(
     images: Option<ResMut<Assets<Image>>>,
     settings: Option<Res<crate::effects::EffectSettings>>,
 ) {
-    let (Some(mut meshes), Some(mut materials), Some(mut images)) = (meshes, materials, images)
-    else {
-        return;
-    };
     let detail: DetailLevel = settings.map_or(DetailLevel::Standard, |s| {
         DetailLevel::from_quality(s.quality)
     });
-    for ship in &ships {
-        if spawn_model(
-            &mut commands,
-            ship,
-            &mut meshes,
-            &mut materials,
-            &mut images,
-            detail,
-        )
-        .is_err()
-        {
-            bevy::log::error!("own ship model has invalid geometry");
-        }
-        commands
-            .entity(ship)
-            .insert((ModelAttached, Visibility::default()));
-    }
+    meshes.zip(materials).zip(images).into_iter().for_each(
+        |((mut meshes, mut materials), mut images)| {
+            for ship in &ships {
+                spawn_model(
+                    &mut commands,
+                    ship,
+                    &mut meshes,
+                    &mut materials,
+                    &mut images,
+                    detail,
+                )
+                .err()
+                .into_iter()
+                .for_each(|_| bevy::log::error!("own ship model has invalid geometry"));
+                commands
+                    .entity(ship)
+                    .insert((ModelAttached, Visibility::default()));
+            }
+        },
+    );
 }
 
 /// プロペラの回転とトリムの傾き。速力が有限でないときは前のフレームの値を保つ（SE-11）。
@@ -823,30 +823,26 @@ fn animate_model(
     mut visual: Query<&mut Transform, (With<SubVisual>, Without<Propeller>)>,
     mut propeller: Query<&mut Transform, (With<Propeller>, Without<SubVisual>)>,
 ) {
-    let Ok(state) = ship.single() else {
-        return;
-    };
-    // プロペラは任務の時計に従い、一時停止で止まる。時計が無い（組み立ての外）ときだけエンジンの差で進める。
-    let delta: Option<FrameDeltaSeconds> = match clock.map(|c| c.0) {
-        Some(crate::units::MissionClock::Running(dt)) => Some(dt),
-        Some(crate::units::MissionClock::Stopped) => Finite::new(0.0)
-            .ok()
-            .and_then(|f| FrameDeltaSeconds::new(f).ok()),
-        None => Finite::new(time.delta_secs().clamp(0.0, 1.0))
-            .ok()
-            .and_then(|f| FrameDeltaSeconds::new(f).ok()),
-    };
-    if let Some(dt) = delta {
-        let step = propeller_angle_step(state.speed(), dt).get();
-        for mut t in &mut propeller {
-            t.rotation *= Quat::from_rotation_z(-step);
+    // 自艦が無ければ動かさない（SE-11）。
+    ship.single().ok().into_iter().for_each(|state| {
+        // プロペラは任務の時計に従い、一時停止で止まる。時計が無い（組み立ての外）ときだけエンジンの差で進める。
+        let delta: Option<FrameDeltaSeconds> = clock.as_ref().map(|c| c.0.delta()).or_else(|| {
+            Finite::new(time.delta_secs().clamp(0.0, 1.0))
+                .ok()
+                .and_then(|f| FrameDeltaSeconds::new(f).ok())
+        });
+        delta.into_iter().for_each(|dt| {
+            let step = propeller_angle_step(state.speed(), dt).get();
+            for mut t in &mut propeller {
+                t.rotation *= Quat::from_rotation_z(-step);
+            }
+        });
+        let target = Radians::from_degrees(Finite::or_zero(clamp_trim(state.trim()).get())).get();
+        let blend = 1.0 - (-time.delta_secs() / TRIM_TIME_CONSTANT.get()).exp();
+        for mut t in &mut visual {
+            // 艦首上げが正。艦首は -Z なので、X 軸まわりの正の回転で艦首が上がる。
+            let (current, _, _) = t.rotation.to_euler(EulerRot::XYZ);
+            t.rotation = Quat::from_rotation_x(current + (target - current) * blend);
         }
-    }
-    let target = Radians::from_degrees(Finite::or_zero(clamp_trim(state.trim()).get())).get();
-    let blend = 1.0 - (-time.delta_secs() / TRIM_TIME_CONSTANT.get()).exp();
-    for mut t in &mut visual {
-        // 艦首上げが正。艦首は -Z なので、X 軸まわりの正の回転で艦首が上がる。
-        let (current, _, _) = t.rotation.to_euler(EulerRot::XYZ);
-        t.rotation = Quat::from_rotation_x(current + (target - current) * blend);
-    }
+    });
 }

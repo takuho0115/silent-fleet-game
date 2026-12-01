@@ -3,13 +3,103 @@
 use bevy::prelude::*;
 
 use super::{
-    BaffleHalfAngle, DetectionBreakdown, DetectionEvent, EchoCandidate, HeldThermocline, Listener,
-    ListenerPreset, RearBaffle, SoundSource, SourceKind, Thermocline, active_echo_candidates,
-    breakdown, prepare, run_detection, teardown,
+    BaffleHalfAngle, DetectionBreakdown, DetectionFact, DetectionReceiver, EchoCandidate,
+    HeldThermocline, Listener, ListenerPreset, RearBaffle, SoundSource, SourceDetected,
+    SourceEnteredBaffle, SourceKind, SourceLeftBaffle, SourceLost, SourceMasked, SourceUnmasked,
+    Thermocline, active_echo_candidates, breakdown, prepare, run_detection, teardown,
 };
 use crate::units::{
-    Depth, Distance, Finite, Heading, HorizontalPosition, MissionClock, NoiseLevel, Position,
+    Bearing, Depth, Distance, Finite, Heading, HorizontalPosition, MissionClock, NoiseLevel,
+    Position,
 };
+
+/// 試験用に、出来事を場合ごとの値として取り出した記録。`step` が返す。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RecordedDetection {
+    Detected {
+        listener: Entity,
+        source: Entity,
+        bearing: Bearing,
+    },
+    Lost {
+        listener: Entity,
+        source: Entity,
+    },
+    EnteredBaffle {
+        listener: Entity,
+        source: Entity,
+    },
+    LeftBaffle {
+        listener: Entity,
+        source: Entity,
+    },
+    Masked {
+        listener: Entity,
+        source: Entity,
+    },
+    Unmasked {
+        listener: Entity,
+        source: Entity,
+    },
+}
+
+/// 場合ごとのメソッドが、取り出した値を 1 件ずつ足す。
+#[derive(Default)]
+struct Recorder {
+    out: Vec<RecordedDetection>,
+}
+
+impl DetectionReceiver for Recorder {
+    fn source_detected(&mut self, event: &SourceDetected) {
+        self.out.push(RecordedDetection::Detected {
+            listener: event.listener,
+            source: event.source,
+            bearing: event.bearing,
+        });
+    }
+
+    fn source_lost(&mut self, event: &SourceLost) {
+        self.out.push(RecordedDetection::Lost {
+            listener: event.listener,
+            source: event.source,
+        });
+    }
+
+    fn source_entered_baffle(&mut self, event: &SourceEnteredBaffle) {
+        self.out.push(RecordedDetection::EnteredBaffle {
+            listener: event.listener,
+            source: event.source,
+        });
+    }
+
+    fn source_left_baffle(&mut self, event: &SourceLeftBaffle) {
+        self.out.push(RecordedDetection::LeftBaffle {
+            listener: event.listener,
+            source: event.source,
+        });
+    }
+
+    fn source_masked(&mut self, event: &SourceMasked) {
+        self.out.push(RecordedDetection::Masked {
+            listener: event.listener,
+            source: event.source,
+        });
+    }
+
+    fn source_unmasked(&mut self, event: &SourceUnmasked) {
+        self.out.push(RecordedDetection::Unmasked {
+            listener: event.listener,
+            source: event.source,
+        });
+    }
+}
+
+/// 出した順のまま、出来事を場合ごとの記録にする。
+pub fn record(events: &[Box<dyn DetectionFact>]) -> Vec<RecordedDetection> {
+    let mut recorder = Recorder::default();
+    events.iter().for_each(|event| event.deliver(&mut recorder));
+    recorder.out
+}
 
 const LISTENER_DEPTH: Depth = Depth::from_const(100.0);
 const ENEMY_BAFFLE_HALF_ANGLE: BaffleHalfAngle = BaffleHalfAngle::from_const(30.0);
@@ -63,9 +153,9 @@ impl DetectionHarness {
     ) -> DetectionHarness {
         let mut h: DetectionHarness = DetectionHarness::empty();
         let mut listener_entity = h.world.spawn(listener.0);
-        if let Some(transform) = listener.1 {
+        listener.1.into_iter().for_each(|transform| {
             listener_entity.insert(transform);
-        }
+        });
         h.listener = listener_entity.id();
         h.source = h.world.spawn((source.0, source.1)).id();
         h
@@ -140,8 +230,8 @@ impl DetectionHarness {
         h
     }
 
-    pub fn step(&mut self, clock: MissionClock) -> Vec<DetectionEvent> {
-        run_detection(&mut self.world, clock)
+    pub fn step(&mut self, clock: MissionClock) -> Vec<RecordedDetection> {
+        record(&run_detection(&mut self.world, clock))
     }
 
     pub fn listener(&self) -> Entity {
@@ -153,9 +243,10 @@ impl DetectionHarness {
     }
 
     pub fn set_source_position(&mut self, at: Position) {
-        if let Some(mut transform) = self.world.get_mut::<Transform>(self.source) {
-            *transform = transform_at(at);
-        }
+        self.world
+            .get_mut::<Transform>(self.source)
+            .into_iter()
+            .for_each(|mut transform| *transform = transform_at(at));
     }
 
     /// 音響カモフラージュの陰になる雑音源（民間船）を足す。

@@ -30,51 +30,56 @@ pub struct QualityProfile {
     pub cavitation_max: ParticleCount,
 }
 
-/// 設計 3.1.5 の上限（マリンスノー 1500・気泡 600・キャビテーション 400）。
-const HIGH_SNOW: ParticleCount = ParticleCount::from_const(1500);
-const HIGH_BUBBLES: ParticleCount = ParticleCount::from_const(600);
-const HIGH_CAVITATION: ParticleCount = ParticleCount::from_const(400);
+/// 品質ごとの効果の行。粒子の上限は設計 3.1.5（マリンスノー 1500・気泡 600・キャビテーション 400）を基準にする（宣言順の添字で引く）。被写界深度は描画方式にも依るので、下の 2 次元の表で別に決める。
+const PROFILE_ROWS: [QualityProfile; 3] = [
+    QualityProfile {
+        bloom: Enablement::Disabled,
+        lens_effects: Enablement::Disabled,
+        film_grain: Enablement::Disabled,
+        shaft_cards: Count::ZERO,
+        caustics: Enablement::Disabled,
+        depth_of_field: Enablement::Disabled,
+        marine_snow_max: ParticleCount::from_const(1500 / 4),
+        bubble_max: ParticleCount::from_const(600 / 4),
+        cavitation_max: ParticleCount::from_const(400 / 4),
+    },
+    QualityProfile {
+        bloom: Enablement::Enabled,
+        lens_effects: Enablement::Enabled,
+        film_grain: Enablement::Enabled,
+        shaft_cards: Count::from_const(12),
+        caustics: Enablement::Enabled,
+        depth_of_field: Enablement::Disabled,
+        marine_snow_max: ParticleCount::from_const(1500 * 2 / 3),
+        bubble_max: ParticleCount::from_const(600 * 2 / 3),
+        cavitation_max: ParticleCount::from_const(400 * 2 / 3),
+    },
+    QualityProfile {
+        bloom: Enablement::Enabled,
+        lens_effects: Enablement::Enabled,
+        film_grain: Enablement::Enabled,
+        shaft_cards: Count::from_const(24),
+        caustics: Enablement::Enabled,
+        depth_of_field: Enablement::Disabled,
+        marine_snow_max: ParticleCount::from_const(1500),
+        bubble_max: ParticleCount::from_const(600),
+        cavitation_max: ParticleCount::from_const(400),
+    },
+];
+
+/// 被写界深度の表。行は品質、列は描画方式（宣言順の添字）。WebGPU の高品質だけ有効。
+const DEPTH_OF_FIELD: [[Enablement; 2]; 3] = [
+    [Enablement::Disabled, Enablement::Disabled],
+    [Enablement::Disabled, Enablement::Disabled],
+    [Enablement::Enabled, Enablement::Disabled],
+];
 
 impl EffectQuality {
     pub fn profile(self, backend: Backend) -> QualityProfile {
-        let depth_of_field: Enablement = match (self, backend) {
-            (EffectQuality::High, Backend::WebGpu) => Enablement::Enabled,
-            _ => Enablement::Disabled,
-        };
-        match self {
-            EffectQuality::Low => QualityProfile {
-                bloom: Enablement::Disabled,
-                lens_effects: Enablement::Disabled,
-                film_grain: Enablement::Disabled,
-                shaft_cards: Count::ZERO,
-                caustics: Enablement::Disabled,
-                depth_of_field: Enablement::Disabled,
-                marine_snow_max: ParticleCount::saturating(HIGH_SNOW.get() / 4),
-                bubble_max: ParticleCount::saturating(HIGH_BUBBLES.get() / 4),
-                cavitation_max: ParticleCount::saturating(HIGH_CAVITATION.get() / 4),
-            },
-            EffectQuality::Medium => QualityProfile {
-                bloom: Enablement::Enabled,
-                lens_effects: Enablement::Enabled,
-                film_grain: Enablement::Enabled,
-                shaft_cards: Count::from_const(12),
-                caustics: Enablement::Enabled,
-                depth_of_field: Enablement::Disabled,
-                marine_snow_max: ParticleCount::saturating(HIGH_SNOW.get() * 2 / 3),
-                bubble_max: ParticleCount::saturating(HIGH_BUBBLES.get() * 2 / 3),
-                cavitation_max: ParticleCount::saturating(HIGH_CAVITATION.get() * 2 / 3),
-            },
-            EffectQuality::High => QualityProfile {
-                bloom: Enablement::Enabled,
-                lens_effects: Enablement::Enabled,
-                film_grain: Enablement::Enabled,
-                shaft_cards: Count::from_const(24),
-                caustics: Enablement::Enabled,
-                depth_of_field,
-                marine_snow_max: HIGH_SNOW,
-                bubble_max: HIGH_BUBBLES,
-                cavitation_max: HIGH_CAVITATION,
-            },
+        let row: QualityProfile = PROFILE_ROWS[self as usize];
+        QualityProfile {
+            depth_of_field: DEPTH_OF_FIELD[self as usize][backend as usize],
+            ..row
         }
     }
 }
@@ -131,5 +136,58 @@ mod tests {
                 && low.caustics == Enablement::Disabled
                 && low.shaft_cards == Count::ZERO
         );
+    }
+
+    // BR-01・BR-03 の表と、値ごとの期待する中身を、網羅の match で別に書いたもの（2.1 の「値 → 期待する行」）。
+    // 品質 × 描画方式の全部の組を 1 回ずつ引く（2.1 の 2 次元の決まり）。
+    #[test]
+    fn profile_rows_match_the_expected_values() {
+        for quality in [
+            EffectQuality::Low,
+            EffectQuality::Medium,
+            EffectQuality::High,
+        ] {
+            for backend in [Backend::WebGpu, Backend::WebGl2] {
+                let profile: QualityProfile = quality.profile(backend);
+                let expected_dof: Enablement = match (quality, backend) {
+                    (EffectQuality::High, Backend::WebGpu) => Enablement::Enabled,
+                    (EffectQuality::Low, Backend::WebGpu)
+                    | (EffectQuality::Medium, Backend::WebGpu)
+                    | (EffectQuality::Low, Backend::WebGl2)
+                    | (EffectQuality::Medium, Backend::WebGl2)
+                    | (EffectQuality::High, Backend::WebGl2) => Enablement::Disabled,
+                };
+                assert_eq!(
+                    profile.depth_of_field, expected_dof,
+                    "{quality:?} {backend:?}"
+                );
+                let expected_snow: u32 = match quality {
+                    EffectQuality::Low => 375,
+                    EffectQuality::Medium => 1000,
+                    EffectQuality::High => 1500,
+                };
+                assert_eq!(profile.marine_snow_max.get(), expected_snow, "{quality:?}");
+                let expected_cards: usize = match quality {
+                    EffectQuality::Low => 0,
+                    EffectQuality::Medium => 12,
+                    EffectQuality::High => 24,
+                };
+                assert_eq!(profile.shaft_cards.get(), expected_cards, "{quality:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn profile_row_table_has_one_row_per_quality() {
+        let qualities: [EffectQuality; 3] = [
+            EffectQuality::Low,
+            EffectQuality::Medium,
+            EffectQuality::High,
+        ];
+        assert_eq!(PROFILE_ROWS.len(), qualities.len());
+        assert_eq!(DEPTH_OF_FIELD.len(), qualities.len());
+        for (index, quality) in qualities.into_iter().enumerate() {
+            assert_eq!(quality as usize, index);
+        }
     }
 }

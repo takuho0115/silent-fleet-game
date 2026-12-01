@@ -5,6 +5,7 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
+use crate::effects::finite_point;
 use crate::ocean::OceanEnvironment;
 use crate::submarine::{OwnShip, OwnShipState};
 use crate::units::{
@@ -78,14 +79,13 @@ pub fn constrain_camera(
     seabed: Option<Depth>,
     ice_underside: Option<Depth>,
 ) -> CameraPose {
-    let mut depth = wanted.get();
-    if let Some(ice) = ice_underside {
-        depth = depth.max(ice.get() + TERRAIN_MARGIN_M.get());
-    }
-    if let Some(floor) = seabed {
-        depth = depth.min(floor.get() - TERRAIN_MARGIN_M.get());
-    }
-    depth = depth.max(SURFACE_MARGIN_M.get());
+    let raised = ice_underside.map_or(wanted.get(), |ice| {
+        wanted.get().max(ice.get() + TERRAIN_MARGIN_M.get())
+    });
+    let lowered = seabed.map_or(raised, |floor| {
+        raised.min(floor.get() - TERRAIN_MARGIN_M.get())
+    });
+    let depth = lowered.max(SURFACE_MARGIN_M.get());
     CameraPose {
         depth: Depth::from_raw_clamped(depth),
     }
@@ -160,43 +160,47 @@ fn follow_own_ship(
     ship: Query<&OwnShipState, With<OwnShip>>,
     mut camera: Query<&mut Transform, With<MainCamera>>,
 ) {
-    let (Ok(state), Ok(mut transform)) = (ship.single(), camera.single_mut()) else {
-        return;
-    };
-    let position: Position = state.position();
-    let heading: Heading = state.heading();
-    let offset: CameraOffset = camera_pose_offset();
-    let elapsed: Seconds = Seconds::saturating(Finite::or_zero(time.elapsed_secs()));
-    let elevation: Radians = Radians::from_degrees(Finite::or_zero(offset.elevation_deg.get()));
-    let back: Heading = Heading::wrap(Finite::or_zero(
-        heading.get() + 180.0 - offset.horizontal_deg.get(),
-    ));
-    let horizontal: Vec3 = heading_direction(back);
+    ship.single()
+        .ok()
+        .zip(camera.single_mut().ok())
+        .into_iter()
+        .for_each(|(state, mut transform)| {
+            let position: Position = state.position();
+            let heading: Heading = state.heading();
+            let offset: CameraOffset = camera_pose_offset();
+            let elapsed: Seconds = Seconds::saturating(Finite::or_zero(time.elapsed_secs()));
+            let elevation: Radians =
+                Radians::from_degrees(Finite::or_zero(offset.elevation_deg.get()));
+            let back: Heading = Heading::wrap(Finite::or_zero(
+                heading.get() + 180.0 - offset.horizontal_deg.get(),
+            ));
+            let horizontal: Vec3 = heading_direction(back);
 
-    let ship_world: Vec3 = to_world(position);
-    let wanted_depth: Depth =
-        Depth::from_raw_clamped(state.depth().get() - offset.distance_m.get() * elevation.sin());
-    let (seabed, ice): (Option<Depth>, Option<Depth>) = match ocean {
-        Some(ocean) => (
-            Some(ocean.seabed_depth(position.horizontal())),
-            ocean.ice_underside(position.horizontal()),
-        ),
-        None => (None, None),
-    };
-    let pose: CameraPose = constrain_camera(wanted_depth, seabed, ice);
+            let ship_world: Vec3 = to_world(position);
+            let wanted_depth: Depth = Depth::from_raw_clamped(
+                state.depth().get() - offset.distance_m.get() * elevation.sin(),
+            );
+            let (seabed, ice): (Option<Depth>, Option<Depth>) =
+                ocean.as_deref().map_or((None, None), |ocean| {
+                    (
+                        Some(ocean.seabed_depth(position.horizontal())),
+                        ocean.ice_underside(position.horizontal()),
+                    )
+                });
+            let pose: CameraPose = constrain_camera(wanted_depth, seabed, ice);
 
-    let mut desired: Vec3 =
-        ship_world + horizontal * offset.distance_m.get() * elevation.cos() + sway(elapsed);
-    desired.y = -pose.depth.get();
-    if !desired.is_finite() {
-        return;
-    }
-
-    let blend: UnitFraction = UnitFraction::from_raw_clamped(
-        1.0 - (-time.delta_secs() / FOLLOW_TIME_CONSTANT_S.get()).exp(),
-    );
-    transform.translation = transform.translation.lerp(desired, blend.get());
-    // 海面などに押し戻されても注視点は変えない。艦を画面の中央から外さないため。
-    let focus: Vec3 = ship_world + heading_direction(heading) * LOOK_AHEAD_M.get();
-    transform.look_at(focus, Vec3::Y);
+            let mut desired: Vec3 =
+                ship_world + horizontal * offset.distance_m.get() * elevation.cos() + sway(elapsed);
+            desired.y = -pose.depth.get();
+            // 有限な位置にだけ動かす。
+            finite_point(desired).into_iter().for_each(|desired| {
+                let blend: UnitFraction = UnitFraction::from_raw_clamped(
+                    1.0 - (-time.delta_secs() / FOLLOW_TIME_CONSTANT_S.get()).exp(),
+                );
+                transform.translation = transform.translation.lerp(desired, blend.get());
+                // 海面などに押し戻されても注視点は変えない。艦を画面の中央から外さないため。
+                let focus: Vec3 = ship_world + heading_direction(heading) * LOOK_AHEAD_M.get();
+                transform.look_at(focus, Vec3::Y);
+            });
+        });
 }

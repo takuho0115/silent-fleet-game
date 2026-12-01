@@ -123,6 +123,17 @@ C-12 が判定するエラー（結果はすべて「拒否」で、状態を変
 
 CMD-11〜15 の拒否（DE-12、DE-13）は、無線ログにも通知にも出さず、状態を変えないだけにする。基本設計 3.2 が `mission` と `bridge` に任せた項目である。ブラウザ側の画面は、受け付けられる状態のボタンしか出さないので、プレイヤーが拒否に出会うのは、通知が遅れて古い画面で押した場合だけである。無線ログに出すと「復唱できません」が任務の外の画面の操作に出てしまう。`mission` の詳細設計と食い違わないか、7 章 U-B1 で確かめる。
 
+#### 型での表し方（change-design branching の CR-002、コードは CR-012・CR-017）
+
+上の 2 つの表は振る舞いの仕様として残す。以下は実装（CR-012・CR-017）で確定した名前である。
+
+- 指示は、種類（CMD-01〜17）ごとの型 17 個（`HeadingCommand`・`DepthCommand`・`SpeedCommand`・`AdjustCommand`・`SilentCommand`・`PingCommand`・`DesignateTargetCommand`・`FireTorpedoCommand`・`DeployDecoyCommand`・`StartBroadcastCommand`・`SortieCommand`・`RetryCommand`・`ReturnToSelectionCommand`・`PauseCommand`・`ResumeCommand`・`InputFaultCommand`・`BroadcastAssetCommand`）にする。共通の trait は `Instruction`（`deliver`）で、持ち主は `Box<dyn Instruction>` である。読む側は trait `InstructionReceiver`（17 メソッド、既定の実装なし）を実装し、`dispatch.rs` の `Receiving` がその実装である。`kind` の文字列から読み取りの関数を引く表は `COMMAND_TABLE`（`CommandRow` が名前〈`WireName`〉・グループ・読み取りの関数を持つ）で、`find` で引く。表の中で名前が重ならないことと、例のファイル（`rejected` を含まないもの）の `kind` が全部引けることを、テストで確かめる。`const` ではなく `static` にしたのは、`const` の配列が `find` のたびに一時値になり、`interpret` の借用が通らないためである
+- 解釈前の指示 `RawCommand` は消し、`Result<Value, Rejection>` にした（大きさの超過・JSON の誤り・オブジェクトでないものは `Err`）。JSON の読み取りは `serde_json::Value` の `as_f64`・`as_str`・`as_bool`・`as_object`・`as_array` で行い、`Value` の列挙を `match` で読まない
+- 拒否は、値を持たない列挙 `RejectKind`（上の表の「C-12 の理由」列の 5 値）と、構造体 `Rejection { kind, items }` に分けた。`CommandRejectReason` という名前は無い。`HudItem`（`heading` / `depth` / `speed`）、`StepDirection`、`CrewRole`、`ReportKind` は、値を持たない列挙のまま残す。入力の不備の種類は `FaultKind`（`AllBlank`・`NotNumeric`）で、`InputFaultCommand::rejection()` が `RejectKind` へ引く。値ごとの JSON の名前と報告の種類は、上の表と 3.4 の表を 1 対 1 の `const` の表にして、宣言順の添字で引く（拒否の報告は `REJECTION_REPORTS`）。表と値の対応は、列挙ごとのテストで確かめる。`tests/fixtures/bridge/**` の値と突き合わせる
+- 拒否の型に、指示から読んだ文字列を持たせない。持ってよいのは `HudItem` の一覧だけである（`Rejection::items`。`input_not_numeric` の項目）。`Rejection` の `Debug` は手で書き、列挙だったころと同じ形にしている（replay の記録を変えないため）
+- CMD-05 の `enabled` と CMD-17 の `available` の真偽値は、外部から来る値なので、受け取った直後の 1 か所で `Enablement` に変える（E-2。`src/units.rs` の関数 1 つ）。その先は `SilentSwitch`・`Availability` に表で変える。項目が無い・真偽でないときは、今と同じ DE-02（`not_finite`）の拒否にし、偽に倒さない
+- 検査の順（件数の上限、大きさの上限、JSON の解析）は、型にしても変えない（2.2 の上限）
+
 ### 2.5 任務の状態ごとの受付の対応表（確定）
 
 C-12 が 1 つの表として持つ（要件 9.2 の 10、30 は basic-design U-08 で確定した。変えるときはこの 1 か所だけ直す）。○は受け付ける、×は DE-14 として拒否する、「通す」は C-11 が判定する。
@@ -134,6 +145,16 @@ C-12 が 1 つの表として持つ（要件 9.2 の 10、30 は basic-design U-
 | CMD-17 | ○ | ○ | ○ | ○ |
 
 クルーへの下令（CMD-01〜10、CMD-16）は、任務の進行中だけ受け付ける（basic-design U-08、確定）。一時停止中に受け付けないのは、一時停止は時間が止まる（AC-102）ことと、一時停止が解けた瞬間に溜まった下令が一斉に効くのを避けるためである。任務なし・終了のときも受け付けない。CMD-17（素材の可否）は、セッション単位の状態を変えるだけなので、どの状態でも受け付ける。
+
+#### 型での表し方（change-design branching の CR-002、コードは CR-016・CR-017）
+
+上の表は振る舞いの仕様として残す。コードは、表を次のとおり写す（CR-012・CR-016・CR-017）。
+
+- 任務の状態の種類は、値を持たない列挙 `PhaseKind`（`Standby`・`Running`・`Paused`・`Ended`。宣言順が表の列の順。mission.md 2.1）で持つ。表の列が `PhaseKind`、行が下令のグループである
+- 行のグループは、値を持たない 3 値の列挙 `CommandGroup`（`InProgressOnly` = CMD-01〜10・16 / `MissionDecides` = CMD-11〜15 / `AnyState` = CMD-17）で表す。種類 17 個がどのグループかは、`COMMAND_TABLE` の行（`CommandRow::group`）が持つ
+- 「○・×・通す」は、`accepts(group, kind) -> Acceptance` が、`CommandGroup` の宣言順の添字で引く関数の表（`ACCEPTANCE_BY_GROUP`）で決める。`Acceptance` は `Accepted`（○と「通す」）と `Refused`（×。DE-14〈`mission_state_mismatch`〉として拒否する）の 2 値で、「通す」の中身の判定は C-11 が行う。進行中かどうかは `PhaseKind::is_in_progress`（`Option<()>` を返す値の表）で引く。「状態の型にグループを渡して ○・×・通す を返させる」形は採らなかった。受付が `PhaseKind` だけで決まり、状態の型が持つ値（海域・結果）を使わないため、状態の型 4 つに同じ受付を書き散らさず 1 か所の表に置いた
+- 実装は `src/bridge/commands.rs` に置く。この表が、種類 17 個 × 状態 4 つの全 68 組のテストの期待する値の出典になる
+- 状態が `Standby`（`PhaseKind::Standby`）のときの NTF-07 の `state` は `null` のまま変えない（3.2）
 
 ## 3. API 設計: 通知（コア → ブラウザ側）
 
@@ -176,6 +197,30 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 `tacticsUsed`（NTF-08）の要素は次の 7 つのどれかで、重複せず、次の順に並べる: `silent_running`、`thermocline`、`baffle`、`acoustic_camouflage`、`decoy`、`backside_illumination`、`uqc_broadcast`。数える条件は C-10 が決める（要件 9.2 の 22）。
 
 `classification`（NTF-06）の値は、C-07 の種別の列挙値を C-14 が snake_case の名前にしたものである。種別が特定できていないものは `unidentified`。値は `unidentified` / `submarine` / `surface_ship` / `merchant_ship` / `iceberg` の 5 つで、`acoustics-sonar` 2.2.5.1 の `TargetKind` を snake_case にしたものである（`web/logic/events.ts` の `TargetClassification` と綴りが一致することを確かめた）。
+
+#### 型での表し方（change-design branching の CR-002、コードは CR-013・CR-018）
+
+上の NTF の表と値の一覧は、振る舞いの仕様として残す。以下は実装（CR-013・CR-018）で確定した名前である。
+
+- 通知は NTF-01〜11 ごとの型（`ReadyNotice`・`TelemetryFrame`・`ModeNotice`・`CrewNotice`・`PingNotice`・`TacticalFrame`・`MissionStateNotice`・`MissionResultNotice`・`SituationNotice`・`WeaponEventNotice`・`BroadcastStateNotice`）にし、共通の trait `Notification`（`type_name`・`fields`）が持つ。送る前の JSON は `impl dyn Notification` の `to_value`・`to_json` が作り、読む側は `downcast_ref::<T>()` で型を取り出す。`Notification` を `match` で JSON にする形は採らない。NTF-01 の `goal`（図形）の JSON は、図形の受け手 `GoalJson`（`FigureReceiver` の実装。scenario の `Figure` を読む）が組む
+- 値を持たない列挙の値ごとに引く JSON の名前は、次の表を 1 対 1 の `const` の表にする。C-14（R3）が持ち、内側の層（R2）には名前を持たせない
+
+| 列挙 | NTF | 値と JSON の名前（宣言順） |
+|---|---|---|
+| 任務の状態の種類（`PhaseKind`） | NTF-07 `state` | 待機 = `null`、進行中 = `in_progress`、一時停止 = `paused`、終了 = `ended` |
+| `TransitionCause` | NTF-07 `trigger` | 出撃 = `sortie`、再挑戦 = `retry`、一時停止の指示 = `pause_requested`、一時停止のタブ = `pause_tab_hidden`、再開 = `resume`、達成 = `achieved`、自艦の喪失 = `ship_lost`、海域の選択へ戻る = `return_to_selection` |
+| `MissionOutcome` | NTF-08 `outcome`・`failureCause` | 成功 = `success` と `null`、敵の魚雷 = `failure` と `enemy_torpedo`、敵艦との衝突 = `failure` と `enemy_collision`、海底との衝突 = `failure` と `seabed_collision` |
+| `TargetKind` | NTF-06 `classification` | 特定前 = `unidentified`、潜水艦 = `submarine`、水上艦 = `surface_ship`、民間船 = `merchant_ship`、氷山 = `iceberg` |
+| `NavigationMode` | NTF-03 `mode` | 通常 = `normal`、静粛 = `silent` |
+| `PingPhase` | NTF-05 `phase` | 発信 = `sent`、反響 = `echo` |
+| `SituationLevel` | NTF-09 `level` | 平常 = `calm`、被探知 = `detected`、交戦 = `engaged` |
+| `WeaponNotice` | NTF-10 `event` | `torpedo_launched`、`decoy_deployed`、`torpedo_hit`、`own_ship_hit` |
+| `BroadcastNotice` | NTF-11 `state` | `started`、`ended`、`morale_collapse_started` |
+
+- 上の表の名前は、`tests/fixtures/bridge/notifications/` の値と突き合わせるテストで確かめる（RL-13）
+- 「任務が無い」を `null` で出すことは変えない。コアの中では `Standby` の型で、種類が待機を返したとき、C-14 が `state` と `areaId` を `null` にする
+- C-13（報告）と C-14（送出）は、R2 の出来事の受け手の trait（`OwnShipReceiver`・`DetectionReceiver`・`SonarReceiver`・`WeaponsReceiver`・`UqcReceiver`・`MissionReceiver`・`SituationReceiver`）を実装する側である。C-13 の実装は `OwnShipReport`・`WeaponsCrew`・`UqcCrew`、C-14 の実装は `WeaponNotices`・`BroadcastNotices`・`MissionNotices`・`SituationNotices` である。出来事の場合ごとにメソッドが 1 つあり、その場合を使わない受け手は空の実装を書く。元のコードで捨てていた出来事も、空の実装として残し、どれを出さないかが読めるようにする
+- C-13・C-14 のテストの期待する値の出典は 2 つにする。元の `match` の枝と、basic-design 1.8（出してよい事実の一覧）である。元の枝だけから写すと、捨てていた出来事に中身を書いても「出してよいか」を確かめたことにならない
 
 例:
 
@@ -300,7 +345,7 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 | `AreaId` | C-01（値の一覧は C-02） | `tokyo-sagami`、`okinawa`、`arctic-bering` の 3 値。外から来る文字列は一致したときだけ生成できる | ocean-scenario、2.3 CMD-11 |
 | `UncheckedNumber` | `src/units.rs`（C-12 が `pub use` で再公開） | 有限とは限らない数値、または「なし」。`finite()` で有限の `f64` を取り出す | 2.2 |
 | `RawCommand` | C-12 | 解釈前の下令 1 件（`kind` と各フィールドの `UncheckedNumber` や文字列） | 2.2 |
-| `CommandRejectReason` | C-12 | `unknown_kind` / `not_finite` / `input_blank` / `input_not_numeric` / `mission_state_mismatch` | 2.4 |
+| `RejectKind`（`Rejection` の種類） | C-12 | `unknown_kind` / `not_finite` / `input_blank` / `input_not_numeric` / `mission_state_mismatch` | 2.4 |
 | `HudItem` | C-12 | `heading` / `depth` / `speed` | CMD-04、CMD-16 |
 | `StepDirection` | C-12 | `increase` / `decrease` | CMD-04 |
 | `CrewRole` | C-13 | `helm` / `sonar` / `weapons` / `xo` | 3.4 |
@@ -325,7 +370,7 @@ NTF-02 の `position`（U-10 の確定）は自艦の位置で、プレイヤー
 | `push_command(json: &str)` | C-15 が呼ぶ。サイズ・件数の上限を確かめて `RawCommand` として未解釈のキューに積む。読めないものは「種類不明」の印を付けて積む（拒否の報告を出すため）。パニックしない |
 | 取り出しの処理 | 毎フレーム、時間を進める処理より前に、キューを積まれた順にすべて取り出す（RL-08）。一時停止の要求が同じフレームの時間の進みより先に効く |
 | 判定の順 | ① 種類 ② 数値 ③ CMD-16 の拒否 ④ 2.5 の表による状態の確認 ⑤ 範囲の丸め ⑥ 要求として渡す。①〜④で拒否したら、以後は見ない |
-| 出来事 | `CommandRejected { reason: CommandRejectReason, items: 項目の一覧（`input_not_numeric` のときだけ中身がある） }` |
+| 出来事 | `CommandRejected`（中身は `Rejection { kind: RejectKind, items: 項目の一覧（`input_not_numeric` のときだけ中身がある） }`） |
 
 渡す要求は 2.3 の表のとおりで、C-05・C-07・C-08・C-09・C-11 の公開インターフェイスにある名前だけを使う。2 章に無い要求は足さない。
 

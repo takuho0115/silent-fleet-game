@@ -127,6 +127,8 @@
 - 死角の出入りは、音源の探知とは別に、位置の関係だけで出す。出入りの判定にも履歴を持たせる（角度 +3°、距離 +10 % を超えて外れたときに出る）
 - エラーケース: 部品の欠けた実体は、その組を飛ばす（SE-11）。ドメインエラーは無い
 
+型での表し方（コードは CR-015）: 上の 6 つの出来事は、場合ごとの型（`SourceDetected`・`SourceLost`・`SourceEnteredBaffle`・`SourceLeftBaffle`・`SourceMasked`・`SourceUnmasked`）にする。共通の trait は `DetectionFact`（`deliver`）で、出来事は出した順に `Vec<Box<dyn DetectionFact>>` へ溜める。読む側（C-06・C-07・C-13・C-10 など）は、場合ごとにメソッドを 1 つ持つ受け手の trait `DetectionReceiver`（`source_detected`・`source_lost`・`source_entered_baffle`・`source_left_baffle`・`source_masked`・`source_unmasked`。既定の実装なし）を実装し、使わない場合は空の実装を書く。出来事に距離を載せない規則（RL-03）は、型の項目に距離を置かないことで保つ。判定の結果（`DetectionVerdict`）は、場合ごとの型にせず、`Detected` と `NotDetected(NotDetectedReason)` の列挙のまま残した。判定の結果は C-04 の評価の中で作って読むだけで、他のコンポーネントへ出す出来事ではないため、受け手の trait を作る意味が無いからである。
+
 #### 2.1.5 照会
 
 | ID | 照会 | 入力 | 出力 | 使う側 |
@@ -243,6 +245,8 @@
 - `RearIlluminationJudged` の `TargetId` は、死角の中に自艦を置いている敵艦を指す。その敵艦が反響を返さなかった（`ACTIVE_RANGE` の外）場合は出さない。AC-044 の「判定」は発信の時点で行い、報告できる状態になる反響の戻りの時点で出す
 - ブラウザ側へ「背後からの照射」を指示する下令は設けない（security-policy 3.4。CMD-06 に値が無い）
 
+型での表し方（コードは CR-015）: 2.2.4 の出来事は、2.1.4 と同じ決まりで、場合ごとの型 7 個（`TargetAcquired`・`TargetLost`・`TorpedoInbound`・`EstimateUpdated`・`PingEmitted`・`EchoReturned`・`RearIlluminationJudged`）と、共通の trait `SonarFact`（`deliver`）にする。受け手の trait は `SonarReceiver`（場合ごとにメソッド 1 つ、既定の実装なし）で、出来事は出した順に `Vec<Box<dyn SonarFact>>` へ溜める。
+
 #### 2.2.5 照会
 
 | ID | 照会 | 入力 | 出力 |
@@ -269,6 +273,19 @@ NTF-06 の目標の `classification` と、`TargetAcquired` の種別は、次�
 - 魚雷は一覧に入れないため、種別の値を持たない
 - 特定前の目標も一覧には載るので、ブラウザ側は `Unidentified` を表示できる値として扱う
 - 値の追加が要るときは、このグループが 2.2.5.1 を更新し、`bridge` と `web-hud` へ知らせる
+
+型での表し方（change-design branching の CR-002、コードは CR-006・CR-008）: 上の表は、値を持たない列挙の値の一覧として残す。値ごとに引く値は、表の列として持つ。
+
+| `TargetKind` の値 | 元になる `SourceKind`（`SourceKind` から引く `const` の表） | JSON の名前を引く先 |
+|---|---|---|
+| `Unidentified` | 特定前の全て、`Decoy` | bridge.md 3.2 の「型での表し方」の表（`classification`）。内側の層はこの名前を持たない |
+| `Submarine` | `Submarine` | 同上 |
+| `SurfaceShip` | `SurfaceShip`、`Helicopter` | 同上 |
+| `MerchantShip` | `MerchantShip` | 同上 |
+| `Iceberg` | `Iceberg` | 同上 |
+
+- 表は宣言順の添字で引く。表の長さは値の数で固定し、値と行の対応は、値ごとに期待する中身を網羅の `match` で書いたテストと、表を引いた結果を全部の値で比べて確かめる
+- 探知の種類（`DetectionOrigin`）、追跡の状態（`TrackState`）、位置の確かさ（`Fix`）、種別の特定（`Identification`）、後方の印（`RearMark`）も、値を持たない列挙で、値ごとの処理は表で引く。2 つの列挙の組で分ける処理は 2 次元の表にする
 
 #### 2.2.6 準備と片付け
 
@@ -344,6 +361,8 @@ tech-spec の「型の制約チェック」に従い、引数・戻り値・フ�
 列挙（状態は列挙で持つ。値の中身から推し量らない。RL-05）:
 
 `SourceKind`（7 値）、`ListenerPreset`（`OwnSonar` / `EnemySubmarine` / `EnemySurfaceShip` / `EnemyHelicopter`）、`DetectionVerdict`、`NotDetectedReason`（3 値）、`LayerRelation`、`BaffleRelation`、`Masking`（旧称 `MaskingRelation`。`src/units.rs` の既存の `Masking` に統合）、`TargetKind`（5 値）、`DetectionOrigin`（2 値）、`NavigationMode`（C-05）。
+
+型での表し方（change-design branching の CR-002、コードは CR-006）: 値を持たない列挙は残し、値ごとの定数と結果（`ListenerPreset` ごとのしきい値、バッフルの角度と距離など）は、宣言順の添字で引く `const` の表にする。`LayerRelation`・`BaffleRelation`・`Masking` のように、2 つの列挙の組で結果が決まる処理は、2 次元の表（全部の組を 1 回ずつ引くテスト付き）にする。下の定数の表が、`const` の表の期待する値の出典になる。`DetectionVerdict` は、場合ごとの型にせず列挙のまま残した（理由は 2.1.4 の「型での表し方」）。
 
 定数（初期値。要件 9.2 の 13・15・16・17 でこのグループが決める項目）:
 

@@ -22,8 +22,8 @@ use proptest::prelude::*;
 
 // 仮置き: 型と関数（設計書の名前）
 use silent_fleet::mission::{
-    DevLogCode, FailureCause, MissionElapsed, MissionOutcome, MissionRejectReason, MissionState,
-    PartKind, PauseTrigger, TransitionCause,
+    DevLogCode, MissionElapsed, MissionOutcome, MissionRejectReason, PartKind, PauseTrigger,
+    PhaseKind, TransitionCause,
 };
 use silent_fleet::situation::{SituationLevel, TacticKind, TacticSet};
 use silent_fleet::submarine::control::{CrossingDirection, NavigationMode};
@@ -65,6 +65,35 @@ fn decoys(remaining: u8) -> DecoyStock {
 }
 use silent_fleet::test_support::Harness; // 仮置き: 1 フレームを F1〜F5 の順で進める Bevy App の薄いラッパー
 
+/// 開始時の状態の作り方。海域は呼び出し側が渡す（Harness の `with_*` に対応する）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    Standby,
+    Running,
+    Paused(PauseTrigger),
+    Ended(MissionOutcome),
+}
+
+impl Start {
+    fn harness(self, area: AreaId) -> Harness {
+        match self {
+            Start::Standby => Harness::with_standby(),
+            Start::Running => Harness::with_running(area),
+            Start::Paused(trigger) => Harness::with_paused(area, trigger),
+            Start::Ended(outcome) => Harness::with_ended(area, outcome),
+        }
+    }
+
+    fn kind(self) -> PhaseKind {
+        match self {
+            Start::Standby => PhaseKind::Standby,
+            Start::Running => PhaseKind::Running,
+            Start::Paused(_) => PhaseKind::Paused,
+            Start::Ended(_) => PhaseKind::Ended,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // REQ-M01〜M05: 要求の受け付けと状態の遷移（mission.md 2.1）
 // ---------------------------------------------------------------------------
@@ -74,16 +103,12 @@ use silent_fleet::test_support::Harness; // 仮置き: 1 フレームを F1〜F5
 fn sortie_from_standby_starts_in_progress() {
     let mut h = Harness::new();
     h.sortie(area("tokyo-sagami"));
-    assert_eq!(
-        h.state(),
-        Some(MissionState::Running {
-            area: area("tokyo-sagami")
-        })
-    );
+    assert_eq!(h.state(), PhaseKind::Running);
     let ev = h.mission_state_events();
     assert_eq!(ev.len(), 1);
+    assert_eq!(ev[0].area, Some(area("tokyo-sagami")));
     assert_eq!(ev[0].cause, TransitionCause::Sortie);
-    assert_eq!(ev[0].from, None);
+    assert_eq!(ev[0].from, PhaseKind::Standby);
     assert_eq!(ev[0].elapsed, MissionElapsed::ZERO);
 }
 
@@ -101,23 +126,15 @@ fn sortie_frame_does_not_advance_clock() {
 #[test]
 fn sortie_rejected_when_not_standby() {
     let starts = [
-        MissionState::Running {
-            area: area("tokyo-sagami"),
-        },
-        MissionState::Paused {
-            area: area("tokyo-sagami"),
-            trigger: PauseTrigger::Requested,
-        },
-        MissionState::Ended {
-            area: area("tokyo-sagami"),
-            outcome: MissionOutcome::Success,
-        },
+        Start::Running,
+        Start::Paused(PauseTrigger::Requested),
+        Start::Ended(MissionOutcome::Success),
     ];
     for start in starts {
-        let mut h = Harness::with_state(Some(start.clone()));
+        let mut h = start.harness(area("tokyo-sagami"));
         let calls_before = h.prepare_and_cleanup_calls();
         h.sortie(area("okinawa"));
-        assert_eq!(h.state(), Some(start));
+        assert_eq!(h.state(), start.kind());
         assert_eq!(h.rejections(), vec![MissionRejectReason::InvalidState]);
         assert_eq!(h.prepare_and_cleanup_calls(), calls_before);
     }
@@ -126,9 +143,7 @@ fn sortie_rejected_when_not_standby() {
 // FR-003: 状態の検査が先、海域の検査が後（2.1）。進行中で知らない海域を出撃したら InvalidState
 #[test]
 fn sortie_checks_state_before_area() {
-    let mut h = Harness::with_state(Some(MissionState::Running {
-        area: area("tokyo-sagami"),
-    }));
+    let mut h = Harness::with_running(area("tokyo-sagami"));
     h.sortie_raw(area("unknown-area"));
     assert_eq!(h.rejections(), vec![MissionRejectReason::InvalidState]);
 }
@@ -140,29 +155,20 @@ fn sortie_unknown_area_rejected_without_cleanup_or_prepare() {
     let calls_before = h.prepare_and_cleanup_calls();
     h.sortie_raw(area("unknown-area"));
     assert_eq!(h.rejections(), vec![MissionRejectReason::UnknownArea]);
-    assert_eq!(h.state(), None);
+    assert_eq!(h.state(), PhaseKind::Standby);
     assert_eq!(h.prepare_and_cleanup_calls(), calls_before);
 }
 
 // FR-029 AC-068 INV-12: 終了の再挑戦は、終了の状態が持つ海域で、開始時の状態から始まる
 #[test]
 fn retry_from_ended_keeps_area_and_resets_progress() {
-    let mut h = Harness::with_state(Some(MissionState::Ended {
-        area: area("arctic-bering"),
-        outcome: MissionOutcome::Failure {
-            cause: FailureCause::EnemyTorpedo,
-        },
-    }));
+    let mut h = Harness::with_ended(area("arctic-bering"), MissionOutcome::EnemyTorpedo);
     h.retry();
-    assert_eq!(
-        h.state(),
-        Some(MissionState::Running {
-            area: area("arctic-bering")
-        })
-    );
+    assert_eq!(h.state(), PhaseKind::Running);
     assert_eq!(h.elapsed(), MissionElapsed::ZERO);
     assert!(h.results().is_empty());
     let ev = h.mission_state_events();
+    assert_eq!(ev.last().unwrap().area, Some(area("arctic-bering")));
     assert_eq!(ev.last().unwrap().cause, TransitionCause::Retry);
 }
 
@@ -170,19 +176,14 @@ fn retry_from_ended_keeps_area_and_resets_progress() {
 #[test]
 fn retry_rejected_when_not_ended() {
     let starts = [
-        None,
-        Some(MissionState::Running {
-            area: area("okinawa"),
-        }),
-        Some(MissionState::Paused {
-            area: area("okinawa"),
-            trigger: PauseTrigger::TabHidden,
-        }),
+        Start::Standby,
+        Start::Running,
+        Start::Paused(PauseTrigger::TabHidden),
     ];
     for start in starts {
-        let mut h = Harness::with_state(start.clone());
+        let mut h = start.harness(area("okinawa"));
         h.retry();
-        assert_eq!(h.state(), start);
+        assert_eq!(h.state(), start.kind());
         assert_eq!(h.rejections(), vec![MissionRejectReason::InvalidState]);
     }
 }
@@ -192,38 +193,21 @@ fn retry_rejected_when_not_ended() {
 #[test]
 fn return_to_selection_from_each_active_state() {
     let cases = [
-        (
-            MissionState::Running {
-                area: area("tokyo-sagami"),
-            },
-            false,
-        ),
-        (
-            MissionState::Paused {
-                area: area("tokyo-sagami"),
-                trigger: PauseTrigger::Requested,
-            },
-            false,
-        ),
-        (
-            MissionState::Ended {
-                area: area("tokyo-sagami"),
-                outcome: MissionOutcome::Success,
-            },
-            true,
-        ),
+        (Start::Running, false),
+        (Start::Paused(PauseTrigger::Requested), false),
+        (Start::Ended(MissionOutcome::Success), true),
     ];
     for (start, has_result) in cases {
-        let mut h = Harness::with_state(Some(start.clone()));
+        let mut h = start.harness(area("tokyo-sagami"));
         let prepare_before = h.prepare_calls();
         h.return_to_selection();
-        assert_eq!(h.state(), None);
+        assert_eq!(h.state(), PhaseKind::Standby);
         assert_eq!(h.prepare_calls(), prepare_before);
         // 海域の選択へ戻ると任務は消え、結果も残らない（INV-20、INV-15）。結果は終了の時点で NTF-08 として
         // 送出済みで、放棄（進行中・一時停止から）は結果を作らない
         let _ = has_result;
         assert_eq!(h.results().len(), 0);
-        assert_eq!(h.mission_state_events().last().unwrap().from, Some(start));
+        assert_eq!(h.mission_state_events().last().unwrap().from, start.kind());
     }
 }
 
@@ -233,24 +217,22 @@ fn return_to_selection_rejected_when_standby() {
     let mut h = Harness::new();
     h.return_to_selection();
     assert_eq!(h.rejections(), vec![MissionRejectReason::InvalidState]);
-    assert_eq!(h.state(), None);
+    assert_eq!(h.state(), PhaseKind::Standby);
 }
 
 // FR-035 AC-102 AC-104: 進行中の一時停止は契機を状態に保持する（両方の契機）
 #[test]
 fn pause_keeps_trigger_for_both_causes() {
-    for trigger in [PauseTrigger::Requested, PauseTrigger::TabHidden] {
-        let mut h = Harness::with_state(Some(MissionState::Running {
-            area: area("okinawa"),
-        }));
+    for (trigger, cause) in [
+        (PauseTrigger::Requested, TransitionCause::PauseRequested),
+        (PauseTrigger::TabHidden, TransitionCause::PauseTabHidden),
+    ] {
+        let mut h = Harness::with_running(area("okinawa"));
         h.pause(trigger);
-        assert_eq!(
-            h.state(),
-            Some(MissionState::Paused {
-                area: area("okinawa"),
-                trigger
-            })
-        );
+        assert_eq!(h.state(), PhaseKind::Paused);
+        let ev = h.mission_state_events();
+        assert_eq!(ev.last().unwrap().area, Some(area("okinawa")));
+        assert_eq!(ev.last().unwrap().cause, cause);
     }
 }
 
@@ -258,20 +240,14 @@ fn pause_keeps_trigger_for_both_causes() {
 #[test]
 fn pause_rejected_when_not_running() {
     let starts = [
-        None,
-        Some(MissionState::Paused {
-            area: area("okinawa"),
-            trigger: PauseTrigger::Requested,
-        }),
-        Some(MissionState::Ended {
-            area: area("okinawa"),
-            outcome: MissionOutcome::Success,
-        }),
+        Start::Standby,
+        Start::Paused(PauseTrigger::Requested),
+        Start::Ended(MissionOutcome::Success),
     ];
     for start in starts {
-        let mut h = Harness::with_state(start.clone());
+        let mut h = start.harness(area("okinawa"));
         h.pause(PauseTrigger::TabHidden);
-        assert_eq!(h.state(), start);
+        assert_eq!(h.state(), start.kind());
         assert_eq!(h.rejections(), vec![MissionRejectReason::InvalidState]);
     }
 }
@@ -280,17 +256,11 @@ fn pause_rejected_when_not_running() {
 #[test]
 fn resume_from_either_trigger_returns_to_running() {
     for trigger in [PauseTrigger::Requested, PauseTrigger::TabHidden] {
-        let mut h = Harness::with_state(Some(MissionState::Paused {
-            area: area("arctic-bering"),
-            trigger,
-        }));
+        let mut h = Harness::with_paused(area("arctic-bering"), trigger);
         h.resume();
-        assert_eq!(
-            h.state(),
-            Some(MissionState::Running {
-                area: area("arctic-bering")
-            })
-        );
+        assert_eq!(h.state(), PhaseKind::Running);
+        let ev = h.mission_state_events();
+        assert_eq!(ev.last().unwrap().area, Some(area("arctic-bering")));
     }
 }
 
@@ -298,19 +268,14 @@ fn resume_from_either_trigger_returns_to_running() {
 #[test]
 fn resume_rejected_when_not_paused() {
     let starts = [
-        None,
-        Some(MissionState::Running {
-            area: area("okinawa"),
-        }),
-        Some(MissionState::Ended {
-            area: area("okinawa"),
-            outcome: MissionOutcome::Success,
-        }),
+        Start::Standby,
+        Start::Running,
+        Start::Ended(MissionOutcome::Success),
     ];
     for start in starts {
-        let mut h = Harness::with_state(start.clone());
+        let mut h = start.harness(area("okinawa"));
         h.resume();
-        assert_eq!(h.state(), start);
+        assert_eq!(h.state(), start.kind());
         assert_eq!(h.rejections(), vec![MissionRejectReason::InvalidState]);
     }
 }
@@ -349,22 +314,17 @@ fn clock_advances_only_while_running() {
 // FR-035 AC-104 RL-08: タブが隠れて戻った最初のフレームで、一時停止の要求を時計の進みより先に適用する
 #[test]
 fn pause_request_is_applied_before_clock_in_same_frame() {
-    let mut h = Harness::with_state(Some(MissionState::Running {
-        area: area("okinawa"),
-    }));
+    let mut h = Harness::with_running(area("okinawa"));
     h.queue_pause(PauseTrigger::TabHidden);
     h.frame_with_delta_secs(secs(1.0));
     assert_eq!(h.elapsed(), MissionElapsed::ZERO);
-    assert!(matches!(h.state(), Some(MissionState::Paused { .. })));
+    assert_eq!(h.state(), PhaseKind::Paused);
 }
 
 // 3.5: 再挑戦を受けたフレームでは、時計は止まっている（F2 で止める）
 #[test]
 fn retry_frame_keeps_clock_stopped() {
-    let mut h = Harness::with_state(Some(MissionState::Ended {
-        area: area("okinawa"),
-        outcome: MissionOutcome::Success,
-    }));
+    let mut h = Harness::with_ended(area("okinawa"), MissionOutcome::Success);
     h.retry();
     h.frame_with_delta_secs(secs(0.0));
     assert_eq!(h.elapsed(), MissionElapsed::ZERO);
@@ -373,9 +333,7 @@ fn retry_frame_keeps_clock_stopped() {
 // 3.5 INV-14: 一時停止中は、何フレーム進めても経過時間が変わらない
 #[test]
 fn paused_elapsed_does_not_change_over_many_frames() {
-    let mut h = Harness::with_state(Some(MissionState::Running {
-        area: area("tokyo-sagami"),
-    }));
+    let mut h = Harness::with_running(area("tokyo-sagami"));
     h.frame_with_delta_secs(secs(0.5));
     h.pause(PauseTrigger::Requested);
     let before = h.elapsed();
@@ -395,14 +353,11 @@ fn own_ship_hit_by_enemy_torpedo_fails() {
     let mut h = Harness::running_at_tokyo();
     h.emit_torpedo_hit_on_own_ship();
     h.frame_with_delta_secs(secs(0.1));
+    assert_eq!(h.state(), PhaseKind::Ended);
+    assert_eq!(h.outcome(), Some(MissionOutcome::EnemyTorpedo));
     assert_eq!(
-        h.state(),
-        Some(MissionState::Ended {
-            area: area("tokyo-sagami"),
-            outcome: MissionOutcome::Failure {
-                cause: FailureCause::EnemyTorpedo
-            },
-        })
+        h.mission_state_events().last().unwrap().area,
+        Some(area("tokyo-sagami"))
     );
 }
 
@@ -410,14 +365,14 @@ fn own_ship_hit_by_enemy_torpedo_fails() {
 #[test]
 fn collision_with_seabed_or_enemy_fails_with_matching_cause() {
     let cases = [
-        (ContactPartner::Seabed, FailureCause::SeabedCollision),
-        (ContactPartner::Enemy, FailureCause::EnemyCollision),
+        (ContactPartner::Seabed, MissionOutcome::SeabedCollision),
+        (ContactPartner::Enemy, MissionOutcome::EnemyCollision),
     ];
     for (partner, cause) in cases {
         let mut h = Harness::running_at_tokyo();
         h.emit_contact_with(partner, knots(0.3));
         h.frame_with_delta_secs(secs(0.1));
-        assert_eq!(h.outcome(), Some(MissionOutcome::Failure { cause }));
+        assert_eq!(h.outcome(), Some(cause));
     }
 }
 
@@ -428,7 +383,7 @@ fn collision_is_loss_regardless_of_speed() {
         let mut h = Harness::running_at_tokyo();
         h.emit_contact_with(ContactPartner::Seabed, knots(speed_kt));
         h.frame_with_delta_secs(secs(0.1));
-        assert!(matches!(h.outcome(), Some(MissionOutcome::Failure { .. })));
+        assert!(h.outcome().and_then(|o| o.failure()).is_some());
     }
 }
 
@@ -440,12 +395,7 @@ fn contact_with_civil_or_ice_is_not_loss() {
     let mut h = Harness::running_at_tokyo();
     h.emit_contact_with(partner, knots(5.0));
     h.frame_with_delta_secs(secs(0.1));
-    assert_eq!(
-        h.state(),
-        Some(MissionState::Running {
-            area: area("tokyo-sagami")
-        })
-    );
+    assert_eq!(h.state(), PhaseKind::Running);
 }
 
 // 3.6 同じフレームの優先（J-08）: 魚雷 > 海底 > 敵艦（表の上から）。3 つを同時に起こす
@@ -456,7 +406,7 @@ fn simultaneous_causes_follow_priority_order() {
     h.emit_contact_with(ContactPartner::Seabed, knots(1.0));
     h.emit_torpedo_hit_on_own_ship();
     h.frame_with_delta_secs(secs(0.1));
-    assert_eq!(h.failure_cause(), Some(FailureCause::EnemyTorpedo));
+    assert_eq!(h.failure_cause(), Some(MissionOutcome::EnemyTorpedo));
 }
 
 // 3.6 同じフレームの優先: 海底と敵艦なら海底
@@ -466,7 +416,7 @@ fn seabed_precedes_enemy_collision() {
     h.emit_contact_with(ContactPartner::Enemy, knots(1.0));
     h.emit_contact_with(ContactPartner::Seabed, knots(1.0));
     h.frame_with_delta_secs(secs(0.1));
-    assert_eq!(h.failure_cause(), Some(FailureCause::SeabedCollision));
+    assert_eq!(h.failure_cause(), Some(MissionOutcome::SeabedCollision));
 }
 
 // 3.6 SE-11: 自艦の実体が無いフレームは、喪失も達成も判定しない。パニックしない
@@ -475,12 +425,7 @@ fn judgement_skipped_when_own_ship_missing() {
     let mut h = Harness::running_at_tokyo();
     h.remove_own_ship_for_test();
     h.frame_with_delta_secs(secs(0.1));
-    assert_eq!(
-        h.state(),
-        Some(MissionState::Running {
-            area: area("tokyo-sagami")
-        })
-    );
+    assert_eq!(h.state(), PhaseKind::Running);
 }
 
 // ---------------------------------------------------------------------------
@@ -615,12 +560,7 @@ fn same_frame_achieved_and_lost_is_failure() {
     h.place_own_ship_at(at(3001.0, 0.0));
     h.emit_torpedo_hit_on_own_ship();
     h.frame_with_delta_secs(secs(0.1));
-    assert_eq!(
-        h.outcome(),
-        Some(MissionOutcome::Failure {
-            cause: FailureCause::EnemyTorpedo
-        })
-    );
+    assert_eq!(h.outcome(), Some(MissionOutcome::EnemyTorpedo));
 }
 
 // 3.8 INV-15: 結果の確定は 1 回だけ。終了のあとは判定しない
@@ -641,12 +581,10 @@ fn no_judgement_while_paused() {
     h.pause(PauseTrigger::Requested);
     h.emit_torpedo_hit_on_own_ship();
     h.frame_with_delta_secs(secs(0.1));
+    assert_eq!(h.state(), PhaseKind::Paused);
     assert_eq!(
-        h.state(),
-        Some(MissionState::Paused {
-            area: area("tokyo-sagami"),
-            trigger: PauseTrigger::Requested
-        })
+        h.mission_state_events().last().unwrap().cause,
+        TransitionCause::PauseRequested
     );
 }
 
@@ -934,7 +872,7 @@ fn leftover_owned_entity_removed_and_reported_as_se11() {
 fn first_sortie_cleanup_on_empty_world_does_not_panic() {
     let mut h = Harness::new();
     h.sortie(area("tokyo-sagami"));
-    assert!(matches!(h.state(), Some(MissionState::Running { .. })));
+    assert_eq!(h.state(), PhaseKind::Running);
 }
 
 // 3.4 繰り返し（J-05 の回数は 10 回と仮に置く）: 出撃 → 海域の選択へ戻る。片付けの直後は 0 件、準備の直後は毎回同じ
@@ -973,7 +911,7 @@ fn prepare_skips_component_when_area_definition_missing() {
     let mut h = Harness::new();
     h.make_area_definition_missing_for(PartKind::Sonar);
     h.sortie(area("okinawa"));
-    assert!(matches!(h.state(), Some(MissionState::Running { .. })));
+    assert_eq!(h.state(), PhaseKind::Running);
 }
 
 // 3.2 / 3.4: 準備で、区分を平常、戦術の集合と探知している敵艦の集合を初期の値へ戻す
@@ -1050,18 +988,18 @@ fn apply(h: &mut Harness, op: &Op) {
 }
 
 // 許される遷移（INV-13）。終了・放棄から進行中・一時停止へ直接は行かない（再挑戦は新しい任務）
-fn transition_allowed(before: &Option<MissionState>, after: &Option<MissionState>) -> bool {
-    use MissionState::*;
+fn transition_allowed(before: PhaseKind, after: PhaseKind) -> bool {
+    use PhaseKind::*;
     match (before, after) {
         (a, b) if a == b => true,
-        (None, Some(Running { .. })) => true,
-        (Some(Running { .. }), Some(Paused { .. })) => true,
-        (Some(Paused { .. }), Some(Running { .. })) => true,
-        (Some(Running { .. }), Some(Ended { .. })) => true,
-        (Some(Running { .. }), None) => true,
-        (Some(Paused { .. }), None) => true,
-        (Some(Ended { .. }), Some(Running { .. })) => true,
-        (Some(Ended { .. }), None) => true,
+        (Standby, Running) => true,
+        (Running, Paused) => true,
+        (Paused, Running) => true,
+        (Running, Ended) => true,
+        (Running, Standby) => true,
+        (Paused, Standby) => true,
+        (Ended, Running) => true,
+        (Ended, Standby) => true,
         _ => false,
     }
 }
@@ -1075,7 +1013,7 @@ proptest! {
             let before = h.state();
             apply(&mut h, op);
             let after = h.state();
-            prop_assert!(transition_allowed(&before, &after), "{:?} → {:?} は許されない（op = {:?}）", before, after, op);
+            prop_assert!(transition_allowed(before, after), "{:?} → {:?} は許されない（op = {:?}）", before, after, op);
         }
     }
 
@@ -1090,14 +1028,14 @@ proptest! {
             let before = h.state();
             let elapsed_before = h.elapsed().as_secs();
             apply(&mut h, op);
-            if matches!(op, Op::Sortie(_) | Op::Retry) && matches!(h.state(), Some(MissionState::Running { .. })) {
+            if matches!(op, Op::Sortie(_) | Op::Retry) && h.state() == PhaseKind::Running {
                 first_frame_after_start = true;
             }
             if let Op::Frame(d) = op {
                 let skip = first_frame_after_start;
                 first_frame_after_start = false;
                 if !skip && h.state() == before {
-                    let expected = if matches!(before, Some(MissionState::Running { .. })) { f64::from(*d) } else { 0.0 };
+                    let expected = if before == PhaseKind::Running { f64::from(*d) } else { 0.0 };
                     prop_assert!((h.elapsed().as_secs() - elapsed_before - expected).abs() < 1e-9);
                 }
             }
@@ -1110,7 +1048,7 @@ proptest! {
         let mut h = Harness::new();
         for op in &ops {
             apply(&mut h, op);
-            let ended = matches!(h.state(), Some(MissionState::Ended { .. }));
+            let ended = h.state() == PhaseKind::Ended;
             prop_assert_eq!(h.results().len(), if ended { 1 } else { 0 });
         }
     }
@@ -1127,7 +1065,9 @@ proptest! {
             let lost = h.own_ship_lost_in_mission(&r);
             match r.outcome {
                 MissionOutcome::Success => prop_assert_eq!(lost, ShipLoss::Intact),
-                MissionOutcome::Failure { .. } => prop_assert_eq!(lost, ShipLoss::Lost),
+                MissionOutcome::EnemyTorpedo
+                | MissionOutcome::EnemyCollision
+                | MissionOutcome::SeabedCollision => prop_assert_eq!(lost, ShipLoss::Lost),
             }
         }
     }
@@ -1136,19 +1076,20 @@ proptest! {
     #[test]
     fn inv11_12_area_stable_and_retry_keeps_area(ops in prop::collection::vec(op_strategy(), 1..200)) {
         let mut h = Harness::new();
+        // 状態が変わった出来事は新しい状態の海域を持つ。出来事の列から、海域の移り変わりを読む
+        let mut seen = 0usize;
+        let mut current: Option<AreaId> = None;
         for op in &ops {
-            let before = h.state();
             apply(&mut h, op);
-            let after = h.state();
-            if let (Some(a), Some(b)) = (before.as_ref().map(|s| s.area()), after.as_ref().map(|s| s.area()))
-                && a != b
-            {
-                // 海域が変わるのは、任務が新しく始まるとき（出撃か再挑戦）だけ
-                prop_assert!(matches!(op, Op::Sortie(_) | Op::Retry));
+            let events = h.mission_state_events();
+            for e in &events[seen..] {
+                // 任務の中での遷移（待機から・待機へ以外）では、海域が変わらない。再挑戦も直前の海域のまま
+                if e.from != PhaseKind::Standby && e.to != PhaseKind::Standby {
+                    prop_assert_eq!(&e.area, &current);
+                }
+                current = e.area.clone();
             }
-            if let (Some(MissionState::Ended { area: a, .. }), Some(MissionState::Running { area: b })) = (&before, &after) {
-                prop_assert_eq!(a, b);
-            }
+            seen = events.len();
         }
     }
 

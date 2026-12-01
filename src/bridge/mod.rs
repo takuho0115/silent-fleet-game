@@ -16,7 +16,7 @@ pub mod wasm;
 
 use bevy::prelude::*;
 
-pub use commands::{CommandRejectReason, HudItem, push_command};
+pub use commands::{HudItem, RejectKind, Rejection, push_command};
 pub use crew::{CrewReport, CrewRole, ReportKind, ReportText};
 pub use deliver::{NotificationSink, deliver_all};
 pub use dispatch::{DispatchContext, Dispatched, ForwardTally, dispatch, dispatch_with_world_sea};

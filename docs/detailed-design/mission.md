@@ -53,6 +53,41 @@ HTTP の API は無いため、「API 設計」には、C-11 が受け付ける�
 | 一時停止 | 拒否 | 受付 | 拒否 | 拒否 |
 | 再開 | 拒否 | 拒否 | 受付 | 拒否 |
 
+#### 型での表し方（change-design branching の CR-002、コードは CR-016）
+
+上の表は振る舞いの仕様として残す。コードは、表を次のとおり型に写す（CR-016）。
+
+状態ごとの型:
+
+| 状態 | 型 | 持つ値 |
+|---|---|---|
+| 待機（任務が無い） | `Standby` | なし |
+| 進行中 | `Running` | 海域（`AreaId`） |
+| 一時停止 | `Paused` | 海域（`AreaId`）、契機（`PauseTrigger`） |
+| 終了 | `Ended` | 海域（`AreaId`）、結果（`MissionOutcome`） |
+
+- 持ち主は、状態の trait `MissionPhase` を `Box<dyn MissionPhase>` で持つ。trait は、表の行（要求）ごとにメソッドを 1 つ（`sortie`・`retry`・`return_to_selection`・`pause`・`resume` の 5 つ）と、読み取り（`kind`・`area`・`outcome`）を持つ
+- 表の読み方: 行（要求）が trait のメソッド 1 つ、列（状態）が型である。「受付」は、その型のメソッドが次の状態の型（`Ok(Box<dyn MissionPhase>)`）を返すこと。「拒否」は、その型のメソッドが `Refusal`（単位の構造体）を `Err` で返すこと。`Refusal` を DE-13（`MissionRejectReason::InvalidState`）へ写すのは、`mission/mod.rs` の `accept` の 1 か所である。trait に既定の実装を置かない。拒否の中身は 1 つの関数 `refuse()` に置き、各型はそれを呼ぶ 1 行を書く。要求か状態を足すと、全部の型が実装するまでコンパイルが止まる
+- 要求（CMD-11〜15）の側も型にした。`SortieRequest(AreaId)`・`RetryRequest`・`ReturnToSelectionRequest`・`PauseRequest(PauseTrigger)`・`ResumeRequest` と、共通の trait `MissionRequest`（`kind`・`apply`）である。`apply` が今の状態の型のメソッドを呼び、受け付けは状態の型の戻り値で決まる（C-11 の側には状態 × 要求の受付の表を持たない。C-12 の `accepts` は別で、bridge.md 2.5）
+- 実装は `src/mission/phase.rs` の 1 ファイルに置く。「対応表は 1 か所に持つ」を、1 ファイルに持つ、として保つ
+- 上の表が、状態 × 要求の全 20 組（5 要求 × 4 状態）のテストの期待する値の出典になる。「受付 / 拒否」と次の状態をこの表と同じ内容で 1 つの表にしたテストを置く。拒否と書き間違えた実装は、コンパイルでは止まらず、このテストだけが止める。既定の実装で拒否を置く形は、要求を足したときの実装し忘れが意図した拒否と区別できなくなるので採らない
+- 「任務が無い」を `Option` の「なし」で持つ形は、コアの中では採らず、`Standby` の型で表す。ブラウザへ出す NTF-07 の `state` が `null` であることは変えない（bridge.md 3.2）
+- 状態の型は、通知の名前を持たない。外側の層（C-14）が名前を引くときは、型が返す「種類」（値を持たない列挙 `PhaseKind`。`Standby`・`Running`・`Paused`・`Ended`）を、C-14 の表（`STATE_NAMES`）で引く。`PhaseKind` は `is_standby`・`has_mission`・`is_in_progress`・`is_active` を `Option<()>` を返す値の表で持つ（basic-design 1.3 の依存の方向）
+
+遷移（上の各要求の「正常時」と同じ内容。どの型のどのメソッドが何を返すか）:
+
+| 契機 | 呼ぶ型のメソッド | 返す型 | 出来事の契機（`TransitionCause`） |
+|---|---|---|---|
+| 出撃 | `Standby` の出撃 | `Running` | 出撃 |
+| 再挑戦 | `Ended` の再挑戦 | `Running` | 再挑戦 |
+| 海域の選択へ戻る | `Running`・`Paused`・`Ended` の戻る | `Standby` | 海域の選択へ戻る |
+| 一時停止 | `Running` の一時停止 | `Paused` | 一時停止（指示 / タブが隠れた） |
+| 再開 | `Paused` の再開 | `Running` | 再開 |
+| 達成・自艦の喪失（要求ではなく 3.7・3.6 の判定が起こす） | `Running` の終了 | `Ended` | 達成 / 自艦の喪失 |
+
+- `Paused(PauseTrigger)` の契機は、値を持たない列挙の 2 つの値（指示で止めた / タブが隠れて止めた）に開く。`TransitionCause` は 8 つの値（`Sortie`・`Retry`・`PauseRequested`・`PauseTabHidden`・`Resumed`・`Achieved`・`ShipLost`・`ReturnToSelect`）の列挙で、`PauseTrigger::cause` が一時停止の契機を選ぶ。`MissionOutcome`（成功 / 失敗の 3 原因）も値を持たない 4 値（`Success`・`EnemyTorpedo`・`EnemyCollision`・`SeabedCollision`）の列挙に開き、`Ended` が持つ。`FailureCause` は `MissionOutcome` に統合して無くした（`MissionOutcome::failure()` が `Option<()>` を返す）。ブラウザへ出す NTF-07・NTF-08 の名前は変えない
+- 出撃の検査の順（状態が先、海域の ID が後）は REQ-M01 のとおりで、型にしても変えない
+
 #### REQ-M01 出撃（CMD-11）
 
 - 目的と FR: 選んだ海域で任務を始める。FR-003（AC-010）、FR-025〜FR-027
@@ -113,6 +148,18 @@ HTTP の API は無いため、「API 設計」には、C-11 が受け付ける�
 
 任務が終わるフレームでは、「任務の結果が確定した」を先に出し、「任務の状態が変わった」（進行中 → 終了）を後に出す。ブラウザ側が 終了 を受けた時点で結果を持っているようにするためである（`bridge` への依頼。未解決事項 M-05）。
 
+型での表し方（コードは CR-015）: 出来事は場合ごとの型にし、読む側が受け手の trait を実装する。trait は場合ごとにメソッドを 1 つ持ち、既定の実装を置かない。その場合を使わない受け手は、空の実装を書く。順序を保つため、出来事は種類ごとの `Vec` に分けず、1 つの `Vec<Box<dyn ..>>`（C-11 は `MissionFact`、C-10 は `SituationFact`）に出した順で溜める（上の「結果を先、状態の変化を後」を守る）。`MissionStateChanged` は `{ from: PhaseKind, to: PhaseKind, area: Option<AreaId>, cause, elapsed }` である。
+
+| 出来事 | 型 | 受け手の trait とメソッド |
+|---|---|---|
+| 任務の状態が変わった | `MissionStateChanged` | `MissionReceiver::mission_state_changed` |
+| 任務の結果が確定した | `MissionResult` | `MissionReceiver::mission_result_fixed` |
+| 要求を受け付けられない | `MissionRejected` | `MissionReceiver::mission_request_rejected` |
+| 戦況の区分が変わった（C-10） | `LevelChanged` | `SituationReceiver::level_changed` |
+| ある戦術を初めて使った（C-10） | `TacticFirstUsed` | `SituationReceiver::tactic_first_used` |
+
+受け手ごとに、全部の場合を 1 回ずつ渡して、反応する場合と反応しない場合が元の `match` の枝と同じであることを確かめるテストを置く。C-13 は「要求を受け付けられない」に空の実装を書く（2.1「拒否の伝え方」。報告にしない）。
+
 ### 2.3 C-10 が出す出来事と、通知の供給
 
 | 出来事 | 載せるもの | 供給する通知 |
@@ -133,10 +180,9 @@ C-10 は海域を知らないので、EV-06 の「海域の ID」は、記録す
 | `AreaId` | 海域の識別子 | C-02 の海域の一覧にある 3 つのどれか。ブラウザ側から届いた値は、`AreaId` にする前に C-02 に照会して確かめる | C-01（識別子の型）、basic-design 2.2（C-02） |
 | `MissionElapsed` | 所要時間 | 時間の型（C-01）。定義は `src/units.rs` で、C-11 のモジュールが `pub use` で再公開する（公開の名前は変わらない）。有限で 0 以上。進行中の間に進んだ時間の合計。一時停止中・待機中は進まない | 1.2 の決定、RL-07 |
 | `PauseTrigger` | 一時停止の契機 | 列挙: `Requested`（指示）、`TabHidden`（タブが隠れた） | basic-design 2.7（CMD-14） |
-| `MissionState` | 任務の状態 | 列挙の 3 値で、値の持ち物が違う: `Running { area: AreaId }`、`Paused { area: AreaId, trigger: PauseTrigger }`、`Ended { area: AreaId, outcome: MissionOutcome }`。「任務が無い」は状態の値にせず、`Option<MissionState>` の「なし」（任務が 0 件）で表す | RL-05（状態は列挙値。所要時間 0 などから推し量らない）、conceptual-model E-06、basic-design v3 |
-| `MissionOutcome` | 任務の結果 | 列挙: `Success`、`Failure { cause: FailureCause }`。成功に失敗の原因は付かない | RL-05、AC-066、AC-067 |
-| `FailureCause` | 失敗の原因 | 列挙: `EnemyTorpedo`（敵の魚雷）、`EnemyCollision`（敵艦との衝突）、`SeabedCollision`（海底との衝突） | 計測イベント EV-08 |
-| `TransitionCause` | 状態が変わった契機 | 列挙: `Sortie`（出撃）、`Retry`（再挑戦）、`Paused(PauseTrigger)`、`Resumed`、`Achieved`（達成）、`ShipLost`（自艦の喪失）、`ReturnToSelect`（海域の選択へ戻る） | EV-03、EV-07、EV-09 |
+| `MissionPhase` | 任務の状態（旧 `MissionState`） | 状態ごとの型と共通の trait（2.1「型での表し方」）: `Standby`（持つ値なし）、`Running { area: AreaId }`、`Paused { area: AreaId, trigger: PauseTrigger }`、`Ended { area: AreaId, outcome: MissionOutcome }`。種類は値を持たない列挙 `PhaseKind`。「任務が無い」は `Option` の「なし」にせず、コアの中でも型（`Standby`）で表す。ブラウザへ出す NTF-07 の `state` が `null` であることは変えない | RL-05（状態は列挙値。所要時間 0 などから推し量らない）、conceptual-model E-06、basic-design v3 |
+| `MissionOutcome` | 任務の結果（失敗の原因を含む） | 値を持たない列挙: `Success`、`EnemyTorpedo`（敵の魚雷）、`EnemyCollision`（敵艦との衝突）、`SeabedCollision`（海底との衝突）。成功に失敗の原因は付かない。`failure()` が失敗のとき `Some` を返す。旧 `FailureCause` はこの列挙に統合した | RL-05、AC-066、AC-067、計測イベント EV-08 |
+| `TransitionCause` | 状態が変わった契機 | 値を持たない列挙: `Sortie`（出撃）、`Retry`（再挑戦）、`PauseRequested`（指示で一時停止）、`PauseTabHidden`（タブが隠れて一時停止）、`Resumed`、`Achieved`（達成）、`ShipLost`（自艦の喪失）、`ReturnToSelect`（海域の選択へ戻る） | EV-03、EV-07、EV-09 |
 | `MissionRejectReason` | 要求を拒否した理由 | 列挙: `UnknownArea`（DE-12）、`InvalidState`（DE-13）。文字列で理由を運ばない | basic-design 3.2 |
 | `TacticKind` | 戦術の種類 | 列挙の 7 値: `QuietRunning`、`Thermocline`、`Baffle`、`AcousticCamouflage`、`Decoy`、`BackAspectPing`、`UqcBroadcast` | AC-098 |
 | `TacticSet` | 使った戦術の集合 | `TacticKind` の集合。同じ値を 2 つ持たない。要素数は 0〜7 | AC-098 |
@@ -231,7 +277,7 @@ C-10 は、毎フレームの R2 の処理が終わったあとに 1 回だけ�
 
 判定は 5 で、次のどちらかの出来事がそのフレームにあれば、自艦の喪失とする。
 
-| 出来事 | 条件 | `FailureCause` |
+| 出来事 | 条件 | `MissionOutcome`（失敗の 3 値） |
 |---|---|---|
 | C-08「命中した（当たった実体）」 | 当たった実体が「自艦である」印（C-05）を持つ | `EnemyTorpedo` |
 | C-05「何かに接触した（相手の実体、接触したときの速さ）」 | 相手が「海底である」印（C-03）を持つ | `SeabedCollision` |
@@ -240,7 +286,7 @@ C-10 は、毎フレームの R2 の処理が終わったあとに 1 回だけ�
 - 触れたときの速さは判定に使わない。損傷の段階を設けず（9.1）、AC-067 が「衝突した」を失敗としているためである。速さを閾値にすると、閾値の値を決める根拠が要件に無い
 - 民間船・氷山・氷盤・そのほかに触れたとき（印が上のどれでもないとき）は喪失にしない。要件の失敗条件に入っていないためである（basic-design 6.3 U-17、確定。喪失になるのは海底と敵艦への接触だけで、民間船・氷山・氷盤への接触は失敗にしない。海底や敵艦に近づいたことの警告も足さない）
 - 自艦に当たった魚雷は敵の魚雷として扱う（未解決事項 M-03）
-- 同じフレームに複数が成り立つときの `FailureCause` の優先順位は、表の上から（`EnemyTorpedo`、`SeabedCollision`、`EnemyCollision`）とする
+- 同じフレームに複数が成り立つときの `MissionOutcome`（失敗）の優先順位は、表の上から（`EnemyTorpedo`、`SeabedCollision`、`EnemyCollision`）とする
 
 ### 3.7 達成条件の判定
 

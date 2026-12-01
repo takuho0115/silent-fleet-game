@@ -18,11 +18,26 @@ use silent_fleet::units::{
     Bearing, BroadcastStatus, Count, Distance, Finite, NoiseLevel, Pursuit, Seconds, Steering,
     TargetId, TorpedoId, VesselId,
 };
-use silent_fleet::uqc::{BroadcastRefusal, MusicAvailability, Uqc, UqcEvent};
+use silent_fleet::uqc::testing::{RecordedUqc, record_uqc};
+use silent_fleet::uqc::{BroadcastRefusal, MusicAvailability, Uqc};
+use silent_fleet::weapons::testing::{RecordedGuidance, RecordedWeapons, record_weapons};
 use silent_fleet::weapons::{
-    DecoyRefusal, GuidanceTarget, HitEntity, TargetDesignationRefusal, TorpedoRefusal, TorpedoSide,
-    Weapons, WeaponsEvent,
+    DecoyRefusal, TargetDesignationRefusal, TorpedoRefusal, TorpedoSide, Weapons, WeaponsFact,
 };
+
+/// 出来事の並びを試験用の記録に写す（出した順）。
+fn rec(events: &[Box<dyn WeaponsFact>]) -> Vec<RecordedWeapons> {
+    record_weapons(events)
+}
+
+fn is_hit(e: &RecordedWeapons) -> bool {
+    matches!(
+        e,
+        RecordedWeapons::HitDecoy { .. }
+            | RecordedWeapons::HitContact { .. }
+            | RecordedWeapons::HitOwnShip { .. }
+    )
+}
 
 // ---------------------------------------------------------------------
 // 共通の補助（仮置き。テストの読みやすさのための組み立て）
@@ -75,7 +90,9 @@ fn designate_detected_target_sets_target_and_emits_event() {
     let det = DetectedStub::with(&[7]);
     let ev = w.designate_target(tid(7), &det.ids);
     assert_eq!(w.designated_target(), Some(tid(7)));
-    assert!(matches!(ev, WeaponsEvent::TargetDesignated { target } if target == tid(7)));
+    assert!(
+        matches!(rec(&ev).as_slice(), [RecordedWeapons::TargetDesignated { target }] if *target == tid(7))
+    );
 }
 
 // FR-022 AC-054（指定を拒否する理由）
@@ -87,10 +104,10 @@ fn designate_unknown_target_is_refused_and_keeps_previous_target() {
     // 知らない ID・探知を失った ID・何も指していない値は同じ扱い（照会で「なし」）
     let ev = w.designate_target(tid(99), &det.ids);
     assert!(matches!(
-        ev,
-        WeaponsEvent::TargetDesignationRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TargetDesignationRefused {
             reason: TargetDesignationRefusal::TargetNotDetected
-        }
+        }]
     ));
     assert_eq!(w.designated_target(), Some(tid(7)));
 }
@@ -115,7 +132,7 @@ fn designating_after_firing_does_not_change_flying_torpedo_target() {
     w.designate_target(tid(8), &det.ids);
     let flying = w.flying_torpedoes();
     assert_eq!(flying.len(), 1);
-    assert_eq!(flying[0].target(), tid(7));
+    assert_eq!(flying[0].target(), Some(tid(7)));
     assert_eq!(w.designated_target(), Some(tid(8)));
 }
 
@@ -134,8 +151,8 @@ fn fire_with_detected_target_decrements_stock_and_starts_reload() {
     assert_eq!(w.torpedo_stock().get(), 3);
     assert_eq!(w.reload_remaining().get(), 10.0);
     assert!(matches!(
-        ev,
-        WeaponsEvent::TorpedoFired { side: TorpedoSide::OwnShip, target, .. } if target == tid(7)
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoFired { side: TorpedoSide::OwnShip, target, .. }] if *target == Some(tid(7))
     ));
 }
 
@@ -146,11 +163,11 @@ fn fire_without_designation_is_refused_with_no_target_reason() {
     let det = DetectedStub::with(&[]);
     let ev = w.fire_torpedo(&det.ids);
     assert!(matches!(
-        ev,
-        WeaponsEvent::TorpedoRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoRefused {
             reason: TorpedoRefusal::NoTargetDesignated,
             side: TorpedoSide::OwnShip
-        }
+        }]
     ));
     assert_eq!(w.torpedo_stock().get(), 4);
 }
@@ -164,11 +181,11 @@ fn fire_after_target_lost_is_refused_and_keeps_designation() {
     let det_off = DetectedStub::with(&[]);
     let ev = w.fire_torpedo(&det_off.ids);
     assert!(matches!(
-        ev,
-        WeaponsEvent::TorpedoRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoRefused {
             reason: TorpedoRefusal::TargetNotDetected,
             ..
-        }
+        }]
     ));
     assert_eq!(w.designated_target(), Some(tid(7)));
     assert_eq!(w.torpedo_stock().get(), 4);
@@ -186,11 +203,11 @@ fn fire_with_no_torpedo_remaining_is_refused() {
     }
     let ev = w.fire_torpedo(&det.ids);
     assert!(matches!(
-        ev,
-        WeaponsEvent::TorpedoRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoRefused {
             reason: TorpedoRefusal::NoTorpedoRemaining,
             ..
-        }
+        }]
     ));
     assert_eq!(w.torpedo_stock().get(), 0);
 }
@@ -209,11 +226,11 @@ fn refusal_reports_only_first_failing_reason_in_order() {
     let det = DetectedStub::with(&[]);
     let ev = w.fire_torpedo(&det.ids);
     assert!(matches!(
-        ev,
-        WeaponsEvent::TorpedoRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoRefused {
             reason: TorpedoRefusal::TargetNotDetected,
             ..
-        }
+        }]
     ));
 }
 
@@ -227,15 +244,18 @@ fn reload_boundary_refuses_at_9_9_seconds_and_allows_at_10_seconds() {
     w.advance(secs(9.9));
     let ev = w.fire_torpedo(&det.ids);
     assert!(matches!(
-        ev,
-        WeaponsEvent::TorpedoRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoRefused {
             reason: TorpedoRefusal::Reloading,
             ..
-        }
+        }]
     ));
     w.advance(secs(0.1));
     let ev = w.fire_torpedo(&det.ids);
-    assert!(matches!(ev, WeaponsEvent::TorpedoFired { .. }));
+    assert!(matches!(
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoFired { .. }]
+    ));
 }
 
 // 同時航走数の上限（DE-VW-02）: 8 本飛んでいる間は 9 本目を拒否
@@ -252,11 +272,11 @@ fn ninth_flying_torpedo_is_refused_by_concurrent_limit() {
     }
     let ev = w.fire_torpedo(&det.ids);
     assert!(matches!(
-        ev,
-        WeaponsEvent::TorpedoRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoRefused {
             reason: TorpedoRefusal::TorpedoLimitReached,
             ..
-        }
+        }]
     ));
 }
 
@@ -284,7 +304,7 @@ fn seeker_prefers_decoy_with_louder_noise_inside_search_range() {
     w.fire_torpedo(&det.ids);
     w.deploy_decoy(); // 雑音 0.8、目標（雑音 0.3〜0.7 の想定）より大きい
     let guided = w.guidance_target_of_first_torpedo();
-    assert!(matches!(guided, GuidanceTarget::Decoy(_)));
+    assert!(matches!(guided, RecordedGuidance::Decoy(_)));
 }
 
 // AC-057 境界（雑音が目標と同じならデコイへ向かわない: 「大きいもの」だけ）
@@ -298,7 +318,7 @@ fn seeker_keeps_target_when_decoy_noise_equals_target_noise() {
     w.deploy_decoy(); // 0.8 と同じ
     assert!(!matches!(
         w.guidance_target_of_first_torpedo(),
-        GuidanceTarget::Decoy(_)
+        RecordedGuidance::Decoy(_)
     ));
 }
 
@@ -337,8 +357,8 @@ fn losing_target_mid_run_emits_once_and_heads_to_last_position() {
     let e2 = w.advance_with_detection(secs(1.0), &det_off.ids);
     let lost_events = [e1, e2]
         .iter()
-        .flatten()
-        .filter(|e| matches!(e, WeaponsEvent::TargetLostHeadingToLastPosition { .. }))
+        .flat_map(|events| rec(events))
+        .filter(|e| matches!(e, RecordedWeapons::TargetLostHeadingToLastPosition { .. }))
         .count();
     assert_eq!(lost_events, 1);
 }
@@ -353,8 +373,9 @@ fn missing_source_entity_is_treated_as_lost_without_assuming_same_number() {
     w.set_source_lookup_for_test(tid(7), None); // 音源の実体が引けない
     let ev = w.advance(secs(0.1));
     assert!(
-        ev.iter()
-            .any(|e| matches!(e, WeaponsEvent::TargetLostHeadingToLastPosition { .. }))
+        rec(&ev)
+            .iter()
+            .any(|e| matches!(e, RecordedWeapons::TargetLostHeadingToLastPosition { .. }))
     );
 }
 
@@ -368,7 +389,7 @@ fn hit_requires_within_15m_and_beyond_200m_travel() {
     // 発射直後に目標の真横 5 m でも、200 m を超えていないので命中しない
     w.set_target_offset_for_test(tid(7), dist(5.0));
     let ev = w.advance(secs(0.1));
-    assert!(!ev.iter().any(|e| matches!(e, WeaponsEvent::Hit { .. })));
+    assert!(!rec(&ev).iter().any(is_hit));
 }
 
 // AC-053 境界: 命中半径 15 m ちょうどは当たり、15.1 m は外れ
@@ -381,7 +402,7 @@ fn hit_radius_boundary_is_inclusive_at_15m() {
     w.set_travelled_for_test(dist(200.1));
     w.set_target_offset_for_test(tid(7), dist(15.0));
     let ev = w.advance(secs(0.0));
-    assert!(ev.iter().any(|e| matches!(e, WeaponsEvent::Hit { .. })));
+    assert!(rec(&ev).iter().any(is_hit));
 }
 
 // AC-053（届かず）: 射程が 0 になったら航走を終え、魚雷を消す
@@ -393,8 +414,9 @@ fn torpedo_ends_when_range_exhausted_without_hit() {
     w.fire_torpedo(&det.ids);
     let ev = w.advance(secs(3600.0));
     assert!(
-        ev.iter()
-            .any(|e| matches!(e, WeaponsEvent::TorpedoEndedWithoutHit { .. }))
+        rec(&ev)
+            .iter()
+            .any(|e| matches!(e, RecordedWeapons::TorpedoEndedWithoutHit { .. }))
     );
     assert!(w.flying_torpedoes().is_empty());
 }
@@ -410,11 +432,11 @@ fn same_frame_candidates_prefer_decoy_over_target() {
     w.deploy_decoy();
     w.set_all_candidates_within_radius_for_test();
     let ev = w.advance(secs(0.0));
-    let hit = ev.iter().find_map(|e| match e {
-        WeaponsEvent::Hit { hit, .. } => Some(*hit),
-        _ => None,
-    });
-    assert!(matches!(hit.expect("命中があるはず"), HitEntity::Decoy(_)));
+    let hit = rec(&ev).into_iter().find(is_hit);
+    assert!(matches!(
+        hit.expect("命中があるはず"),
+        RecordedWeapons::HitDecoy { .. }
+    ));
 }
 
 // 命中の対象にならないもの（自艦の魚雷は自艦に当たらない。敵の魚雷は敵艦に当たらない）
@@ -427,7 +449,7 @@ fn own_torpedo_does_not_hit_own_ship_and_enemy_torpedo_does_not_hit_enemy() {
     w.set_only_own_ship_within_radius_for_test();
     w.set_travelled_for_test(dist(250.0));
     let ev = w.advance(secs(0.0));
-    assert!(!ev.iter().any(|e| matches!(e, WeaponsEvent::Hit { .. })));
+    assert!(!rec(&ev).iter().any(is_hit));
 }
 
 // 命中した魚雷は 1 発につき 1 回だけ（消えるので二度目は無い）。INV-44
@@ -457,11 +479,11 @@ fn enemy_fire_creates_torpedo_targeting_own_ship_without_touching_stock() {
         /* 発射する実体（C-06）の位置・針路 */ Default::default(),
     );
     assert!(matches!(
-        ev,
-        WeaponsEvent::TorpedoFired {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoFired {
             side: TorpedoSide::Enemy,
             ..
-        }
+        }]
     ));
     assert_eq!(w.torpedo_stock().get(), before);
     assert_eq!(w.enemy_flying_count().get(), 1);
@@ -474,11 +496,11 @@ fn enemy_fire_at_limit_is_refused_with_enemy_side() {
     w.fill_flying_torpedoes_for_test(Count::from_const(8));
     let ev = w.fire_enemy_torpedo(Default::default());
     assert!(matches!(
-        ev,
-        WeaponsEvent::TorpedoRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::TorpedoRefused {
             reason: TorpedoRefusal::TorpedoLimitReached,
             side: TorpedoSide::Enemy
-        }
+        }]
     ));
 }
 
@@ -487,7 +509,7 @@ fn enemy_fire_at_limit_is_refused_with_enemy_side() {
 fn enemy_fire_from_vanished_source_is_dropped_silently() {
     let mut w = fresh_weapons();
     let ev = w.fire_enemy_torpedo_from_missing_entity_for_test();
-    assert_eq!(ev, WeaponsEvent::NoEvent);
+    assert!(ev.is_empty());
     assert!(w.enemy_flying_count().get() == 0);
 }
 
@@ -496,7 +518,7 @@ fn enemy_fire_from_vanished_source_is_dropped_silently() {
 fn enemy_fire_before_prepare_is_dropped_silently() {
     let mut w = Weapons::default(); // 準備していない
     let ev = w.fire_enemy_torpedo(Default::default());
-    assert_eq!(ev, WeaponsEvent::NoEvent);
+    assert!(ev.is_empty());
 }
 
 // ---------------------------------------------------------------------
@@ -509,7 +531,10 @@ fn deploy_decoy_decrements_stock_and_places_at_own_ship_with_noise_0_8() {
     let mut w = fresh_weapons();
     let ev = w.deploy_decoy();
     assert_eq!(w.decoy_stock().get(), 3);
-    assert!(matches!(ev, WeaponsEvent::DecoyDeployed));
+    assert!(matches!(
+        rec(&ev).as_slice(),
+        [RecordedWeapons::DecoyDeployed]
+    ));
     assert_eq!(w.active_decoys()[0].noise().get(), 0.8);
 }
 
@@ -522,10 +547,10 @@ fn deploy_decoy_with_empty_stock_is_refused_and_keeps_stock_at_zero() {
     }
     let ev = w.deploy_decoy();
     assert!(matches!(
-        ev,
-        WeaponsEvent::DecoyRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::DecoyRefused {
             reason: DecoyRefusal::NoDecoyRemaining
-        }
+        }]
     ));
     assert_eq!(w.decoy_stock().get(), 0);
 }
@@ -536,15 +561,18 @@ fn deploy_decoy_with_empty_stock_is_refused_and_keeps_stock_at_zero() {
 fn fifth_decoy_after_four_active_is_refused_with_no_decoy_remaining() {
     let mut w = fresh_weapons();
     for _ in 0..4 {
-        assert!(matches!(w.deploy_decoy(), WeaponsEvent::DecoyDeployed));
+        assert!(matches!(
+            rec(&w.deploy_decoy()).as_slice(),
+            [RecordedWeapons::DecoyDeployed]
+        ));
     }
     assert_eq!(w.active_decoys().len(), 4);
     let ev = w.deploy_decoy();
     assert!(matches!(
-        ev,
-        WeaponsEvent::DecoyRefused {
+        rec(&ev).as_slice(),
+        [RecordedWeapons::DecoyRefused {
             reason: DecoyRefusal::NoDecoyRemaining
-        }
+        }]
     ));
     assert_eq!(w.active_decoys().len(), 4);
 }
@@ -554,7 +582,10 @@ fn fifth_decoy_after_four_active_is_refused_with_no_decoy_remaining() {
 fn four_decoys_can_be_deployed_within_60_seconds_and_all_stay_active() {
     let mut w = fresh_weapons();
     for _ in 0..4 {
-        assert!(matches!(w.deploy_decoy(), WeaponsEvent::DecoyDeployed));
+        assert!(matches!(
+            rec(&w.deploy_decoy()).as_slice(),
+            [RecordedWeapons::DecoyDeployed]
+        ));
         w.advance(secs(10.0));
     }
     // 1 個目は 40 秒経過、4 個目は 10 秒経過
@@ -640,12 +671,12 @@ fn pause_freezes_torpedo_position_range_decoy_and_reload() {
 fn music_unavailable_initially_refuses_broadcast() {
     let mut u = Uqc::default();
     u.prepare();
-    let ev = u.start_broadcast(&[]);
+    let ev = record_uqc(&u.start_broadcast(&[]));
     assert!(matches!(
-        ev,
-        UqcEvent::BroadcastRefused {
+        ev.as_slice(),
+        [RecordedUqc::BroadcastRefused {
             reason: BroadcastRefusal::MusicUnavailable
-        }
+        }]
     ));
     assert!(u.is_broadcasting() == BroadcastStatus::Idle);
 }
@@ -690,11 +721,11 @@ fn broadcast_starts_and_reaches_each_marked_enemy_within_1500m() {
         (vid(2), dist(1500.0)), // 境界（含む）
         (vid(3), dist(1500.1)), // 境界の外
     ];
-    let evs = u.start_broadcast(&receivers);
+    let evs = record_uqc(&u.start_broadcast(&receivers));
     let reached: Vec<_> = evs
         .iter()
         .filter_map(|e| match e {
-            UqcEvent::ReachedEnemy { target } => Some(*target),
+            RecordedUqc::ReachedEnemy { target } => Some(*target),
             _ => None,
         })
         .collect();
@@ -707,11 +738,11 @@ fn broadcast_starts_and_reaches_each_marked_enemy_within_1500m() {
 fn broadcast_with_no_receiver_in_range_reports_no_enemy_in_range() {
     let mut u = Uqc::default();
     u.set_music_availability(MusicAvailability::Available);
-    let evs = u.start_broadcast(&[(vid(1), dist(1500.1))]);
-    assert!(evs.iter().any(|e| matches!(e, UqcEvent::NoEnemyInRange)));
+    let evs = record_uqc(&u.start_broadcast(&[(vid(1), dist(1500.1))]));
+    assert!(evs.iter().any(|e| matches!(e, RecordedUqc::NoEnemyInRange)));
     assert!(
         !evs.iter()
-            .any(|e| matches!(e, UqcEvent::ReachedEnemy { .. }))
+            .any(|e| matches!(e, RecordedUqc::ReachedEnemy { .. }))
     );
     assert_eq!(u.is_broadcasting(), BroadcastStatus::OnAir);
 }
@@ -733,12 +764,12 @@ fn second_broadcast_while_broadcasting_is_refused_without_resetting_timer() {
     u.set_music_availability(MusicAvailability::Available);
     u.start_broadcast(&[]);
     u.advance(secs(10.0));
-    let ev = u.start_broadcast(&[]);
+    let ev = record_uqc(&u.start_broadcast(&[]));
     assert!(matches!(
-        ev,
-        UqcEvent::BroadcastRefused {
+        ev.as_slice(),
+        [RecordedUqc::BroadcastRefused {
             reason: BroadcastRefusal::AlreadyBroadcasting
-        }
+        }]
     ));
     assert_eq!(u.remaining().get(), 20.0);
 }
@@ -751,8 +782,8 @@ fn broadcast_ends_at_30_seconds_boundary() {
     u.start_broadcast(&[]);
     u.advance(secs(29.9));
     assert_eq!(u.is_broadcasting(), BroadcastStatus::OnAir);
-    let ev = u.advance(secs(0.1));
-    assert!(ev.iter().any(|e| matches!(e, UqcEvent::BroadcastEnded)));
+    let ev = record_uqc(&u.advance(secs(0.1)));
+    assert!(ev.iter().any(|e| matches!(e, RecordedUqc::BroadcastEnded)));
     assert!(u.is_broadcasting() == BroadcastStatus::Idle);
 }
 
@@ -773,8 +804,8 @@ fn cleanup_during_broadcast_clears_state_without_ended_event() {
     let mut u = Uqc::default();
     u.set_music_availability(MusicAvailability::Available);
     u.start_broadcast(&[]);
-    let ev = u.cleanup_with_events();
-    assert!(!ev.iter().any(|e| matches!(e, UqcEvent::BroadcastEnded)));
+    let ev = record_uqc(&u.cleanup_with_events());
+    assert!(!ev.iter().any(|e| matches!(e, RecordedUqc::BroadcastEnded)));
     assert_eq!(u.is_broadcasting(), BroadcastStatus::Idle);
 }
 
@@ -797,12 +828,12 @@ fn broadcast_refusal_order_music_before_already_broadcasting() {
     u.set_music_availability(MusicAvailability::Available);
     u.start_broadcast(&[]);
     u.set_music_availability(MusicAvailability::Unavailable);
-    let ev = u.start_broadcast(&[]);
+    let ev = record_uqc(&u.start_broadcast(&[]));
     assert!(matches!(
-        ev,
-        UqcEvent::BroadcastRefused {
+        ev.as_slice(),
+        [RecordedUqc::BroadcastRefused {
             reason: BroadcastRefusal::MusicUnavailable
-        }
+        }]
     ));
 }
 
@@ -947,16 +978,19 @@ fn apply_weapons_op(w: &mut Weapons, det: &DetectedStub, op: &WeaponsOp) {
 fn apply_weapons_op_report_refusal(w: &mut Weapons, det: &DetectedStub, op: &WeaponsOp) -> bool {
     match op {
         WeaponsOp::Designate(n) => matches!(
-            w.designate_target(tid(*n), &det.ids),
-            WeaponsEvent::TargetDesignationRefused {
+            rec(&w.designate_target(tid(*n), &det.ids)).as_slice(),
+            [RecordedWeapons::TargetDesignationRefused {
                 reason: TargetDesignationRefusal::TargetNotDetected
-            }
+            }]
         ),
         WeaponsOp::Fire => matches!(
-            w.fire_torpedo(&det.ids),
-            WeaponsEvent::TorpedoRefused { .. }
+            rec(&w.fire_torpedo(&det.ids)).as_slice(),
+            [RecordedWeapons::TorpedoRefused { .. }]
         ),
-        WeaponsOp::DeployDecoy => matches!(w.deploy_decoy(), WeaponsEvent::DecoyRefused { .. }),
+        WeaponsOp::DeployDecoy => matches!(
+            rec(&w.deploy_decoy()).as_slice(),
+            [RecordedWeapons::DecoyRefused { .. }]
+        ),
         WeaponsOp::Advance(dt) => {
             let _ = w.advance(secs(*dt));
             false

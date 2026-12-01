@@ -8,6 +8,41 @@
 use std::borrow::Cow;
 use std::num::NonZeroU32;
 
+/// 2 値の列挙を `Option<()>` に移す。表は宣言順の添字で引く。
+/// 向きは列挙の宣言の隣で `impl_gate!` に 1 回だけ書く（呼ぶ側は向きを書かない）。
+pub trait Gate: Copy {
+    /// 宣言順の添字（`self as usize` と同じ）。
+    fn index(self) -> usize;
+
+    /// 宣言順の表。`[Some(()), None]` なら宣言の 1 番目が `Some` に移る。
+    const TABLE: [Option<()>; 2];
+
+    /// 値を `Some(())` か `None` に移す。
+    fn gate(self) -> Option<()> {
+        Self::TABLE[self.index()]
+    }
+
+    /// 反対の値を `Some(())` に移す（`gate` の逆）。
+    fn other(self) -> Option<()> {
+        self.gate().map_or(Some(()), |()| None)
+    }
+}
+
+/// `Gate` を 2 値の列挙に付ける。`$table` は宣言順の向き（例: `[Some(()), None]`）。
+/// 使う側は `use crate::units::{Gate, impl_gate};` で両方を取り込む。
+macro_rules! impl_gate {
+    ($ty:ty, $table:expr) => {
+        impl Gate for $ty {
+            const TABLE: [Option<()>; 2] = $table;
+
+            fn index(self) -> usize {
+                self as usize
+            }
+        }
+    };
+}
+pub(crate) use impl_gate;
+
 /// 1 ノットあたりの m/s。単位の換算はこの 1 か所に置く（`Speed::to_mps`）。
 pub const KNOT_TO_MPS: f32 = 0.514_444;
 
@@ -51,7 +86,8 @@ pub struct Finite(f32);
 impl Finite {
     /// NaN と無限大は作れない。
     pub fn new(raw: f32) -> Result<Finite, NotFinite> {
-        if raw.is_finite() {
+        // 有限は「絶対値が無限大より小さい」と同じ。NaN は比較が偽になるので Err に入る。
+        if raw.abs() < f32::INFINITY {
             Ok(Finite(raw))
         } else {
             Err(NotFinite)
@@ -210,7 +246,7 @@ pub struct NoiseLevel(f32);
 
 impl NoiseLevel {
     pub fn new(raw: Finite) -> Result<NoiseLevel, OutOfUnit> {
-        if (0.0..=1.0).contains(&raw.0) {
+        if raw.0 >= 0.0 && raw.0 <= 1.0 {
             Ok(NoiseLevel(raw.0))
         } else {
             Err(OutOfUnit)
@@ -233,15 +269,16 @@ pub struct AreaId(String);
 
 impl AreaId {
     pub fn parse(raw: &str) -> Result<AreaId, BadId> {
-        let len = raw.chars().count();
-        let shape_ok = raw
+        // 長さの範囲は Option で持ち、形の外の文字を見つけたら None に変える（真偽値の条件を作らない）。
+        let len_ok: Option<&str> =
+            Some(raw).filter(|s| s.chars().count() >= 1 && s.chars().count() <= AREA_ID_MAX_LEN);
+        let bad_char: Option<char> = raw
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
-        if (1..=AREA_ID_MAX_LEN).contains(&len) && shape_ok {
-            Ok(AreaId(raw.to_owned()))
-        } else {
-            Err(BadId)
-        }
+            .find(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-'));
+        bad_char
+            .map_or(len_ok, |_| None)
+            .map(|s| AreaId(s.to_owned()))
+            .ok_or(BadId)
     }
 
     pub fn as_str(&self) -> &str {
@@ -262,7 +299,7 @@ pub struct FrameDeltaSeconds(f32);
 
 impl FrameDeltaSeconds {
     pub fn new(raw: Finite) -> Result<FrameDeltaSeconds, OutOfRange> {
-        if (0.0..=FRAME_DELTA_MAX_SECONDS).contains(&raw.0) {
+        if raw.0 >= 0.0 && raw.0 <= FRAME_DELTA_MAX_SECONDS {
             Ok(FrameDeltaSeconds(raw.0))
         } else {
             Err(OutOfRange)
@@ -276,9 +313,33 @@ impl FrameDeltaSeconds {
 
 /// 任務の時計。進む（1 フレームで進む時間を持つ）か、止まっている。0 で止まりを表さない。
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum MissionClock {
-    Running(FrameDeltaSeconds),
-    Stopped,
+pub struct MissionClock(Option<FrameDeltaSeconds>);
+
+impl MissionClock {
+    /// 進んでいる時計（1 フレームで進む時間を持つ）。`running()` は読み方なので、構築は `with_delta` にする。
+    pub fn with_delta(delta: FrameDeltaSeconds) -> MissionClock {
+        MissionClock(Some(delta))
+    }
+
+    /// 止まっている時計。
+    pub fn stopped() -> MissionClock {
+        MissionClock(None)
+    }
+
+    /// 進んでいるときの 1 フレームの時間。止まっているときは `None`。
+    pub fn running(self) -> Option<FrameDeltaSeconds> {
+        self.0
+    }
+
+    /// 1 フレームで進む時間。止まっているときは 0。
+    pub fn delta(self) -> FrameDeltaSeconds {
+        self.0.unwrap_or(FrameDeltaSeconds::ZERO)
+    }
+
+    /// 進んでいるかどうかを、ある・ないの列挙で返す（真偽値を返さない）。
+    pub fn presence(self) -> Presence {
+        self.0.map_or(Presence::Absent, |_| Presence::Present)
+    }
 }
 
 /// 水平の位置（m）。東・北の成分。海域の中心が原点。
@@ -364,11 +425,8 @@ pub struct OutOfBounds;
 
 /// 値を範囲に丸める。NaN は下限に寄せる（比較が偽になり丸められないため）。
 fn clamp_or_low(raw: f32, low: f32, high: f32) -> f32 {
-    if raw.is_nan() {
-        low
-    } else {
-        raw.clamp(low, high)
-    }
+    // `f32::max` は NaN の側を捨てるので、NaN は下限になる（分岐を使わない）。
+    raw.max(low).min(high)
 }
 
 /// トリム（度）。艦首上げが正。−12 以上 12 以下。範囲の保証は C-05 が持つ。
@@ -379,7 +437,7 @@ impl Trim {
     const LIMIT_DEG: f32 = 12.0;
 
     pub fn new(raw: Finite) -> Result<Trim, OutOfBounds> {
-        if (-Self::LIMIT_DEG..=Self::LIMIT_DEG).contains(&raw.get()) {
+        if raw.get() >= -Self::LIMIT_DEG && raw.get() <= Self::LIMIT_DEG {
             Ok(Trim(raw.get()))
         } else {
             Err(OutOfBounds)
@@ -416,8 +474,10 @@ impl BladeCount {
 pub struct BladeSkew(f32);
 
 impl BladeSkew {
+    // contains・is_empty の真偽値で分けると分岐の規則（typing-policy 2.6）に反するため、算術比較のまま書く。
+    #[allow(clippy::manual_range_contains)]
     pub fn new(raw: f32) -> Result<BladeSkew, OutOfBounds> {
-        if (40.0..=50.0).contains(&raw) {
+        if raw >= 40.0 && raw <= 50.0 {
             Ok(BladeSkew(raw))
         } else {
             Err(OutOfBounds)
@@ -434,8 +494,10 @@ impl BladeSkew {
 pub struct FinTipRatio(f32);
 
 impl FinTipRatio {
+    // contains・is_empty の真偽値で分けると分岐の規則（typing-policy 2.6）に反するため、算術比較のまま書く。
+    #[allow(clippy::manual_range_contains)]
     pub fn new(raw: f32) -> Result<FinTipRatio, OutOfBounds> {
-        if (0.95..=1.05).contains(&raw) {
+        if raw >= 0.95 && raw <= 1.05 {
             Ok(FinTipRatio(raw))
         } else {
             Err(OutOfBounds)
@@ -453,7 +515,7 @@ pub struct PropellerRpm(f32);
 
 impl PropellerRpm {
     pub fn new(raw: Finite) -> Result<PropellerRpm, OutOfBounds> {
-        if (-40.0..=120.0).contains(&raw.get()) {
+        if raw.get() >= -40.0 && raw.get() <= 120.0 {
             Ok(PropellerRpm(raw.get()))
         } else {
             Err(OutOfBounds)
@@ -471,7 +533,7 @@ pub struct UnitFraction(f32);
 
 impl UnitFraction {
     pub fn new(raw: Finite) -> Result<UnitFraction, OutOfUnit> {
-        if (0.0..=1.0).contains(&raw.get()) {
+        if raw.get() >= 0.0 && raw.get() <= 1.0 {
             Ok(UnitFraction(raw.get()))
         } else {
             Err(OutOfUnit)
@@ -489,7 +551,7 @@ pub struct DepthOrder(f32);
 
 impl DepthOrder {
     pub fn new(raw: Finite) -> Result<DepthOrder, OutOfBounds> {
-        if (0.0..=600.0).contains(&raw.get()) {
+        if raw.get() >= 0.0 && raw.get() <= 600.0 {
             Ok(DepthOrder(raw.get()))
         } else {
             Err(OutOfBounds)
@@ -507,7 +569,7 @@ pub struct SpeedOrder(f32);
 
 impl SpeedOrder {
     pub fn new(raw: Finite) -> Result<SpeedOrder, OutOfBounds> {
-        if (-5.0..=30.0).contains(&raw.get()) {
+        if raw.get() >= -5.0 && raw.get() <= 30.0 {
             Ok(SpeedOrder(raw.get()))
         } else {
             Err(OutOfBounds)
@@ -690,12 +752,16 @@ pub enum EchoReturn {
     Silent,
 }
 
+impl_gate!(EchoReturn, [Some(()), None]);
+
 /// 探知の結果。探知できたかどうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Detection {
     Detected,
     NotDetected,
 }
+
+impl_gate!(Detection, [Some(()), None]);
 
 /// 追跡の状態。追跡中かどうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -715,6 +781,11 @@ macro_rules! positive_id {
             /// 0 は `None`。
             pub fn new(raw: u32) -> Option<$name> {
                 NonZeroU32::new(raw).map($name)
+            }
+
+            /// 定数の ID を作る。0 は定数の時点で止まる。
+            pub const fn from_const(raw: u32) -> $name {
+                $name(NonZeroU32::new(raw).expect("0 は ID に使えない"))
             }
 
             pub fn get(self) -> u32 {
@@ -743,9 +814,37 @@ positive_id!(
 
 // ---- 範囲の検査を持つ値の型を作る補助（この型定義ファイルの中だけで使う） ----------
 
-/// 下限と上限を持つ f32 の型を作る。`$open` が真なら下限を含まない。`new` は実行時、`from_const` はコンパイル時に検査する。
-macro_rules! ranged_f32 {
-    ($(#[$meta:meta])* $name:ident, $lo:expr, $hi:expr, $open:expr) => {
+/// 下限と上限を含む f32 の型を作る（閉区間）。`new` は実行時、`from_const` はコンパイル時に検査する。
+macro_rules! ranged_f32_closed {
+    ($(#[$meta:meta])* $name:ident, $lo:expr, $hi:expr) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+        pub struct $name(f32);
+
+        impl $name {
+            // contains・is_empty の真偽値で分けると分岐の規則（typing-policy 2.6）に反するため、算術比較のまま書く。
+            #[allow(clippy::manual_range_contains)]
+            pub fn new(raw: Finite) -> Result<$name, OutOfBounds> {
+                let x = raw.0;
+                if x >= $lo && x <= $hi { Ok($name(x)) } else { Err(OutOfBounds) }
+            }
+
+            /// 定数を作る。範囲の外はコンパイル時に止まる。
+            pub const fn from_const(raw: f32) -> $name {
+                assert!(raw >= $lo && raw <= $hi, "範囲の外の定数");
+                $name(raw)
+            }
+
+            pub fn get(self) -> f32 {
+                self.0
+            }
+        }
+    };
+}
+
+/// 下限を含まず上限を含む f32 の型を作る（半開区間）。`new` は実行時、`from_const` はコンパイル時に検査する。
+macro_rules! ranged_f32_open {
+    ($(#[$meta:meta])* $name:ident, $lo:expr, $hi:expr) => {
         $(#[$meta])*
         #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
         pub struct $name(f32);
@@ -753,16 +852,12 @@ macro_rules! ranged_f32 {
         impl $name {
             pub fn new(raw: Finite) -> Result<$name, OutOfBounds> {
                 let x = raw.0;
-                let ok = if $open { x > $lo && x <= $hi } else { ($lo..=$hi).contains(&x) };
-                if ok { Ok($name(x)) } else { Err(OutOfBounds) }
+                if x > $lo && x <= $hi { Ok($name(x)) } else { Err(OutOfBounds) }
             }
 
             /// 定数を作る。範囲の外はコンパイル時に止まる。
             pub const fn from_const(raw: f32) -> $name {
-                assert!(
-                    if $open { raw > $lo && raw <= $hi } else { raw >= $lo && raw <= $hi },
-                    "範囲の外の定数"
-                );
+                assert!(raw > $lo && raw <= $hi, "範囲の外の定数");
                 $name(raw)
             }
 
@@ -812,13 +907,13 @@ pub struct BadName;
 impl Finite {
     /// 定数を作る。NaN と無限大はコンパイル時に止まる。
     pub const fn from_const(raw: f32) -> Finite {
-        assert!(raw.is_finite(), "有限でない定数");
+        assert!(raw.abs() < f32::INFINITY, "有限でない定数");
         Finite(raw)
     }
 
     /// 計算の結果を丸めて作る。有限でない値は 0 にする（NaN を通すと以降の計算が崩れるため）。
     pub fn or_zero(raw: f32) -> Finite {
-        if raw.is_finite() {
+        if raw.abs() < f32::INFINITY {
             Finite(raw)
         } else {
             Finite(0.0)
@@ -908,7 +1003,7 @@ impl Distance {
 
 impl Speed {
     pub const fn from_const(raw: f32) -> Speed {
-        assert!(raw.is_finite(), "有限でない速力");
+        assert!(raw.abs() < f32::INFINITY, "有限でない速力");
         Speed(raw)
     }
 }
@@ -919,7 +1014,7 @@ impl MetersPerSecond {
     }
 
     pub const fn from_const(raw: f32) -> MetersPerSecond {
-        assert!(raw.is_finite(), "有限でない速さ");
+        assert!(raw.abs() < f32::INFINITY, "有限でない速さ");
         MetersPerSecond(raw)
     }
 
@@ -992,8 +1087,11 @@ impl FrameDeltaSeconds {
 
     /// エンジンの差の値を受ける。有限でない値は 0、範囲の外は端に丸める。
     pub fn from_engine(raw: f32) -> FrameDeltaSeconds {
-        let finite = if raw.is_finite() { raw } else { 0.0 };
-        FrameDeltaSeconds(finite.clamp(0.0, FRAME_DELTA_MAX_SECONDS))
+        FrameDeltaSeconds(
+            Finite::or_zero(raw)
+                .get()
+                .clamp(0.0, FRAME_DELTA_MAX_SECONDS),
+        )
     }
 
     /// 1 秒で丸める（長い停止の後の 1 フレームで時計が飛ばないように）。
@@ -1035,7 +1133,7 @@ impl HullLength {
 
 impl SignedMetres {
     pub const fn from_const(raw: f32) -> SignedMetres {
-        assert!(raw.is_finite(), "有限でない距離");
+        assert!(raw.abs() < f32::INFINITY, "有限でない距離");
         SignedMetres(raw)
     }
 }
@@ -1043,7 +1141,7 @@ impl SignedMetres {
 impl Radians {
     /// 度からの換算を定数の中で行う（`from_degrees` と同じ式）。
     pub const fn from_degrees_const(deg: f32) -> Radians {
-        assert!(deg.is_finite(), "有限でない角度");
+        assert!(deg.abs() < f32::INFINITY, "有限でない角度");
         Radians(deg * std::f32::consts::PI / 180.0)
     }
 }
@@ -1060,6 +1158,7 @@ impl Count {
         Count(self.0.saturating_add(1))
     }
 
+    /// 件数が 0 かどうか（試験の結果を確かめる `tests/mission.rs` が使う）。本体の分岐には使わず、`occupancy` を使う。
     pub fn is_zero(self) -> bool {
         self.0 == 0
     }
@@ -1086,6 +1185,8 @@ impl HorizontalPosition {
 impl Trim {
     /// トリムの上限（±12 度）。
     pub const MAX: Trim = Trim(12.0);
+    /// トリムの 0 度（準備の初期値）。
+    pub const ZERO: Trim = Trim(0.0);
 }
 
 impl DepthOrder {
@@ -1114,61 +1215,53 @@ impl FogVisibility {
 
 // ---- 値の型（移設と新設） -----------------------------------------------------------
 
-ranged_f32!(
+ranged_f32_closed!(
     /// 信号の強さ。0 以上 1 以下。
     SignalLevel,
     0.0,
-    1.0,
-    false
+    1.0
 );
-ranged_f32!(
+ranged_f32_open!(
     /// 探知の閾値。0 より大きく 1 以下。
     DetectionThreshold,
     0.0,
-    1.0,
-    true
+    1.0
 );
-ranged_f32!(
+ranged_f32_open!(
     /// 死角の半角（度）。0 より大きく 90 以下。
     BaffleHalfAngle,
     0.0,
-    90.0,
-    true
+    90.0
 );
-ranged_f32!(
+ranged_f32_closed!(
     /// 推定の確からしさ。0 以上 1 以下。
     EstimateConfidence,
     0.0,
-    1.0,
-    false
+    1.0
 );
-ranged_f32!(
+ranged_f32_closed!(
     /// 温度躍層の強さ。0 以上 1 以下。
     LayerStrength,
     0.0,
-    1.0,
-    false
+    1.0
 );
-ranged_f32!(
+ranged_f32_open!(
     /// エコーの遅れ（秒）。0 より大きい。
     EchoDelay,
     0.0,
-    f32::INFINITY,
-    true
+    f32::INFINITY
 );
-ranged_f32!(
+ranged_f32_open!(
     /// 形の指数。0 より大きい。
     Exponent,
     0.0,
-    f32::INFINITY,
-    true
+    f32::INFINITY
 );
-ranged_f32!(
+ranged_f32_closed!(
     /// 角度の幅（度）。0 以上 180 以下。向きを持たない。
     AngleSpan,
     0.0,
-    180.0,
-    false
+    180.0
 );
 
 non_negative_f32!(
@@ -1270,12 +1363,11 @@ impl DescentRate {
     }
 }
 
-ranged_f32!(
+ranged_f32_closed!(
     /// 端数を持ち越す発生数。0 以上 8 以下（8 で頭打ち）。
     EmissionBudget,
     0.0,
-    8.0,
-    false
+    8.0
 );
 
 impl EmissionBudget {
@@ -1341,6 +1433,15 @@ impl ItemIndex {
     /// 件数より小さい（添字として有効）かどうか。
     pub fn is_below(self, count: Count) -> bool {
         self.0 < count.0
+    }
+
+    /// 件数より小さいかどうかを、内側・外側の列挙で返す（`is_below` の置き換え）。
+    pub fn containment_in(self, count: Count) -> Containment {
+        if self.0 < count.0 {
+            Containment::Inside
+        } else {
+            Containment::Outside
+        }
     }
 }
 
@@ -1464,6 +1565,15 @@ impl GridIndex {
     pub fn is_within(self, samples: GridSampleCount) -> bool {
         self.0 < samples.0
     }
+
+    /// 標本数より小さいかどうかを、内側・外側の列挙で返す（`is_within` の置き換え）。
+    pub fn containment_in(self, samples: GridSampleCount) -> Containment {
+        if self.0 < samples.0 {
+            Containment::Inside
+        } else {
+            Containment::Outside
+        }
+    }
 }
 
 /// 格子の要約（等値の比較だけに使う）。足し引きはできない。
@@ -1504,7 +1614,7 @@ pub struct SignedArea(f64);
 
 impl SignedArea {
     pub fn new(raw: f64) -> Result<SignedArea, NotFinite> {
-        if raw.is_finite() {
+        if raw.abs() < f64::INFINITY {
             Ok(SignedArea(raw))
         } else {
             Err(NotFinite)
@@ -1530,8 +1640,15 @@ impl SignedArea {
         self.0 < 0.0
     }
 
-    pub fn is_zero(self) -> bool {
-        self.0 == 0.0
+    /// 符号を列挙で返す。分岐は列挙の値ごとに書く。
+    pub fn sign(self) -> Sign {
+        if self.0 > 0.0 {
+            Sign::Positive
+        } else if self.0 < 0.0 {
+            Sign::Negative
+        } else {
+            Sign::Zero
+        }
     }
 }
 
@@ -1558,13 +1675,18 @@ impl WireName {
         WireName(Cow::Borrowed(raw))
     }
 
+    // contains・is_empty の真偽値で分けると分岐の規則（typing-policy 2.6）に反するため、算術比較のまま書く。
+    #[allow(clippy::len_zero)]
     pub fn parse(raw: &str) -> Result<WireName, BadName> {
-        let shape_ok = raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        if (1..=32).contains(&raw.len()) && shape_ok {
-            Ok(WireName(Cow::Owned(raw.to_owned())))
-        } else {
-            Err(BadName)
-        }
+        // 長さの範囲は Option で持ち、形の外の byte を見つけたら None に変える。
+        let len_ok: Option<&str> = Some(raw).filter(|s| s.len() >= 1 && s.len() <= 32);
+        let bad_byte: Option<u8> = raw
+            .bytes()
+            .find(|b| !(b.is_ascii_alphanumeric() || *b == b'_'));
+        bad_byte
+            .map_or(len_ok, |_| None)
+            .map(|s| WireName(Cow::Owned(s.to_owned())))
+            .ok_or(BadName)
     }
 
     pub fn as_str(&self) -> &str {
@@ -1708,15 +1830,17 @@ impl Generation {
 pub struct PlacementName(&'static str);
 
 impl PlacementName {
+    // contains・is_empty の真偽値で分けると分岐の規則（typing-policy 2.6）に反するため、算術比較のまま書く。
+    #[allow(clippy::len_zero)]
     pub fn new(raw: &'static str) -> Result<PlacementName, BadName> {
-        let shape_ok = raw
+        let len_ok: Option<&'static str> = Some(raw).filter(|s| s.len() >= 1);
+        let bad_byte: Option<u8> = raw
             .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-');
-        if !raw.is_empty() && shape_ok {
-            Ok(PlacementName(raw))
-        } else {
-            Err(BadName)
-        }
+            .find(|b| !(b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'-'));
+        bad_byte
+            .map_or(len_ok, |_| None)
+            .map(PlacementName)
+            .ok_or(BadName)
     }
 
     pub fn as_str(self) -> &'static str {
@@ -1736,8 +1860,11 @@ impl serde::Serialize for AreaName {
 pub struct AreaName(&'static str);
 
 impl AreaName {
+    // contains・is_empty の真偽値で分けると分岐の規則（typing-policy 2.6）に反するため、算術比較のまま書く。
+    #[allow(clippy::manual_range_contains)]
     pub fn new(raw: &'static str) -> Result<AreaName, OutOfBounds> {
-        if (1..=40).contains(&raw.chars().count()) {
+        let len = raw.chars().count();
+        if len >= 1 && len <= 40 {
             Ok(AreaName(raw))
         } else {
             Err(OutOfBounds)
@@ -1761,8 +1888,11 @@ impl serde::Serialize for ObjectiveText {
 pub struct ObjectiveText(&'static str);
 
 impl ObjectiveText {
+    // contains・is_empty の真偽値で分けると分岐の規則（typing-policy 2.6）に反するため、算術比較のまま書く。
+    #[allow(clippy::manual_range_contains)]
     pub fn new(raw: &'static str) -> Result<ObjectiveText, OutOfBounds> {
-        if (1..=120).contains(&raw.chars().count()) {
+        let len = raw.chars().count();
+        if len >= 1 && len <= 120 {
             Ok(ObjectiveText(raw))
         } else {
             Err(OutOfBounds)
@@ -1801,9 +1931,11 @@ pub struct ReportText(String);
 
 impl ReportText {
     /// 長さが範囲の外なら「了解」に置き換える（空の報告を出さないため）。
+    // contains・is_empty の真偽値で分けると分岐の規則（typing-policy 2.6）に反するため、算術比較のまま書く。
+    #[allow(clippy::manual_range_contains)]
     pub fn compose(text: String) -> ReportText {
         let len = text.chars().count();
-        if (1..=120).contains(&len) {
+        if len >= 1 && len <= 120 {
             ReportText(text)
         } else {
             ReportText("了解".to_owned())
@@ -1837,7 +1969,7 @@ impl MissionElapsed {
     pub const ZERO: MissionElapsed = MissionElapsed(0.0);
 
     pub fn new(raw: f64) -> Result<MissionElapsed, OutOfBounds> {
-        if raw.is_finite() && raw >= 0.0 {
+        if raw.abs() < f64::INFINITY && raw >= 0.0 {
             Ok(MissionElapsed(raw))
         } else {
             Err(OutOfBounds)
@@ -1846,7 +1978,7 @@ impl MissionElapsed {
 
     /// 秒から作る。負・NaN・無限大は 0 に丸める（時計を戻さず、表示を壊さないため）。
     pub fn from_secs(raw: f64) -> MissionElapsed {
-        if raw.is_finite() && raw >= 0.0 {
+        if raw.abs() < f64::INFINITY && raw >= 0.0 {
             MissionElapsed(raw)
         } else {
             MissionElapsed(0.0)
@@ -1855,7 +1987,10 @@ impl MissionElapsed {
 
     /// 定数の経過時間を作る。範囲の外（負・有限でない）はコンパイル時に止まる。
     pub const fn from_const(raw: f64) -> MissionElapsed {
-        assert!(raw.is_finite() && raw >= 0.0, "経過時間の範囲の外");
+        assert!(
+            raw.abs() < f64::INFINITY && raw >= 0.0,
+            "経過時間の範囲の外"
+        );
         MissionElapsed(raw)
     }
 
@@ -1877,6 +2012,18 @@ pub enum Presence {
     Absent,
 }
 
+impl Presence {
+    /// 宣言順の全部の値（表の長さと添字の確認に使う）。
+    pub const ALL: [Presence; 2] = [Presence::Present, Presence::Absent];
+
+    /// 有の側だけ `Some` にする。
+    pub fn into_present(self) -> Option<()> {
+        self.gate()
+    }
+}
+
+impl_gate!(Presence, [Some(()), None]);
+
 /// 要求を受け付けたかどうか（拒否された要求の扱いにも使う）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acceptance {
@@ -1884,12 +2031,16 @@ pub enum Acceptance {
     Refused,
 }
 
+impl_gate!(Acceptance, [Some(()), None]);
+
 /// 範囲の内側か外側か。境界の上は内側に入れる。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Containment {
     Inside,
     Outside,
 }
+
+impl_gate!(Containment, [Some(()), None]);
 
 /// 目標の達成の有無。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1919,6 +2070,8 @@ pub enum Insertion {
     AlreadyPresent,
 }
 
+impl_gate!(Insertion, [Some(()), None]);
+
 /// 届けられたかどうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
@@ -1940,12 +2093,16 @@ pub enum IntervalDue {
     NotYet,
 }
 
+impl_gate!(IntervalDue, [Some(()), None]);
+
 /// 一度だけ出す通知を出したかどうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Announcement {
     Announced,
     NotYet,
 }
+
+impl_gate!(Announcement, [None, Some(())]);
 
 /// 任務の開始時に出す通知が残っているかどうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1954,12 +2111,16 @@ pub enum StartNotice {
     Clear,
 }
 
+impl_gate!(StartNotice, [Some(()), None]);
+
 /// 出撃・再挑戦を受けた最初のフレームかどうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartFrame {
     Fresh,
     Continuing,
 }
+
+impl_gate!(StartFrame, [None, Some(())]);
 
 /// 控えた実体が今の世代のものかどうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1968,12 +2129,16 @@ pub enum Freshness {
     Stale,
 }
 
+impl_gate!(Freshness, [None, Some(())]);
+
 /// 聞き手が敵艦で音源が自艦の組かどうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairRole {
     EnemyHearsOwn,
     Other,
 }
+
+impl_gate!(PairRole, [Some(()), None]);
 
 /// 放送の状態（放送中かどうか）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2002,6 +2167,8 @@ pub enum Party {
     OwnShip,
     Enemy,
 }
+
+impl_gate!(Party, [Some(()), None]);
 
 /// 接触の相手。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2032,6 +2199,8 @@ pub enum ReloadState {
     Reloading,
 }
 
+impl_gate!(ReloadState, [Some(()), None]);
+
 /// 静粛航行の速力の上限を超える命令かどうか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SilentSpeedCheck {
@@ -2052,6 +2221,37 @@ pub enum VerticalDirection {
 pub enum Enablement {
     Enabled,
     Disabled,
+}
+
+impl Enablement {
+    /// 外部（ブラウザ・JSON）から来た真偽値を、受け取った直後に 1 か所だけ列挙に変える（E-2）。
+    /// 項目が無いとき（`None`）は偽に倒さず `None` のまま返す。呼び出し側がその扱いを決める。
+    // primitive-ok: 外部の API の型（sf_has_webgpu・sf_has_webgl2・serde_json の as_bool）
+    pub fn from_optional(raw: Option<bool>) -> Option<Enablement> {
+        raw.map(|on| {
+            // branch-ok: 外部の真偽値を、ここで 1 か所だけ列挙に変える（E-2。CR-004）
+            if on {
+                Enablement::Enabled
+            } else {
+                Enablement::Disabled
+            }
+        })
+    }
+}
+
+/// 変更の有無（E-1。Bevy の変更検知の結果を受けるときの 2 値）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Changed,
+    Unchanged,
+}
+
+/// 符号（面積・向きの正負）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sign {
+    Positive,
+    Zero,
+    Negative,
 }
 
 // ---- 残量の型（移設） ------------------------------------------------------------------
@@ -2183,7 +2383,6 @@ mod tests {
     fn count_occupancy_and_increment_follow_the_value() {
         assert_eq!(Count::ZERO.occupancy(), Presence::Absent);
         assert_eq!(Count::from_const(2).occupancy(), Presence::Present);
-        assert!(Count::ZERO.is_zero());
         assert_eq!(Count::from_const(4).increment().get(), 5);
     }
 
@@ -2361,9 +2560,9 @@ mod tests {
     fn signed_area_reports_its_sign() {
         let east = HorizontalPosition::from_const(1.0, 0.0);
         let north = HorizontalPosition::from_const(0.0, 1.0);
-        assert!(SignedArea::cross(east, north).is_positive());
-        assert!(SignedArea::cross(north, east).is_negative());
-        assert!(SignedArea::cross(east, east).is_zero());
+        assert_eq!(SignedArea::cross(east, north).sign(), Sign::Positive);
+        assert_eq!(SignedArea::cross(north, east).sign(), Sign::Negative);
+        assert_eq!(SignedArea::cross(east, east).sign(), Sign::Zero);
     }
 
     #[test]
@@ -2433,5 +2632,74 @@ mod tests {
     fn masker_role_variants_are_distinct() {
         assert_ne!(MaskerRole::Masker, MaskerRole::NonMasker);
         assert_eq!(MaskerRole::Masker, MaskerRole::Masker);
+    }
+}
+
+#[cfg(test)]
+mod branching_tests {
+    use super::*;
+
+    // AC-branching-01 S-2 の表の長さ: 2 値の列挙の ALL の長さを、コンパイル時にも確かめる。
+    const _: () = assert!(Presence::ALL.len() == 2);
+
+    #[test]
+    fn presence_all_lists_each_value_in_declaration_order() {
+        assert_eq!(Presence::ALL[Presence::Present as usize], Presence::Present);
+        assert_eq!(Presence::ALL[Presence::Absent as usize], Presence::Absent);
+    }
+
+    #[test]
+    fn presence_into_present_is_some_only_for_present() {
+        assert_eq!(Presence::Present.into_present(), Some(()));
+        assert_eq!(Presence::Absent.into_present(), None);
+    }
+
+    // AC-branching-04 S-11: 真偽値を返す古いメソッドと、列挙を返す新しいメソッドが、
+    // 境界の値（0・1・境界のすぐ外）で同じ側を返す（CR-004 で足し、CR-020 で古い方と一緒に消す）。
+    #[test]
+    fn old_boolean_methods_and_new_enum_methods_agree_on_boundaries() {
+        for raw in [0usize, 1, 2, 3] {
+            let count = Count::of_len(raw);
+            assert_eq!(count.is_zero(), count.occupancy() == Presence::Absent);
+            for count_limit in [0usize, 1, 2] {
+                let limit = Count::of_len(count_limit);
+                let index = ItemIndex::new(raw);
+                assert_eq!(
+                    index.is_below(limit),
+                    index.containment_in(limit) == Containment::Inside
+                );
+            }
+        }
+        for raw in [-0.0001_f64, 0.0, 1.0, f64::MIN_POSITIVE] {
+            let area = SignedArea::new(raw).expect("テスト用の値は有限");
+            assert_eq!(area.sign() == Sign::Zero, raw == 0.0);
+        }
+    }
+
+    #[test]
+    fn mission_clock_readers_follow_the_constructor() {
+        let dt = FrameDeltaSeconds::from_const(0.25);
+        let running = MissionClock::with_delta(dt);
+        let stopped = MissionClock::stopped();
+        assert_eq!(running.running(), Some(dt));
+        assert_eq!(stopped.running(), None);
+        assert_eq!(running.delta(), dt);
+        assert_eq!(stopped.delta(), FrameDeltaSeconds::ZERO);
+        assert_eq!(running.presence(), Presence::Present);
+        assert_eq!(stopped.presence(), Presence::Absent);
+    }
+
+    // AC-branching-04 E-2: 外部から来た真偽値を Enablement に変える。None を偽に倒さない（S-3）。
+    #[test]
+    fn enablement_from_external_bool_keeps_none_as_not_present() {
+        assert_eq!(
+            Enablement::from_optional(Some(true)),
+            Some(Enablement::Enabled)
+        );
+        assert_eq!(
+            Enablement::from_optional(Some(false)),
+            Some(Enablement::Disabled)
+        );
+        assert_eq!(Enablement::from_optional(None), None);
     }
 }

@@ -2,8 +2,8 @@
 
 use crate::submarine::control::NavigationMode;
 use crate::units::{
-    Depth, Distance, Finite, FrameDeltaSeconds, MetersPerSecond, ParticleCount, RatePerSecond,
-    SignedMetres, Speed, UnitFraction,
+    Depth, Distance, Finite, FrameDeltaSeconds, Gate, MetersPerSecond, ParticleCount,
+    RatePerSecond, SignedMetres, Speed, UnitFraction,
 };
 
 /// キャビテーションが出始める速力（kt）の、深度 0 m での値と、深度 25 m ごとに増える量（1 kt）。
@@ -35,22 +35,30 @@ pub fn cavitation_threshold_kt(depth: Depth) -> Speed {
     ))
 }
 
+/// 航行モードが、泡や気泡を出すモードかどうか（宣言順の添字で引く。通常が 0、静粛が出さない）。
+/// 出すモードだけ `Some` にする。
+fn emitting_mode(mode: NavigationMode) -> Option<()> {
+    mode.gate()
+}
+
 /// キャビテーションの量（0〜1）。静粛航行と後進では出さない。しきい値を超えた分に比例して増える。
 pub fn cavitation_amount(speed: Speed, depth: Depth, mode: NavigationMode) -> UnitFraction {
-    if mode == NavigationMode::Silent || speed.get() <= 0.0 {
-        return UnitFraction::from_const(0.0);
-    }
-    let excess = speed.get() - cavitation_threshold_kt(depth).get();
-    UnitFraction::from_raw_clamped(excess / CAVITATION_FULL_EXCESS_KT.get())
+    emitting_mode(mode)
+        .and_then(|()| Some(speed).filter(|forward| forward.get() > 0.0))
+        .map_or(UnitFraction::from_const(0.0), |forward| {
+            let excess = forward.get() - cavitation_threshold_kt(depth).get();
+            UnitFraction::from_raw_clamped(excess / CAVITATION_FULL_EXCESS_KT.get())
+        })
 }
 
 /// 艦尾の気泡の筋の、毎秒の発生数。静粛航行と後進・停止では出さない。
 pub fn bubble_emission_per_s(speed: Speed, mode: NavigationMode) -> RatePerSecond {
-    if mode == NavigationMode::Silent || speed.get() < BUBBLE_MIN_KT.get() {
-        return RatePerSecond::from_const(0.0);
-    }
-    let raw = (speed.get() * BUBBLES_PER_KT_PER_S.get()).min(BUBBLE_RATE_CAP_PER_S.get());
-    RatePerSecond::saturating(Finite::or_zero(raw))
+    emitting_mode(mode)
+        .and_then(|()| Some(speed).filter(|forward| forward.get() >= BUBBLE_MIN_KT.get()))
+        .map_or(RatePerSecond::from_const(0.0), |forward| {
+            let raw = (forward.get() * BUBBLES_PER_KT_PER_S.get()).min(BUBBLE_RATE_CAP_PER_S.get());
+            RatePerSecond::saturating(Finite::or_zero(raw))
+        })
 }
 
 /// 気泡 1 粒の海面からの深さ（m）を進める。深さが減るほど海面へ近づく。海面に達したら None（消す）。
@@ -89,14 +97,13 @@ pub fn marine_snow_size_m(distance: Distance) -> Distance {
 
 /// 氷盤の下での光芒の減衰（0〜1）。氷盤が無い（なし・ポリニア）なら 1。下面が深い（厚い）ほど弱い。
 pub fn ice_shaft_factor(ice_underside: Option<Depth>) -> UnitFraction {
-    match ice_underside {
-        None => UnitFraction::from_const(1.0),
-        Some(depth) => UnitFraction::from_raw_clamped(
+    ice_underside.map_or(UnitFraction::from_const(1.0), |depth| {
+        UnitFraction::from_raw_clamped(
             (-depth.get() / ICE_SHAFT_E_FOLD_M.get())
                 .exp()
                 .max(ICE_SHAFT_FLOOR.get()), // primitive-ok: 計算の途中
-        ),
-    }
+        )
+    })
 }
 
 #[cfg(test)]
@@ -266,6 +273,18 @@ mod tests {
         let thick: f32 = ice_shaft_factor(Some(d(8.0))).get(); // primitive-ok: 試験の値
         assert!(1.0 > thin && thin > thick && thick > 0.0);
         assert!(ice_shaft_factor(Some(d(500.0))).get() >= ICE_SHAFT_FLOOR.get());
+    }
+
+    // 航行モードの表（通常は出す、静粛は出さない）を、網羅の match で書いた値と比べる。
+    #[test]
+    fn emitting_mode_table_matches_the_expected_values() {
+        for mode in [NavigationMode::Normal, NavigationMode::Silent] {
+            let expected: bool = match mode {
+                NavigationMode::Normal => true,
+                NavigationMode::Silent => false,
+            };
+            assert_eq!(emitting_mode(mode).is_some(), expected, "{mode:?}");
+        }
     }
 
     #[test]

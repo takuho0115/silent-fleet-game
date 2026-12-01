@@ -251,8 +251,8 @@ fn frame_delta_accepts_0_and_1_and_rejects_outside() {
 #[test]
 fn mission_clock_distinguishes_running_and_stopped() {
     let dt = FrameDeltaSeconds::new(f(0.0)).unwrap();
-    assert_ne!(MissionClock::Running(dt), MissionClock::Stopped);
-    assert_eq!(MissionClock::Running(dt), MissionClock::Running(dt));
+    assert_ne!(MissionClock::with_delta(dt), MissionClock::stopped());
+    assert_eq!(MissionClock::with_delta(dt), MissionClock::with_delta(dt));
 }
 
 // ---- ID（値は 1 以上。0 は「なし」を表さない） ----
@@ -319,6 +319,164 @@ fn area_id_rejects_bad_forms() {
 }
 
 // ---- 位置 ----
+
+// ---------------------------------------------------------------------------
+// branching S-2（AC-branching-02・SR-016・SR-017）: 生成関数の端の値。書き換える前に足し、変更の前のコードで通す
+// ---------------------------------------------------------------------------
+
+// AC-branching-02 S-2: 浮動小数をそのまま受ける生成関数は、NaN と正・負の無限大を拒否する。
+// 範囲の型（Distance・Seconds・NoiseLevel など）は Finite を受けるので、有限でない値は Finite::new で止まる（上の finite_rejects_*）。
+// ここでは、生の f32・f64 を受ける生成関数（Finite・BladeSkew・FinTipRatio・SignedArea・MissionElapsed）を確かめる。
+#[test]
+fn branching_float_generators_reject_nan_and_infinities() {
+    use silent_fleet::units::{BladeSkew, FinTipRatio, MissionElapsed, SignedArea};
+    for raw in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(Finite::new(raw).is_err(), "Finite raw={raw}");
+        assert!(BladeSkew::new(raw).is_err(), "BladeSkew raw={raw}");
+        assert!(FinTipRatio::new(raw).is_err(), "FinTipRatio raw={raw}");
+    }
+    for raw in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert!(SignedArea::new(raw).is_err(), "SignedArea raw={raw}");
+        assert!(
+            MissionElapsed::new(raw).is_err(),
+            "MissionElapsed raw={raw}"
+        );
+    }
+}
+
+// AC-branching-02 S-2: 生の f32 を受ける範囲の型は、両端が通り、端のすぐ外（隣の f32）が拒否される
+#[test]
+fn branching_raw_f32_range_generators_accept_ends_and_reject_just_outside() {
+    use silent_fleet::units::{BladeSkew, FinTipRatio};
+    assert!(BladeSkew::new(40.0).is_ok());
+    assert!(BladeSkew::new(50.0).is_ok());
+    assert!(BladeSkew::new(40.0_f32.next_down()).is_err());
+    assert!(BladeSkew::new(50.0_f32.next_up()).is_err());
+    assert!(FinTipRatio::new(0.95).is_ok());
+    assert!(FinTipRatio::new(1.05).is_ok());
+    assert!(FinTipRatio::new(0.95_f32.next_down()).is_err());
+    assert!(FinTipRatio::new(1.05_f32.next_up()).is_err());
+}
+
+// AC-branching-02 S-2: 経過時間は 0 が通り、負の 0 に近い値は拒否される。f64 の無限大は上の test で拒否される
+#[test]
+fn branching_mission_elapsed_accepts_zero_and_rejects_just_below() {
+    use silent_fleet::units::MissionElapsed;
+    assert!(MissionElapsed::new(0.0).is_ok());
+    assert!(MissionElapsed::new(f64::MAX).is_ok());
+    assert!(MissionElapsed::new(-f64::MIN_POSITIVE).is_err());
+}
+
+// AC-branching-02 S-2: 範囲の両端は通り、端のすぐ外は拒否される（NoiseLevel・FrameDeltaSeconds は [0, 1]）
+#[test]
+fn branching_unit_interval_generators_accept_ends_and_reject_just_outside() {
+    assert!(NoiseLevel::new(f(0.0)).is_ok());
+    assert!(NoiseLevel::new(f(1.0)).is_ok());
+    assert!(NoiseLevel::new(f(-f32::MIN_POSITIVE)).is_err());
+    assert!(NoiseLevel::new(f(1.0 + f32::EPSILON)).is_err());
+    assert!(FrameDeltaSeconds::new(f(0.0)).is_ok());
+    assert!(FrameDeltaSeconds::new(f(1.0)).is_ok());
+    assert!(FrameDeltaSeconds::new(f(-f32::MIN_POSITIVE)).is_err());
+    assert!(FrameDeltaSeconds::new(f(1.0 + f32::EPSILON)).is_err());
+}
+
+// AC-branching-02 S-2: 0 以上の型は、0 が通り、0 のすぐ外（負の最小の数）が拒否される
+#[test]
+fn branching_nonnegative_generators_accept_zero_and_reject_just_below() {
+    assert!(Depth::new(f(0.0)).is_ok());
+    assert!(Depth::new(f(-f32::MIN_POSITIVE)).is_err());
+    assert!(Distance::new(f(0.0)).is_ok());
+    assert!(Distance::new(f(-f32::MIN_POSITIVE)).is_err());
+    assert!(Seconds::new(f(0.0)).is_ok());
+    assert!(Seconds::new(f(-f32::MIN_POSITIVE)).is_err());
+}
+
+// AC-branching-02 S-2: 下限を含まない型（0 より大きい）は、下限の 0 そのものが作れない。DetectionThreshold は (0, 1]
+#[test]
+fn branching_detection_threshold_excludes_zero_and_includes_one() {
+    use silent_fleet::units::DetectionThreshold;
+    assert!(DetectionThreshold::new(f(0.0)).is_err());
+    assert!(DetectionThreshold::new(f(-f32::MIN_POSITIVE)).is_err());
+    assert!(DetectionThreshold::new(f(f32::MIN_POSITIVE)).is_ok());
+    assert!(DetectionThreshold::new(f(1.0)).is_ok());
+    assert!(DetectionThreshold::new(f(1.0 + f32::EPSILON)).is_err());
+}
+
+// AC-branching-02 S-2: BaffleHalfAngle は (0°, 90°]、EchoDelay は 0 より大きい秒
+#[test]
+fn branching_baffle_and_echo_delay_exclude_their_lower_bound() {
+    use silent_fleet::units::{BaffleHalfAngle, EchoDelay};
+    assert!(BaffleHalfAngle::new(f(0.0)).is_err());
+    assert!(BaffleHalfAngle::new(f(90.0)).is_ok());
+    assert!(BaffleHalfAngle::new(f(90.0 + f32::EPSILON * 90.0)).is_err());
+    assert!(EchoDelay::new(f(0.0)).is_err());
+    assert!(EchoDelay::new(f(f32::MIN_POSITIVE)).is_ok());
+    assert!(EchoDelay::new(f(-f32::MIN_POSITIVE)).is_err());
+}
+
+// AC-branching-02 S-2: AreaId は、許す文字（小文字・数字・-）のすぐ隣の文字が拒否される（'a' の前の '`'、'z' の後の '{'、'0' の前の '/'、'9' の後の ':'）
+#[test]
+fn branching_area_id_rejects_characters_next_to_the_allowed_ranges() {
+    for bad in ["`", "{", "/", ":", "a_", "a`", "a{", "a/", "a:", "A"] {
+        assert!(
+            AreaId::parse(bad).is_err(),
+            "許すはずのない文字で通った: {bad}"
+        );
+    }
+    assert!(AreaId::parse("a0").is_ok());
+    assert!(AreaId::parse("a9").is_ok());
+    assert!(AreaId::parse("a-z").is_ok());
+}
+
+// AC-branching-02 S-2: AreaId の長さの端（1〜32 文字）。0 文字と 33 文字は拒否される
+#[test]
+fn branching_area_id_length_bounds() {
+    assert!(AreaId::parse(&"a".repeat(32)).is_ok());
+    assert!(AreaId::parse(&"a".repeat(33)).is_err());
+    assert!(AreaId::parse("a").is_ok());
+    assert!(AreaId::parse("").is_err());
+}
+
+// AC-branching-02 S-2: WireName は、許す文字（英数字と _）のすぐ隣の文字が拒否される。'-' と '_' を取り違えない
+// 隣の文字: '0' の前の '/'、'9' の後の ':'、'A' の前の '@'、'Z' の後の '['、'a' の前の '`'、'z' の後の '{'、'_' の隣の '^'・'`'
+#[test]
+fn branching_wire_name_rejects_characters_next_to_the_allowed_ranges() {
+    use silent_fleet::units::WireName;
+    for bad in [
+        "/", ":", "@", "[", "`", "{", "^", "-", "a-", "a/", "a:", "a@", "a[", "a`", "a{",
+    ] {
+        assert!(
+            WireName::parse(bad).is_err(),
+            "許すはずのない文字で通った: {bad}"
+        );
+    }
+    for good in ["0", "9", "A", "Z", "a", "z", "_", "a_0", "Z_9"] {
+        assert!(
+            WireName::parse(good).is_ok(),
+            "許す文字で拒否された: {good}"
+        );
+    }
+}
+
+// AC-branching-02 S-2: WireName の長さの端（1〜32 バイト）。0 文字と 33 文字は拒否される
+#[test]
+fn branching_wire_name_length_bounds() {
+    use silent_fleet::units::WireName;
+    assert!(WireName::parse(&"a".repeat(32)).is_ok());
+    assert!(WireName::parse(&"a".repeat(33)).is_err());
+    assert!(WireName::parse("a").is_ok());
+    assert!(WireName::parse("").is_err());
+}
+
+// AC-branching-02 S-2: Exponent は 0 より大きい。0 は作れず、0 に最も近い正の値は作れる
+#[test]
+fn branching_exponent_excludes_zero() {
+    use silent_fleet::units::Exponent;
+    assert!(Exponent::new(f(0.0)).is_err());
+    assert!(Exponent::new(f(-f32::MIN_POSITIVE)).is_err());
+    assert!(Exponent::new(f(f32::MIN_POSITIVE)).is_ok());
+    assert!(Exponent::new(f(f32::MAX)).is_ok());
+}
 
 // FR-010 AC-010 正常系
 #[test]

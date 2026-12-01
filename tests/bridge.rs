@@ -22,16 +22,15 @@
 use proptest::prelude::*;
 
 use silent_fleet::bridge::Harness as BridgeHarness; // push_command → 1 フレーム → 出来事の受け取りまでの薄い組み立て
-use silent_fleet::bridge::commands::{CommandRejectReason, HudItem};
+use silent_fleet::bridge::commands::{HudItem, RejectKind, Rejection};
 use silent_fleet::bridge::crew::{
     CrewRole, ReportKind, ReportText, acknowledge_depth, acknowledge_heading, arrived_depth,
     arrived_heading, arrived_speed, baffle_entered, contact_lost, contact_new, depth_limited,
     detected_by_enemy, echo_returned, report_text_for_test, thermocline_crossed_down,
     thermocline_crossed_up, tma_updated,
 };
-use silent_fleet::mission::{DevLogCode, FailureCause, MissionElapsed, MissionState, PauseTrigger};
+use silent_fleet::mission::{DevLogCode, MissionElapsed, MissionOutcome, PauseTrigger, PhaseKind};
 use silent_fleet::situation::{SituationLevel, TacticKind};
-use silent_fleet::submarine::control::TargetValue;
 use silent_fleet::units::{
     Acceptance, AreaId, Bearing, Count, DecoyStock, Depth, Distance, Finite, Heading,
     HorizontalPosition, Presence, ProtocolVersion, Seconds, Speed, TargetId, TorpedoStock,
@@ -85,10 +84,10 @@ fn target_f64(h: &mut BridgeHarness, item: &str) -> f64 {
         "depth" => HudItem::Depth,
         _ => HudItem::Speed,
     };
-    match h.target_of(item).expect("進行中は自艦がいる") {
-        TargetValue::Heading(v) => f64::from(v.get()),
-        TargetValue::Depth(v) => f64::from(v.get()),
-        TargetValue::Speed(v) => f64::from(v.get()),
+    match item {
+        HudItem::Heading => f64::from(h.target_heading().expect("進行中は自艦がいる").get()),
+        HudItem::Depth => f64::from(h.target_depth().expect("進行中は自艦がいる").get()),
+        _ => f64::from(h.target_speed().expect("進行中は自艦がいる").get()),
     }
 }
 
@@ -104,7 +103,10 @@ const PENDING_LIMIT: usize = 64; // 2.2
 fn unreadable_json_is_unknown_kind() {
     let mut h = BridgeHarness::running();
     h.push_raw(wj("{ not json"));
-    assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind]);
+    assert_eq!(
+        h.rejections(),
+        vec![Rejection::new(RejectKind::UnknownKind)]
+    );
 }
 
 // 2.2 AC-019: kind が文字列でない、大文字小文字が違う → unknown_kind
@@ -119,7 +121,7 @@ fn kind_must_be_known_snake_case_string() {
         h.push_raw(wj(raw));
         assert_eq!(
             h.rejections(),
-            vec![CommandRejectReason::UnknownKind],
+            vec![Rejection::new(RejectKind::UnknownKind)],
             "{raw}"
         );
     }
@@ -135,7 +137,10 @@ fn size_limit_boundary_is_1024_bytes() {
     assert!(ok.rejections().is_empty());
     let mut ng = BridgeHarness::running();
     ng.push_raw(wj(&pad(MAX_COMMAND_BYTES - base + 1)));
-    assert_eq!(ng.rejections(), vec![CommandRejectReason::UnknownKind]);
+    assert_eq!(
+        ng.rejections(),
+        vec![Rejection::new(RejectKind::UnknownKind)]
+    );
 }
 
 // 2.2 境界: キューは 64 件まで。65 件目は捨てる（SE-11）。パニックしない
@@ -161,7 +166,7 @@ fn value_null_or_missing_is_not_finite() {
         h.push_raw(wj(raw));
         assert_eq!(
             h.rejections(),
-            vec![CommandRejectReason::NotFinite],
+            vec![Rejection::new(RejectKind::NotFinite)],
             "{raw}"
         );
     }
@@ -172,7 +177,7 @@ fn value_null_or_missing_is_not_finite() {
 fn non_integer_where_integer_required_is_not_finite() {
     let mut h = BridgeHarness::running();
     h.push_raw(wj(r#"{"kind": "designate_target", "targetId": 1.5}"#));
-    assert_eq!(h.rejections(), vec![CommandRejectReason::NotFinite]);
+    assert_eq!(h.rejections(), vec![Rejection::new(RejectKind::NotFinite)]);
 }
 
 // 4.2 判定の順: ②数値 は ④状態 より先（待機で NaN の heading → mission_state_mismatch ではなく not_finite）
@@ -180,7 +185,7 @@ fn non_integer_where_integer_required_is_not_finite() {
 fn numeric_check_precedes_state_check() {
     let mut h = BridgeHarness::standby();
     h.push_raw(wj(r#"{"kind": "heading", "value": null}"#));
-    assert_eq!(h.rejections(), vec![CommandRejectReason::NotFinite]);
+    assert_eq!(h.rejections(), vec![Rejection::new(RejectKind::NotFinite)]);
 }
 
 // 4.2 判定の順: ⑤範囲の丸めは ④状態 より後。待機で範囲外の値は丸めずに mission_state_mismatch
@@ -190,7 +195,7 @@ fn range_rounding_happens_after_state_check() {
     h.push_raw(wj(r#"{"kind": "heading", "value": -10}"#));
     assert_eq!(
         h.rejections(),
-        vec![CommandRejectReason::MissionStateMismatch]
+        vec![Rejection::new(RejectKind::MissionStateMismatch)]
     );
 }
 
@@ -390,28 +395,25 @@ fn speed_adjusted_precedes_speed_capped_in_silent() {
 // depth_limited の要求値は丸めた後の値（C-05 の DepthTargetHeld.requested）
 #[test]
 fn depth_adjusted_precedes_depth_limited_with_rounded_request() {
-    use silent_fleet::bridge::crew::from_own_ship;
-    use silent_fleet::submarine::OwnShipEvent;
-    use silent_fleet::submarine::control::{
-        HoldCause, OrderRanges, RangeAdjustment, TargetItem, TargetValue,
-    };
+    use silent_fleet::bridge::crew::from_own_ship_batch;
+    use silent_fleet::submarine::control::{HoldCause, OrderRanges, RangeAdjustment};
+    use silent_fleet::submarine::{DepthTargetHeld, DepthTargetUpdated, OwnShipFact};
     // 下令 700 m → 丸めて 600 m（Clamped）→ 海底が 120 m までしか許さない
     let (requested, adjustment) = OrderRanges::depth(fin(700.0));
     assert_eq!(adjustment, RangeAdjustment::Clamped);
-    let events = [
-        OwnShipEvent::TargetUpdated {
-            item: TargetItem::Depth,
-            new_target: TargetValue::Depth(dp(120.0)),
-            current: TargetValue::Depth(dp(50.0)),
+    let events: Vec<Box<dyn OwnShipFact>> = vec![
+        Box::new(DepthTargetUpdated {
+            new_target: dp(120.0),
+            current: dp(50.0),
             adjustment,
-        },
-        OwnShipEvent::DepthTargetHeld {
+        }),
+        Box::new(DepthTargetHeld {
             requested,
             held: dp(120.0),
             cause: HoldCause::Seabed,
-        },
+        }),
     ];
-    let reports: Vec<_> = events.iter().filter_map(from_own_ship).collect();
+    let reports: Vec<_> = from_own_ship_batch(&events);
     let kinds: Vec<String> = reports
         .iter()
         .map(|r| r.kind().wire_name().as_str().to_owned())
@@ -428,24 +430,21 @@ fn depth_adjusted_precedes_depth_limited_with_rounded_request() {
 #[test]
 fn batch_depth_adjusted_text_uses_rounded_value_not_seabed_held_value() {
     use silent_fleet::bridge::crew::from_own_ship_batch;
-    use silent_fleet::submarine::OwnShipEvent;
-    use silent_fleet::submarine::control::{
-        HoldCause, OrderRanges, RangeAdjustment, TargetItem, TargetValue,
-    };
+    use silent_fleet::submarine::control::{HoldCause, OrderRanges, RangeAdjustment};
+    use silent_fleet::submarine::{DepthTargetHeld, DepthTargetUpdated, OwnShipFact};
     let (requested, adjustment) = OrderRanges::depth(fin(9999.0));
     assert_eq!(adjustment, RangeAdjustment::Clamped);
-    let events = [
-        OwnShipEvent::TargetUpdated {
-            item: TargetItem::Depth,
-            new_target: TargetValue::Depth(dp(139.0)),
-            current: TargetValue::Depth(dp(50.0)),
+    let events: Vec<Box<dyn OwnShipFact>> = vec![
+        Box::new(DepthTargetUpdated {
+            new_target: dp(139.0),
+            current: dp(50.0),
             adjustment,
-        },
-        OwnShipEvent::DepthTargetHeld {
+        }),
+        Box::new(DepthTargetHeld {
             requested,
             held: dp(139.0),
             cause: HoldCause::Seabed,
-        },
+        }),
     ];
     let reports = from_own_ship_batch(&events);
     let kinds: Vec<String> = reports
@@ -466,79 +465,48 @@ fn batch_depth_adjusted_text_uses_rounded_value_not_seabed_held_value() {
 // 3.4: C-13 は TargetUpdated 1 つ（項目・値・RangeAdjustment）から報告を選ぶ。from_own_ship の表
 #[test]
 fn from_own_ship_selects_report_by_item_and_adjustment() {
-    use silent_fleet::bridge::crew::from_own_ship;
-    use silent_fleet::submarine::OwnShipEvent;
-    use silent_fleet::submarine::control::{OrderRanges, RangeAdjustment, TargetItem, TargetValue};
-    let upd = |item: TargetItem, new: TargetValue, cur: TargetValue, adj: RangeAdjustment| {
-        OwnShipEvent::TargetUpdated {
-            item,
-            new_target: new,
-            current: cur,
-            adjustment: adj,
-        }
+    use silent_fleet::bridge::crew::from_own_ship_batch;
+    use silent_fleet::submarine::control::{OrderRanges, RangeAdjustment};
+    use silent_fleet::submarine::{
+        DepthTargetUpdated, HeadingTargetUpdated, OwnShipFact, SpeedTargetUpdated,
     };
-    let hv = |d: f64| TargetValue::Heading(hd(d));
-    let dv = |m: f64| TargetValue::Depth(dp(m));
-    let sv = |k: f64| TargetValue::Speed(OrderRanges::speed(fin(k)).0);
+    let first = |e: &[Box<dyn OwnShipFact>]| from_own_ship_batch(e).into_iter().next();
+    let hu = |new: f64, cur: f64, adj: RangeAdjustment| -> Box<dyn OwnShipFact> {
+        Box::new(HeadingTargetUpdated {
+            new_target: hd(new),
+            current: hd(cur),
+            adjustment: adj,
+        })
+    };
+    let du = |new: f64, cur: f64, adj: RangeAdjustment| -> Box<dyn OwnShipFact> {
+        Box::new(DepthTargetUpdated {
+            new_target: dp(new),
+            current: dp(cur),
+            adjustment: adj,
+        })
+    };
+    let su = |new: f64, cur: f64, adj: RangeAdjustment| -> Box<dyn OwnShipFact> {
+        Box::new(SpeedTargetUpdated {
+            new_target: OrderRanges::speed(fin(new)).0,
+            current: OrderRanges::speed(fin(cur)).0,
+            adjustment: adj,
+        })
+    };
     let rows = [
-        (
-            upd(
-                TargetItem::Heading,
-                hv(10.0),
-                hv(0.0),
-                RangeAdjustment::Wrapped,
-            ),
-            "heading_adjusted",
-        ),
-        (
-            upd(
-                TargetItem::Depth,
-                dv(600.0),
-                dv(50.0),
-                RangeAdjustment::Clamped,
-            ),
-            "depth_adjusted",
-        ),
-        (
-            upd(
-                TargetItem::Speed,
-                sv(30.0),
-                sv(0.0),
-                RangeAdjustment::Clamped,
-            ),
-            "speed_adjusted",
-        ),
-        (
-            upd(
-                TargetItem::Speed,
-                sv(12.0),
-                sv(0.0),
-                RangeAdjustment::InRange,
-            ),
-            "ack_speed",
-        ),
+        (hu(10.0, 0.0, RangeAdjustment::Wrapped), "heading_adjusted"),
+        (du(600.0, 50.0, RangeAdjustment::Clamped), "depth_adjusted"),
+        (su(30.0, 0.0, RangeAdjustment::Clamped), "speed_adjusted"),
+        (su(12.0, 0.0, RangeAdjustment::InRange), "ack_speed"),
     ];
     for (event, want) in rows {
-        let report = from_own_ship(&event).expect("報告になるはず");
+        let report = first(std::slice::from_ref(&event)).expect("報告になるはず");
         assert_eq!(report.kind().wire_name(), want, "{event:?}");
         assert_eq!(report.role(), CrewRole::Helm);
     }
     // 範囲内の針路・深度は ack_*（深度は現在値との大小で dive / rise / hold）
-    let h = from_own_ship(&upd(
-        TargetItem::Heading,
-        hv(90.0),
-        hv(0.0),
-        RangeAdjustment::InRange,
-    ))
-    .unwrap();
+    let h = first(&[hu(90.0, 0.0, RangeAdjustment::InRange)]).unwrap();
     assert_eq!(h.kind(), ReportKind::AckHeading);
-    let d = from_own_ship(&upd(
-        TargetItem::Depth,
-        dv(100.0),
-        dv(50.0),
-        RangeAdjustment::InRange,
-    ))
-    .unwrap();
+    let d = first(&[du(100.0, 50.0, RangeAdjustment::InRange)]).unwrap();
     assert_eq!(d.kind(), ReportKind::AckDepthDive);
 }
 
@@ -564,7 +532,7 @@ fn input_fault_all_blank_ignores_items() {
     h.push_raw(wj(
         r#"{"kind": "input_fault", "fault": "all_blank", "items": ["depth"]}"#,
     ));
-    assert_eq!(h.rejections(), vec![CommandRejectReason::InputBlank]);
+    assert_eq!(h.rejections(), vec![Rejection::new(RejectKind::InputBlank)]);
 }
 
 // AC-018 CMD-16: 数値でない → input_not_numeric。項目を添える（B-04: 固定順）
@@ -576,9 +544,10 @@ fn input_fault_not_numeric_carries_items_in_fixed_order() {
     ));
     assert_eq!(
         h.rejections(),
-        vec![CommandRejectReason::InputNotNumeric {
-            items: vec![HudItem::Heading, HudItem::Speed]
-        }]
+        vec![Rejection::with_items(
+            RejectKind::InputNotNumeric,
+            vec![HudItem::Heading, HudItem::Speed]
+        )]
     );
 }
 
@@ -608,10 +577,10 @@ fn queued_commands_applied_in_order_before_clock_step() {
     h.push_raw(wj(r#"{"kind": "pause", "trigger": "tab_hidden"}"#));
     h.push_raw(wj(r#"{"kind": "heading", "value": 90}"#));
     h.frame_with_delta_secs(secs(1.0));
-    assert!(matches!(
-        h.mission_state(),
-        Some(MissionState::Paused { .. })
-    ));
+    assert_eq!(
+        h.mission_state().map(|phase| phase.kind()),
+        Some(PhaseKind::Paused)
+    );
     assert_eq!(h.elapsed_secs(), MissionElapsed::ZERO);
 }
 
@@ -630,7 +599,10 @@ fn later_command_judged_by_state_changed_by_earlier_one() {
 fn pause_trigger_must_be_listed_value() {
     let mut h = BridgeHarness::running();
     h.push_raw(wj(r#"{"kind": "pause", "trigger": "manual"}"#));
-    assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind]);
+    assert_eq!(
+        h.rejections(),
+        vec![Rejection::new(RejectKind::UnknownKind)]
+    );
 }
 
 // 2.3 CMD-04: item と direction の全ペア（All-Pairs）。item 4 値（3 値 + 不正）、direction 3 値（2 値 + 不正）、状態 4 値
@@ -657,11 +629,14 @@ fn adjust_all_pairs_item_direction_state() {
         )));
         let valid = i < 3 && d < 2;
         match (valid, states[s]) {
-            (false, _) => assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind]),
+            (false, _) => assert_eq!(
+                h.rejections(),
+                vec![Rejection::new(RejectKind::UnknownKind)]
+            ),
             (true, StateKind::Running) => assert!(h.rejections().is_empty()),
             (true, _) => assert_eq!(
                 h.rejections(),
-                vec![CommandRejectReason::MissionStateMismatch]
+                vec![Rejection::new(RejectKind::MissionStateMismatch)]
             ),
         }
     }
@@ -689,20 +664,23 @@ fn crew_commands_only_accepted_while_running() {
         h.push_raw(wj(fault));
         assert_eq!(
             h.rejections(),
-            vec![CommandRejectReason::MissionStateMismatch],
+            vec![Rejection::new(RejectKind::MissionStateMismatch)],
             "{state:?}"
         );
     }
     let mut running = BridgeHarness::running();
     running.push_raw(wj(fault));
-    assert_eq!(running.rejections(), vec![CommandRejectReason::InputBlank]);
+    assert_eq!(
+        running.rejections(),
+        vec![Rejection::new(RejectKind::InputBlank)]
+    );
     for state in [StateKind::Standby, StateKind::Paused, StateKind::Ended] {
         for raw in crew {
             let mut h = BridgeHarness::in_state(state);
             h.push_raw(wj(raw));
             assert_eq!(
                 h.rejections(),
-                vec![CommandRejectReason::MissionStateMismatch],
+                vec![Rejection::new(RejectKind::MissionStateMismatch)],
                 "{state:?} {raw}"
             );
         }
@@ -1209,7 +1187,7 @@ fn mission_state_null_has_null_area_id_key_present() {
 fn tactics_used_names_and_order_follow_table() {
     let mut h = BridgeHarness::running_with_sink();
     h.use_all_tactics_in_random_order_for_test();
-    h.end_mission_this_frame_with_failure_cause(FailureCause::EnemyTorpedo);
+    h.end_mission_this_frame_with_failure_cause(MissionOutcome::EnemyTorpedo);
     let used = h.last_result_tactics();
     assert_eq!(
         used,
@@ -1246,9 +1224,9 @@ fn result_failure_cause_null_on_success_and_three_values_on_failure() {
     assert_eq!(j["failureCause"], serde_json::Value::Null);
 
     for (cause, wire) in [
-        (FailureCause::EnemyTorpedo, "enemy_torpedo"),
-        (FailureCause::EnemyCollision, "enemy_collision"),
-        (FailureCause::SeabedCollision, "seabed_collision"),
+        (MissionOutcome::EnemyTorpedo, "enemy_torpedo"),
+        (MissionOutcome::EnemyCollision, "enemy_collision"),
+        (MissionOutcome::SeabedCollision, "seabed_collision"),
     ] {
         let mut ng = BridgeHarness::running_with_sink();
         ng.end_mission_this_frame_with_failure_cause(cause);
@@ -1365,7 +1343,10 @@ fn serialization_failure_drops_notification() {
 fn only_seventeen_documented_kinds_are_accepted() {
     let mut h = BridgeHarness::running();
     h.push_raw(wj(r#"{"kind": "debug_set_state", "state": "ended"}"#));
-    assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind]);
+    assert_eq!(
+        h.rejections(),
+        vec![Rejection::new(RejectKind::UnknownKind)]
+    );
 }
 
 // ---------------------------------------------------------------------------

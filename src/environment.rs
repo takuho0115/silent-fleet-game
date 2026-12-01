@@ -195,24 +195,25 @@ fn apply_water_state(
     mut cameras: Query<(&Transform, &mut DistanceFog), With<Camera3d>>,
     mut lights: Query<&mut DirectionalLight>,
 ) {
-    let Some((transform, mut fog)) = cameras.iter_mut().next() else {
-        return;
-    };
-    let Ok(finite) = Finite::new((-transform.translation.y).max(0.0)) else {
-        return;
-    };
-    let Ok(depth) = Depth::new(finite) else {
-        return;
-    };
-    let state: WaterState = water_state(depth);
-    clear.0 = to_color(state.fog_color);
-    fog.color = to_color(state.fog_color);
-    fog.falloff = FogFalloff::Exponential {
-        density: state.extinction.green.get(),
-    };
-    ambient.brightness = AMBIENT_LUX_SCALE.get() * state.ambient_brightness.get();
-    for mut light in &mut lights {
-        light.color = to_color(state.sun_color);
-        light.illuminance = state.sun_illuminance.get();
-    }
+    // カメラが無いときと、深度が取れないときは反映しない（SE-11）。
+    cameras
+        .iter_mut()
+        .next()
+        .and_then(|(transform, fog)| {
+            crate::camera::depth_at(transform.translation).map(|depth| (depth, fog))
+        })
+        .into_iter()
+        .for_each(|(depth, mut fog)| {
+            let state: WaterState = water_state(depth);
+            clear.0 = to_color(state.fog_color);
+            fog.color = to_color(state.fog_color);
+            fog.falloff = FogFalloff::Exponential {
+                density: state.extinction.green.get(),
+            };
+            ambient.brightness = AMBIENT_LUX_SCALE.get() * state.ambient_brightness.get();
+            for mut light in &mut lights {
+                light.color = to_color(state.sun_color);
+                light.illuminance = state.sun_illuminance.get();
+            }
+        });
 }

@@ -10,6 +10,7 @@ pub mod model;
 mod state;
 #[cfg(feature = "test-support")]
 pub mod testing;
+mod values;
 
 use bevy::log::error;
 use bevy::prelude::*;
@@ -20,12 +21,14 @@ use bevy_rapier3d::prelude::{
 use crate::acoustics::{Listener, ListenerPreset, SoundSource, SourceKind};
 use crate::ocean::OceanEnvironment;
 use crate::scenario::{Current, OwnStart};
-use crate::units::{Count, Depth, HorizontalPosition, HullLength, MissionClock, Presence, Speed};
-use control::{
-    ContactSpeed, CrossingDirection, DepthOrder, HoldCause, NavigationMode, RangeAdjustment,
-    SilentSwitch, SpeedOrder, StepDirection, TargetItem, TargetValue,
-};
+use crate::units::{Count, Depth, HorizontalPosition, HullLength, MissionClock, Presence};
 pub use state::OwnShipState;
+pub use values::{
+    Contacted, ContactedOthers, DepthArrived, DepthTargetHeld, DepthTargetUpdated, HeadingArrived,
+    HeadingTargetUpdated, ModeChanged, ModesChanged, OrderReceiver, OwnShipFact, OwnShipOrder,
+    OwnShipReceiver, SetDepth, SetHeading, SetSpeed, SilentSpeedLimited, SpeedArrived,
+    SpeedTargetUpdated, StepTarget, SwitchSilent, ThermoclineCrossed,
+};
 
 use crate::units::Distance;
 
@@ -37,51 +40,6 @@ const HULL_RADIUS: Distance = Distance::from_const(5.0);
 /// 「自艦である」印。C-10 や C-14 などが自艦を見分ける。
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OwnShip;
-
-/// 受け付ける要求（OS-REQ-01〜05）。送るのは C-12 だけで、値は C-12 が丸めた後のもの。
-#[derive(Message, Debug, Clone, Copy, PartialEq)]
-pub enum OwnShipOrder {
-    Heading(crate::units::Heading, RangeAdjustment),
-    Depth(DepthOrder, RangeAdjustment),
-    Speed(SpeedOrder, RangeAdjustment),
-    Step {
-        item: TargetItem,
-        direction: StepDirection,
-    },
-    Silent(SilentSwitch),
-}
-
-/// 出す出来事（OS-EV-01〜07）。文言は C-13 が作る。
-#[derive(Message, Debug, Clone, Copy, PartialEq)]
-pub enum OwnShipEvent {
-    TargetUpdated {
-        item: TargetItem,
-        new_target: TargetValue,
-        current: TargetValue,
-        adjustment: RangeAdjustment,
-    },
-    SilentSpeedLimited {
-        requested: SpeedOrder,
-        limit: Speed,
-    },
-    DepthTargetHeld {
-        requested: DepthOrder,
-        held: Depth,
-        cause: HoldCause,
-    },
-    ModeChanged(NavigationMode),
-    Arrived {
-        item: TargetItem,
-        value: TargetValue,
-    },
-    ThermoclineCrossed {
-        direction: CrossingDirection,
-    },
-    Contacted {
-        other: Entity,
-        speed: ContactSpeed,
-    },
-}
 
 /// C-03 から位置で引いた値。引けない値は `None`（SE-11: その作用を飛ばして続ける）。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -136,10 +94,26 @@ pub struct OwnShipPlugin;
 
 impl Plugin for OwnShipPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<OwnShipOrder>()
-            .add_message::<OwnShipEvent>()
-            .init_resource::<PendingContacts>()
+        app.init_resource::<PendingContacts>()
             .add_systems(Update, collect_contacts_system);
+    }
+}
+
+/// 接触が始まった 2 つの実体（物理エンジンの出来事から取り出した、自前の型）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ContactStart {
+    a: Entity,
+    b: Entity,
+}
+
+impl ContactStart {
+    /// 相手の実体。`a` と `b` のどちらかが自艦なら、もう一方を返す。両方とも自艦でなければ `None`。
+    fn other_side(self, ships: &Query<(), With<OwnShip>>) -> Option<Entity> {
+        ships
+            .get(self.a)
+            .ok()
+            .map(|()| self.b)
+            .or_else(|| ships.get(self.b).ok().map(|()| self.a))
     }
 }
 
@@ -149,18 +123,28 @@ pub fn collect_contacts_system(
     ships: Query<(), With<OwnShip>>,
     pending: Option<ResMut<PendingContacts>>,
 ) {
-    let Some(mut pending) = pending else {
-        return;
-    };
+    let _ = push_own_contacts(&mut collisions, &ships, pending);
+}
+
+fn push_own_contacts(
+    collisions: &mut MessageReader<CollisionEvent>,
+    ships: &Query<(), With<OwnShip>>,
+    pending: Option<ResMut<PendingContacts>>,
+) -> Option<()> {
+    let mut pending = pending?;
     for collision in collisions.read() {
-        if let CollisionEvent::Started(a, b, _) = *collision {
-            if ships.contains(a) {
-                pending.push(b);
-            } else if ships.contains(b) {
-                pending.push(a);
-            }
-        }
+        // branch-ok: 外部の列挙 CollisionEvent を、接触の開始だけを表す自前の型に変える（E-3）。Stopped などは捨てる
+        let started: Option<ContactStart> = if let CollisionEvent::Started(a, b, _) = *collision {
+            Some(ContactStart { a, b })
+        } else {
+            None
+        };
+        started
+            .and_then(|contact| contact.other_side(ships))
+            .into_iter()
+            .for_each(|other| pending.push(other));
     }
+    Some(())
 }
 
 /// エンジンの座標（x = 東、y = −深度、z = −北）に置いた艦の姿勢。トリムは見た目の側が読む。
@@ -177,10 +161,10 @@ fn transform_of(state: &OwnShipState) -> Transform {
 /// 準備（3.5）。開始が無ければ自艦を作らずに中止する。前の自艦が残っていれば先に片付ける。
 pub fn prepare(world: &mut World, start: Option<OwnStart>) -> Result<Entity, PrepareFault> {
     teardown(world);
-    let Some(start) = start else {
+    let start: OwnStart = start.ok_or_else(|| {
         error!("own ship prepare aborted: no start in the area definition");
-        return Err(PrepareFault::MissingStart);
-    };
+        PrepareFault::MissingStart
+    })?;
     let state: OwnShipState = OwnShipState::new(start);
     let transform: Transform = transform_of(&state);
     let source: SoundSource =
@@ -229,48 +213,55 @@ fn ship_entity(world: &mut World) -> Option<Entity> {
         .next()
 }
 
-/// 状態から Transform と放射雑音を実体に反映する。
+/// 状態から Transform と放射雑音を実体に反映する。状態が無ければ何もしない。
 fn refresh(world: &mut World, entity: Entity) {
-    let Some(state) = world.get::<OwnShipState>(entity).cloned() else {
-        return;
-    };
-    let transform: Transform = transform_of(&state);
-    if let Some(mut target) = world.get_mut::<Transform>(entity) {
-        *target = transform;
-    }
-    if let Some(mut source) = world.get_mut::<SoundSource>(entity) {
-        source.set_noise(state.noise());
-    }
+    let _ = refresh_parts(world, entity);
 }
 
-fn publish(world: &mut World, events: &[OwnShipEvent]) {
-    if let Some(mut messages) = world.get_resource_mut::<Messages<OwnShipEvent>>() {
-        messages.write_batch(events.iter().copied());
-    }
+fn refresh_parts(world: &mut World, entity: Entity) -> Option<()> {
+    let state: OwnShipState = world.get::<OwnShipState>(entity).cloned()?;
+    let transform: Transform = transform_of(&state);
+    world
+        .get_mut::<Transform>(entity)
+        .into_iter()
+        .for_each(|mut target| *target = transform);
+    world
+        .get_mut::<SoundSource>(entity)
+        .into_iter()
+        .for_each(|mut source| source.set_noise(state.noise()));
+    Some(())
 }
 
 /// 要求を処理する。時計が止まっていても処理する。`sea` は位置から C-03 の値を引く関数。
 pub fn run_orders(
     world: &mut World,
-    orders: Vec<OwnShipOrder>,
+    orders: Vec<Box<dyn OwnShipOrder>>,
     sea: &dyn Fn(HorizontalPosition) -> SeaSample,
-) -> Vec<OwnShipEvent> {
-    let Some(entity) = ship_entity(world) else {
-        return Vec::new();
-    };
-    let Some(at) = world.get::<OwnShipState>(entity).map(|s| s.position) else {
-        return Vec::new();
-    };
+) -> Vec<Box<dyn OwnShipFact>> {
+    ship_entity(world)
+        .and_then(|entity| run_orders_on(world, entity, orders, sea))
+        .unwrap_or_default()
+}
+
+fn run_orders_on(
+    world: &mut World,
+    entity: Entity,
+    orders: Vec<Box<dyn OwnShipOrder>>,
+    sea: &dyn Fn(HorizontalPosition) -> SeaSample,
+) -> Option<Vec<Box<dyn OwnShipFact>>> {
+    let at: HorizontalPosition = world.get::<OwnShipState>(entity).map(|s| s.position)?;
     let sample: SeaSample = sea(at);
-    let mut events: Vec<OwnShipEvent> = Vec::new();
-    if let Some(mut state) = world.get_mut::<OwnShipState>(entity) {
-        for order in orders {
-            events.extend(state.apply_order(order, &sample));
-        }
-    }
+    let events: Vec<Box<dyn OwnShipFact>> = world
+        .get_mut::<OwnShipState>(entity)
+        .map(|mut state| {
+            orders
+                .iter()
+                .flat_map(|order| state.apply_order(order.as_ref(), &sample))
+                .collect()
+        })
+        .unwrap_or_default();
     refresh(world, entity);
-    publish(world, &events);
-    events
+    Some(events)
 }
 
 /// 位置と速度を 1 フレーム進める（F3）。止まっているフレームは何も変えず、接触の待ちも残す。
@@ -278,47 +269,153 @@ pub fn run_advance(
     world: &mut World,
     clock: MissionClock,
     sea: &dyn Fn(HorizontalPosition) -> SeaSample,
-) -> Vec<OwnShipEvent> {
-    let Some(entity) = ship_entity(world) else {
-        return Vec::new();
-    };
-    let Some(at) = world.get::<OwnShipState>(entity).map(|s| s.position) else {
-        return Vec::new();
-    };
-    let sample: SeaSample = sea(at);
-    let contacts: Vec<Entity> = match clock {
-        MissionClock::Running(_) => world
-            .get_resource_mut::<PendingContacts>()
-            .map(|mut p| p.take())
-            .unwrap_or_default(),
-        MissionClock::Stopped => Vec::new(),
-    };
-    let events: Vec<OwnShipEvent> = match world.get_mut::<OwnShipState>(entity) {
-        Some(mut state) => state.advance(clock, &sample, contacts),
-        None => Vec::new(),
-    };
-    refresh(world, entity);
-    publish(world, &events);
-    events
+) -> Vec<Box<dyn OwnShipFact>> {
+    ship_entity(world)
+        .and_then(|entity| run_advance_on(world, entity, clock, sea))
+        .unwrap_or_default()
 }
 
-/// 1 フレーム分。届いた要求を処理してから進める。海洋環境が無いときは、その値に頼る作用を飛ばす（SE-11）。
-pub fn run_frame(world: &mut World, clock: MissionClock) -> Vec<OwnShipEvent> {
-    let orders: Vec<OwnShipOrder> = world
-        .get_resource_mut::<Messages<OwnShipOrder>>()
-        .map(|mut messages| messages.drain().collect())
+fn run_advance_on(
+    world: &mut World,
+    entity: Entity,
+    clock: MissionClock,
+    sea: &dyn Fn(HorizontalPosition) -> SeaSample,
+) -> Option<Vec<Box<dyn OwnShipFact>>> {
+    let at: HorizontalPosition = world.get::<OwnShipState>(entity).map(|s| s.position)?;
+    let sample: SeaSample = sea(at);
+    // 止まっているフレームは接触の待ちを残す（取り出さない）。
+    let contacts: Vec<Entity> = clock.running().map_or_else(Vec::new, |_| {
+        world
+            .get_resource_mut::<PendingContacts>()
+            .map(|mut p| p.take())
+            .unwrap_or_default()
+    });
+    let events: Vec<Box<dyn OwnShipFact>> = world
+        .get_mut::<OwnShipState>(entity)
+        .map(|mut state| state.advance(clock, &sample, contacts))
         .unwrap_or_default();
-    if world.contains_resource::<OceanEnvironment>() {
-        world.resource_scope(|world: &mut World, ocean: Mut<OceanEnvironment>| {
+    refresh(world, entity);
+    Some(events)
+}
+
+/// 1 フレーム分。海洋環境が無いときは、その値に頼る作用を飛ばす（SE-11）。
+pub fn run_frame(world: &mut World, clock: MissionClock) -> Vec<Box<dyn OwnShipFact>> {
+    world
+        .try_resource_scope(|world: &mut World, ocean: Mut<OceanEnvironment>| {
             let sea = |at: HorizontalPosition| sample_ocean(&ocean, at);
-            let mut events: Vec<OwnShipEvent> = run_orders(world, orders, &sea);
-            events.extend(run_advance(world, clock, &sea));
-            events
+            run_advance(world, clock, &sea)
         })
-    } else {
-        let sea = |_: HorizontalPosition| SeaSample::default();
-        let mut events: Vec<OwnShipEvent> = run_orders(world, orders, &sea);
-        events.extend(run_advance(world, clock, &sea));
-        events
+        .unwrap_or_else(|| {
+            let sea = |_: HorizontalPosition| SeaSample::default();
+            run_advance(world, clock, &sea)
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy_rapier3d::rapier::geometry::CollisionEventFlags;
+
+    /// 自艦・自艦でない実体 2 つ（他艦 a・b）を置いた App。接触の取り込みの系だけを回す。
+    fn contact_app() -> (App, Entity, Entity, Entity) {
+        let mut app: App = App::new();
+        app.add_message::<CollisionEvent>()
+            .init_resource::<PendingContacts>()
+            .add_systems(Update, collect_contacts_system);
+        let own: Entity = app.world_mut().spawn(OwnShip).id();
+        let a: Entity = app.world_mut().spawn_empty().id();
+        let b: Entity = app.world_mut().spawn_empty().id();
+        (app, own, a, b)
+    }
+
+    fn pending_of(app: &App) -> PendingContacts {
+        app.world().resource::<PendingContacts>().clone()
+    }
+
+    fn pending_with(others: &[Entity]) -> PendingContacts {
+        let mut pending: PendingContacts = PendingContacts::default();
+        for other in others {
+            pending.push(*other);
+        }
+        pending
+    }
+
+    // AC-branching-02 AC-branching-04 E-3 SR-016（CR-007 の引き継ぐ検査。書き換える前に足す）:
+    // 接触が始まった出来事（Started）で自艦を含むものだけを拾い、相手の実体を積む。自艦が a・b のどちら側でも同じ
+    #[test]
+    fn started_contacts_with_the_own_ship_are_kept_whichever_side_it_is() {
+        let (mut app, own, a, b) = contact_app();
+        app.world_mut().write_message(CollisionEvent::Started(
+            own,
+            a,
+            CollisionEventFlags::empty(),
+        ));
+        app.world_mut().write_message(CollisionEvent::Started(
+            b,
+            own,
+            CollisionEventFlags::empty(),
+        ));
+        app.update();
+        assert_eq!(pending_of(&app), pending_with(&[a, b]));
+    }
+
+    // AC-branching-02 E-3: 接触が終わった出来事（Stopped）は、自艦を含んでいても捨てる
+    #[test]
+    fn stopped_contacts_are_discarded() {
+        let (mut app, own, a, _) = contact_app();
+        app.world_mut().write_message(CollisionEvent::Stopped(
+            own,
+            a,
+            CollisionEventFlags::empty(),
+        ));
+        app.update();
+        assert_eq!(pending_of(&app), PendingContacts::default());
+    }
+
+    // AC-branching-02 E-3: 自艦を含まない接触の開始（他艦どうし）は捨てる
+    #[test]
+    fn started_contacts_without_the_own_ship_are_discarded() {
+        let (mut app, _, a, b) = contact_app();
+        app.world_mut()
+            .write_message(CollisionEvent::Started(a, b, CollisionEventFlags::empty()));
+        app.update();
+        assert_eq!(pending_of(&app), PendingContacts::default());
+    }
+
+    // AC-branching-02 E-3: 3 種類が混ざっていても、積まれるのは「開始で自艦を含む」1 件だけ（出来事の順に積む）
+    #[test]
+    fn only_started_contacts_with_the_own_ship_are_kept_among_mixed_events() {
+        let (mut app, own, a, b) = contact_app();
+        app.world_mut().write_message(CollisionEvent::Stopped(
+            own,
+            a,
+            CollisionEventFlags::empty(),
+        ));
+        app.world_mut()
+            .write_message(CollisionEvent::Started(a, b, CollisionEventFlags::empty()));
+        app.world_mut().write_message(CollisionEvent::Started(
+            own,
+            b,
+            CollisionEventFlags::empty(),
+        ));
+        app.update();
+        assert_eq!(pending_of(&app), pending_with(&[b]));
+    }
+
+    // AC-branching-02 E-3 SE-11: 待ちの資源が無いときは、出来事があっても何もせずに抜ける（パニックしない）
+    #[test]
+    fn contacts_are_ignored_when_the_pending_resource_is_missing() {
+        let mut app: App = App::new();
+        app.add_message::<CollisionEvent>()
+            .add_systems(Update, collect_contacts_system);
+        let own: Entity = app.world_mut().spawn(OwnShip).id();
+        let a: Entity = app.world_mut().spawn_empty().id();
+        app.world_mut().write_message(CollisionEvent::Started(
+            own,
+            a,
+            CollisionEventFlags::empty(),
+        ));
+        app.update();
+        assert!(app.world().get_resource::<PendingContacts>().is_none());
     }
 }

@@ -16,35 +16,47 @@ pub enum DetailLevel {
     Standard,
 }
 
+/// 品質から段階へ（行は品質の宣言順。低だけ落とす）。
+const DETAIL_OF_QUALITY: [DetailLevel; 3] = [
+    DetailLevel::Reduced,
+    DetailLevel::Standard,
+    DetailLevel::Standard,
+];
+/// 段階ごとの質感の一辺の画素数と、雑音の重ね数（宣言順の添字で引く）。
+const TEXTURE_SIZES: [Count; 2] = [Count::from_const(64), Count::from_const(256)];
+const OCTAVES: [Count; 2] = [Count::from_const(2), Count::from_const(4)];
+
+/// 段階ごとの分割数の増減（宣言順の添字で引く）。
+const SCALE_RULES: [fn(Count) -> Count; 2] = [scale_reduced, scale_standard];
+
+fn scale_reduced(base: Count) -> Count {
+    Count::of_len((base.get() * 2 / 3).max(4))
+}
+
+fn scale_standard(base: Count) -> Count {
+    Count::of_len(base.get() * 3 / 2)
+}
+
 impl DetailLevel {
+    /// 全部の段階（表の長さと添字の確認に使う）。
+    pub const ALL: [DetailLevel; 2] = [DetailLevel::Reduced, DetailLevel::Standard];
+
     pub fn from_quality(quality: EffectQuality) -> DetailLevel {
-        match quality {
-            EffectQuality::Low => DetailLevel::Reduced,
-            EffectQuality::Medium | EffectQuality::High => DetailLevel::Standard,
-        }
+        DETAIL_OF_QUALITY[quality as usize]
     }
 
     /// 設計の分割数を、段階に合わせて増減する。標準は 1.5 倍、低は 2/3。
     pub fn scale_count(self, base: Count) -> Count {
-        match self {
-            DetailLevel::Standard => Count::of_len(base.get() * 3 / 2),
-            DetailLevel::Reduced => Count::of_len((base.get() * 2 / 3).max(4)),
-        }
+        (SCALE_RULES[self as usize])(base)
     }
 
     /// 質感 1 枚の一辺の画素数。
     pub fn texture_size(self) -> Count {
-        match self {
-            DetailLevel::Standard => Count::from_const(256),
-            DetailLevel::Reduced => Count::from_const(64),
-        }
+        TEXTURE_SIZES[self as usize]
     }
 
     fn octaves(self) -> Count {
-        match self {
-            DetailLevel::Standard => Count::from_const(4),
-            DetailLevel::Reduced => Count::from_const(2),
-        }
+        OCTAVES[self as usize]
     }
 }
 
@@ -302,5 +314,40 @@ mod tests {
                 < DetailLevel::Standard.scale_count(Count::from_const(96))
         );
         assert!(DetailLevel::Reduced.texture_size() < DetailLevel::Standard.texture_size());
+    }
+
+    // BR-01 の表と、段階ごとの期待する値を網羅の match で別に書いたもの（2.1 の「値 → 期待する行」）。
+    #[test]
+    fn detail_tables_match_the_expected_values() {
+        for detail in DetailLevel::ALL {
+            let (size, octaves): (usize, usize) = match detail {
+                DetailLevel::Reduced => (64, 2),
+                DetailLevel::Standard => (256, 4),
+            };
+            assert_eq!(detail.texture_size().get(), size, "{detail:?}");
+            assert_eq!(detail.octaves().get(), octaves, "{detail:?}");
+        }
+        assert_eq!(
+            DetailLevel::from_quality(EffectQuality::Low),
+            DetailLevel::Reduced
+        );
+        assert_eq!(
+            DetailLevel::from_quality(EffectQuality::Medium),
+            DetailLevel::Standard
+        );
+        assert_eq!(
+            DetailLevel::from_quality(EffectQuality::High),
+            DetailLevel::Standard
+        );
+    }
+
+    #[test]
+    fn detail_table_length_matches_the_values() {
+        assert_eq!(DetailLevel::ALL.len(), TEXTURE_SIZES.len());
+        assert_eq!(DetailLevel::ALL.len(), OCTAVES.len());
+        assert_eq!(DetailLevel::ALL.len(), SCALE_RULES.len());
+        for (index, detail) in DetailLevel::ALL.into_iter().enumerate() {
+            assert_eq!(detail as usize, index);
+        }
     }
 }

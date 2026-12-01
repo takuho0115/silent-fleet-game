@@ -10,7 +10,7 @@
 
 use proptest::prelude::*;
 use silent_fleet::submarine::control::{
-    OrderRanges, RangeAdjustment, StepDirection, TargetItem, TargetValue,
+    OrderRanges, RangeAdjustment, SpeedOrder, StepDirection, TargetItem,
 };
 use silent_fleet::units::{Depth, Finite, Heading};
 
@@ -18,24 +18,42 @@ fn f(v: f32) -> Finite {
     Finite::new(v).unwrap()
 }
 
-fn heading_target(deg: f32) -> TargetValue {
-    TargetValue::Heading(Heading::wrap(f(deg)))
+fn heading_target(deg: f32) -> Heading {
+    Heading::wrap(f(deg))
 }
 
-fn depth_target(m: f32) -> TargetValue {
-    TargetValue::Depth(Depth::new(f(m)).unwrap())
+fn depth_target(m: f32) -> Depth {
+    Depth::new(f(m)).unwrap()
 }
 
-fn speed_target(kt: f32) -> TargetValue {
-    TargetValue::Speed(OrderRanges::speed(f(kt)).0)
+fn speed_target(kt: f32) -> SpeedOrder {
+    OrderRanges::speed(f(kt)).0
 }
 
-fn number(v: TargetValue) -> f32 {
-    match v {
-        TargetValue::Heading(h) => h.get(),
-        TargetValue::Depth(d) => d.get(),
-        TargetValue::Speed(s) => s.get(),
+trait Number {
+    fn number(self) -> f32;
+}
+
+impl Number for Heading {
+    fn number(self) -> f32 {
+        self.get()
     }
+}
+
+impl Number for Depth {
+    fn number(self) -> f32 {
+        self.get()
+    }
+}
+
+impl Number for SpeedOrder {
+    fn number(self) -> f32 {
+        self.get()
+    }
+}
+
+fn number(v: impl Number) -> f32 {
+    v.number()
 }
 
 // ---- 針路の丸め（AC-011、AC-017） ----
@@ -173,38 +191,22 @@ proptest! {
 // FR-004 AC-015 正常系: 針路の増は時計回りに 10°、折り返しを含む
 #[test]
 fn step_heading_increase_by_10_wraps() {
-    let r = OrderRanges::step(
-        TargetItem::Heading,
-        StepDirection::Increase,
-        heading_target(355.0),
-    );
+    let r = OrderRanges::step_heading(StepDirection::Increase, heading_target(355.0));
     assert_eq!(number(r), 5.0);
 }
 
 // FR-004 AC-015 正常系: 針路の減は 0° の手前で折り返す
 #[test]
 fn step_heading_decrease_by_10_wraps() {
-    let r = OrderRanges::step(
-        TargetItem::Heading,
-        StepDirection::Decrease,
-        heading_target(5.0),
-    );
+    let r = OrderRanges::step_heading(StepDirection::Decrease, heading_target(5.0));
     assert_eq!(number(r), 355.0);
 }
 
 // FR-004 AC-015 正常系: 折り返しの無い針路の増減
 #[test]
 fn step_heading_moves_by_10_without_wrap() {
-    let up = OrderRanges::step(
-        TargetItem::Heading,
-        StepDirection::Increase,
-        heading_target(90.0),
-    );
-    let down = OrderRanges::step(
-        TargetItem::Heading,
-        StepDirection::Decrease,
-        heading_target(90.0),
-    );
+    let up = OrderRanges::step_heading(StepDirection::Increase, heading_target(90.0));
+    let down = OrderRanges::step_heading(StepDirection::Decrease, heading_target(90.0));
     assert_eq!(number(up), 100.0);
     assert_eq!(number(down), 80.0);
 }
@@ -212,115 +214,71 @@ fn step_heading_moves_by_10_without_wrap() {
 // FR-004 AC-015 正常系: 深度の増（深く）は 25 m
 #[test]
 fn step_depth_increase_by_25() {
-    let r = OrderRanges::step(
-        TargetItem::Depth,
-        StepDirection::Increase,
-        depth_target(100.0),
-    );
+    let r = OrderRanges::step_depth(StepDirection::Increase, depth_target(100.0));
     assert_eq!(number(r), 125.0);
 }
 
 // FR-004 AC-015 境界値: 深度の減は 0 m で止まる
 #[test]
 fn step_depth_decrease_floors_at_0() {
-    let r = OrderRanges::step(
-        TargetItem::Depth,
-        StepDirection::Decrease,
-        depth_target(10.0),
-    );
+    let r = OrderRanges::step_depth(StepDirection::Decrease, depth_target(10.0));
     assert_eq!(number(r), 0.0);
 }
 
 // FR-004 AC-015 正常系: 深度の減は 25 m
 #[test]
 fn step_depth_decrease_by_25() {
-    let r = OrderRanges::step(
-        TargetItem::Depth,
-        StepDirection::Decrease,
-        depth_target(100.0),
-    );
+    let r = OrderRanges::step_depth(StepDirection::Decrease, depth_target(100.0));
     assert_eq!(number(r), 75.0);
 }
 
 // FR-004 AC-016 境界値: 端に達した後の増は値が変わらない（復唱は出す。ownship 2.2 OS-REQ-04）
 #[test]
 fn step_depth_increase_at_600_stays_600() {
-    let r = OrderRanges::step(
-        TargetItem::Depth,
-        StepDirection::Increase,
-        depth_target(600.0),
-    );
+    let r = OrderRanges::step_depth(StepDirection::Increase, depth_target(600.0));
     assert_eq!(number(r), 600.0);
 }
 
 // FR-004 AC-015 境界値: 端の手前から増やすと 600 で止まる
 #[test]
 fn step_depth_increase_caps_at_600() {
-    let r = OrderRanges::step(
-        TargetItem::Depth,
-        StepDirection::Increase,
-        depth_target(590.0),
-    );
+    let r = OrderRanges::step_depth(StepDirection::Increase, depth_target(590.0));
     assert_eq!(number(r), 600.0);
 }
 
 // FR-004 AC-015 正常系: 速力の増は 5 kt
 #[test]
 fn step_speed_increase_by_5() {
-    let r = OrderRanges::step(
-        TargetItem::Speed,
-        StepDirection::Increase,
-        speed_target(0.0),
-    );
+    let r = OrderRanges::step_speed(StepDirection::Increase, speed_target(0.0));
     assert_eq!(number(r), 5.0);
 }
 
 // FR-004 AC-015 正常系: 速力の減は 5 kt
 #[test]
 fn step_speed_decrease_by_5() {
-    let r = OrderRanges::step(
-        TargetItem::Speed,
-        StepDirection::Decrease,
-        speed_target(12.0),
-    );
+    let r = OrderRanges::step_speed(StepDirection::Decrease, speed_target(12.0));
     assert_eq!(number(r), 7.0);
 }
 
 // FR-004 AC-015 境界値: 速力の増は 30 kt で止まる
 #[test]
 fn step_speed_increase_caps_at_30() {
-    let r = OrderRanges::step(
-        TargetItem::Speed,
-        StepDirection::Increase,
-        speed_target(27.0),
-    );
+    let r = OrderRanges::step_speed(StepDirection::Increase, speed_target(27.0));
     assert_eq!(number(r), 30.0);
 }
 
 // FR-004 AC-015 境界値: 速力の減は −5 kt で止まる
 #[test]
 fn step_speed_decrease_floors_at_minus_5() {
-    let r = OrderRanges::step(
-        TargetItem::Speed,
-        StepDirection::Decrease,
-        speed_target(-3.0),
-    );
+    let r = OrderRanges::step_speed(StepDirection::Decrease, speed_target(-3.0));
     assert_eq!(number(r), -5.0);
 }
 
 // FR-004 AC-016 境界値: 端での増減は値が変わらない
 #[test]
 fn step_speed_at_ends_stays() {
-    let up = OrderRanges::step(
-        TargetItem::Speed,
-        StepDirection::Increase,
-        speed_target(30.0),
-    );
-    let down = OrderRanges::step(
-        TargetItem::Speed,
-        StepDirection::Decrease,
-        speed_target(-5.0),
-    );
+    let up = OrderRanges::step_speed(StepDirection::Increase, speed_target(30.0));
+    let down = OrderRanges::step_speed(StepDirection::Decrease, speed_target(-5.0));
     assert_eq!(number(up), 30.0);
     assert_eq!(number(down), -5.0);
 }
@@ -348,16 +306,12 @@ fn step_item_direction_position_table() {
         (S, Decrease, 15.0, 10.0),
     ];
     for (item, dir, cur, want) in rows {
-        let current = match item {
-            H => heading_target(cur),
-            D => depth_target(cur),
-            S => speed_target(cur),
+        let got = match item {
+            H => number(OrderRanges::step_heading(dir, heading_target(cur))),
+            D => number(OrderRanges::step_depth(dir, depth_target(cur))),
+            S => number(OrderRanges::step_speed(dir, speed_target(cur))),
         };
-        assert_eq!(
-            number(OrderRanges::step(item, dir, current)),
-            want,
-            "{item:?} {dir:?} {cur}"
-        );
+        assert_eq!(got, want, "{item:?} {dir:?} {cur}");
     }
     let _ = (Increase, Decrease);
 }
@@ -390,15 +344,15 @@ proptest! {
     #[test]
     fn prop_step_depth_stays_in_range(cur in 0.0f32..=600.0, inc in any::<bool>()) {
         let dir = if inc { StepDirection::Increase } else { StepDirection::Decrease };
-        let d = number(OrderRanges::step(TargetItem::Depth, dir, depth_target(cur)));
+        let d = number(OrderRanges::step_depth(dir, depth_target(cur)));
         prop_assert!((0.0..=600.0).contains(&d));
     }
 
     // FR-004 AC-015: 端以外で深度の差は 25 m
     #[test]
     fn prop_step_depth_moves_by_25_away_from_ends(cur in 25.0f32..575.0) {
-        let up = number(OrderRanges::step(TargetItem::Depth, StepDirection::Increase, depth_target(cur)));
-        let down = number(OrderRanges::step(TargetItem::Depth, StepDirection::Decrease, depth_target(cur)));
+        let up = number(OrderRanges::step_depth(StepDirection::Increase, depth_target(cur)));
+        let down = number(OrderRanges::step_depth(StepDirection::Decrease, depth_target(cur)));
         prop_assert!((up - (cur + 25.0)).abs() < 1e-3);
         prop_assert!((down - (cur - 25.0)).abs() < 1e-3);
     }
@@ -407,7 +361,7 @@ proptest! {
     #[test]
     fn prop_step_heading_in_range(cur in 0.0f32..360.0, inc in any::<bool>()) {
         let dir = if inc { StepDirection::Increase } else { StepDirection::Decrease };
-        let h = number(OrderRanges::step(TargetItem::Heading, dir, heading_target(cur)));
+        let h = number(OrderRanges::step_heading(dir, heading_target(cur)));
         prop_assert!((0.0..360.0).contains(&h));
     }
 
@@ -415,7 +369,7 @@ proptest! {
     #[test]
     fn prop_step_speed_in_range(cur in -5.0f32..=30.0, inc in any::<bool>()) {
         let dir = if inc { StepDirection::Increase } else { StepDirection::Decrease };
-        let s = number(OrderRanges::step(TargetItem::Speed, dir, speed_target(cur)));
+        let s = number(OrderRanges::step_speed(dir, speed_target(cur)));
         prop_assert!((-5.0..=30.0).contains(&s));
     }
 }

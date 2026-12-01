@@ -1,16 +1,16 @@
 // C-07 ソナーと目標運動解析のテスト。出典: docs/detailed-design/acoustics-sonar.md 2.2（R-01、TrackedTargets、推定、出来事、Q-05〜Q-07）、4.2
 //
 // 型定義（src/units.rs）の外にあり、implement が作るもの（名前は設計書のもの。最終形は実装で変えてよい。変えたら冒頭と use だけ直す）:
-//   silent_fleet::sonar::{SonarEvent, TargetKind, DetectionOrigin, TargetEstimate{position: Option<EstimatedPosition>,
+//   silent_fleet::sonar::{RecordedSonar, TargetKind, DetectionOrigin, TargetEstimate{position: Option<EstimatedPosition>,
 //       course: Option<Heading>, speed: Option<EstimatedSpeed>}, EstimateConfidence（get() -> f32）, EstimatedSpeed}
-//     SonarEvent::{TargetAcquired{target: TargetId, bearing: Bearing, kind: TargetKind}, TargetLost{target, position: Option<EstimatedPosition>},
+//     RecordedSonar::{TargetAcquired{target: TargetId, bearing: Bearing, kind: TargetKind}, TargetLost{target, position: Option<EstimatedPosition>},
 //       TorpedoInbound{bearing}, EstimateUpdated{target}, PingEmitted, EchoReturned{target, bearing, distance: Distance},
 //       RearIlluminationJudged{target}}（Debug + PartialEq。TargetKind は Copy + PartialEq）
 //   silent_fleet::acoustics::SourceKind
 //   silent_fleet::testing::SonarHarness（ECS のハーネス。実装が `#[doc(hidden)] pub mod testing` で出す。自艦は原点・深度 100 m、
 //     自艦の聞き手（OwnSonar）を持つ。呼ぶ関数の一覧は下の各テストの使用箇所。数値の引数は試験用）
 //     new() / new_with_thermocline(strength: LayerStrength) / SourceHandle = ItemIndex（Copy + PartialEq の音源の目印。実体の番号ではない）
-//     step(&mut self, MissionClock) -> Vec<SonarEvent>
+//     step(&mut self, MissionClock) -> Vec<RecordedSonar>
 //     request_ping(&mut self)
 //     detect_new_source(kind) -> SourceHandle   // 自艦の近く（500 m）に十分大きい雑音の音源を置き、時間 0 の 1 フレームで探知させる
 //     detect_new_source_at(kind, distance: Distance) -> SourceHandle  // detect_new_source と同じで、北へ distance の位置
@@ -20,7 +20,7 @@
 //     place_own_ship_inside_npc_baffle(distance: Distance)   // 対戦相手の NPC（敵潜、半角 30°・最大 1 500 m の死角）を自艦の真後ろ distance に置く
 //     target_of(SourceHandle) -> Option<TargetId> / source_of(TargetId) -> Option<SourceHandle> / is_tracking(TargetId) -> Detection
 //     tracked_count() -> Count / estimate_of(TargetId) -> Option<TargetEstimate> / confidence_of(TargetId) -> Option<EstimateConfidence>
-//     lose_detection(SourceHandle) / lose_detection_with_events(SourceHandle) -> Vec<SonarEvent> / redetect(SourceHandle)
+//     lose_detection(SourceHandle) / lose_detection_with_events(SourceHandle) -> Vec<RecordedSonar> / redetect(SourceHandle)
 //     remove_source(SourceHandle) / remove_own_ship() / teardown_and_prepare()
 //     echo_and_target(kind, distance: Distance) -> SourceHandle  // 雑音 0 の音源に発信し、反響が戻るまで進める
 //     echo_and_target_with_passive(kind, distance: Distance) -> SourceHandle  // 同上。パッシブでも探知される雑音
@@ -29,8 +29,8 @@
 
 use proptest::prelude::*;
 use silent_fleet::acoustics::SourceKind;
-use silent_fleet::sonar::{SonarEvent, TargetKind};
-use silent_fleet::testing::{LayerSide, SonarHarness};
+use silent_fleet::sonar::TargetKind;
+use silent_fleet::testing::{LayerSide, RecordedSonar, SonarHarness};
 use silent_fleet::units::{
     Bearing, Detection, Distance, Finite, FrameDeltaSeconds, HeadingDelta, LayerStrength,
     MissionClock, TargetId,
@@ -59,10 +59,10 @@ fn hd(deg: f32) -> HeadingDelta {
 }
 
 fn run(secs: f32) -> MissionClock {
-    MissionClock::Running(FrameDeltaSeconds::new(Finite::new(secs).unwrap()).unwrap())
+    MissionClock::with_delta(FrameDeltaSeconds::new(Finite::new(secs).unwrap()).unwrap())
 }
 
-fn run_for(h: &mut SonarHarness, seconds: f32) -> Vec<SonarEvent> {
+fn run_for(h: &mut SonarHarness, seconds: f32) -> Vec<RecordedSonar> {
     let mut all = vec![];
     let frames = (seconds / 0.1).round() as usize;
     for _ in 0..frames {
@@ -71,23 +71,23 @@ fn run_for(h: &mut SonarHarness, seconds: f32) -> Vec<SonarEvent> {
     all
 }
 
-fn count_ping(ev: &[SonarEvent]) -> usize {
+fn count_ping(ev: &[RecordedSonar]) -> usize {
     ev.iter()
-        .filter(|e| matches!(e, SonarEvent::PingEmitted))
+        .filter(|e| matches!(e, RecordedSonar::PingEmitted))
         .count()
 }
 
-fn has_echo(ev: &[SonarEvent]) -> bool {
+fn has_echo(ev: &[RecordedSonar]) -> bool {
     ev.iter()
-        .any(|e| matches!(e, SonarEvent::EchoReturned { .. }))
+        .any(|e| matches!(e, RecordedSonar::EchoReturned { .. }))
 }
 
-fn has_rear(ev: &[SonarEvent]) -> bool {
+fn has_rear(ev: &[RecordedSonar]) -> bool {
     ev.iter()
-        .any(|e| matches!(e, SonarEvent::RearIlluminationJudged { .. }))
+        .any(|e| matches!(e, RecordedSonar::RearIlluminationJudged { .. }))
 }
 
-fn run_until_echo(h: &mut SonarHarness) -> Vec<SonarEvent> {
+fn run_until_echo(h: &mut SonarHarness) -> Vec<RecordedSonar> {
     let mut all = vec![];
     for _ in 0..80 {
         let ev = h.step(run(0.1));
@@ -164,7 +164,7 @@ proptest! {
             h.request_ping();
             let ev = run_until_echo(&mut h);
             let echo = ev.iter().find_map(|e| match e {
-                SonarEvent::EchoReturned { bearing, distance, .. } => Some((bearing.get(), distance.get())),
+                RecordedSonar::EchoReturned { bearing, distance, .. } => Some((bearing.get(), distance.get())),
                 _ => None,
             });
             measured.push(echo.expect("反響が戻る"));
@@ -351,7 +351,7 @@ fn echo_schedule_does_not_advance_while_clock_stopped() {
     h.place_candidate_at(SourceKind::Submarine, dm(1500.0), brg(0.0));
     h.request_ping();
     for _ in 0..100 {
-        assert!(!has_echo(&h.step(MissionClock::Stopped)));
+        assert!(!has_echo(&h.step(MissionClock::stopped())));
     }
     let ev = run_until_echo(&mut h);
     assert!(has_echo(&ev), "再開すると予定どおりに戻る");
@@ -570,7 +570,7 @@ fn estimate_updated_at_first_then_every_thirty_seconds() {
     );
     let n = ev
         .iter()
-        .filter(|e| matches!(e, SonarEvent::EstimateUpdated { target } if *target == id))
+        .filter(|e| matches!(e, RecordedSonar::EstimateUpdated { target } if *target == id))
         .count();
     assert_eq!(n, 4, "20 秒の時点と 30 秒ごとに 3 回（合計 4）");
 }
@@ -592,7 +592,7 @@ fn acquired_after_eight_seconds_with_mapped_kind() {
         let _ = h.detect_new_source(src_kind);
         let ev = run_for(&mut h, IDENTIFICATION_TIME + 0.5);
         let got = ev.iter().find_map(|e| match e {
-            SonarEvent::TargetAcquired { kind, .. } => Some(*kind),
+            RecordedSonar::TargetAcquired { kind, .. } => Some(*kind),
             _ => None,
         });
         assert_eq!(got, Some(want), "{src_kind:?}");
@@ -607,7 +607,7 @@ fn no_acquisition_before_identification_time() {
     let ev = run_for(&mut h, IDENTIFICATION_TIME - 0.5);
     assert!(
         !ev.iter()
-            .any(|e| matches!(e, SonarEvent::TargetAcquired { .. }))
+            .any(|e| matches!(e, RecordedSonar::TargetAcquired { .. }))
     );
 }
 
@@ -622,7 +622,7 @@ fn no_acquisition_when_lost_before_identification_time() {
     assert!(
         !ev1.iter()
             .chain(ev2.iter())
-            .any(|e| matches!(e, SonarEvent::TargetAcquired { .. }))
+            .any(|e| matches!(e, RecordedSonar::TargetAcquired { .. }))
     );
 }
 
@@ -635,7 +635,7 @@ fn decoy_stays_unidentified() {
     let kinds: Vec<TargetKind> = ev
         .iter()
         .filter_map(|e| match e {
-            SonarEvent::TargetAcquired { kind, .. } => Some(*kind),
+            RecordedSonar::TargetAcquired { kind, .. } => Some(*kind),
             _ => None,
         })
         .collect();
@@ -652,7 +652,7 @@ fn target_lost_carries_last_estimated_position() {
     let _ = run_for(&mut h, FIRST_ESTIMATE_TIME + 1.0);
     let ev = h.lose_detection_with_events(src);
     let lost = ev.iter().find_map(|e| match e {
-        SonarEvent::TargetLost { position, .. } => Some(position.is_some()),
+        RecordedSonar::TargetLost { position, .. } => Some(position.is_some()),
         _ => None,
     });
     assert_eq!(lost, Some(true));
@@ -666,7 +666,7 @@ fn target_lost_before_first_estimate_has_no_position() {
     let _ = run_for(&mut h, 3.0);
     let ev = h.lose_detection_with_events(src);
     let lost = ev.iter().find_map(|e| match e {
-        SonarEvent::TargetLost { position, .. } => Some(position.is_some()),
+        RecordedSonar::TargetLost { position, .. } => Some(position.is_some()),
         _ => None,
     });
     assert_eq!(lost, Some(false));
@@ -681,12 +681,12 @@ fn torpedo_inbound_once_and_not_on_first_judgment() {
     assert!(
         !first
             .iter()
-            .any(|e| matches!(e, SonarEvent::TorpedoInbound { .. }))
+            .any(|e| matches!(e, RecordedSonar::TorpedoInbound { .. }))
     );
     let rest = run_for(&mut h, 3.0);
     let n = rest
         .iter()
-        .filter(|e| matches!(e, SonarEvent::TorpedoInbound { .. }))
+        .filter(|e| matches!(e, RecordedSonar::TorpedoInbound { .. }))
         .count();
     assert_eq!(n, 1);
 }
@@ -701,7 +701,7 @@ fn torpedo_inbound_angle_examples() {
         let ev = run_for(&mut h, 2.0);
         let n = ev
             .iter()
-            .filter(|e| matches!(e, SonarEvent::TorpedoInbound { .. }))
+            .filter(|e| matches!(e, RecordedSonar::TorpedoInbound { .. }))
             .count();
         assert_eq!(n, want, "角度 {err}");
     }
@@ -718,7 +718,7 @@ proptest! {
         h.spawn_torpedo(hd(angle));
         let _ = h.step(run(0.1));
         let ev = run_for(&mut h, 2.0);
-        let n = ev.iter().filter(|e| matches!(e, SonarEvent::TorpedoInbound { .. })).count();
+        let n = ev.iter().filter(|e| matches!(e, RecordedSonar::TorpedoInbound { .. })).count();
         prop_assert_eq!(n, usize::from(angle < INBOUND_ANGLE));
     }
 }
@@ -731,7 +731,7 @@ fn torpedo_moving_away_emits_nothing() {
     let ev = run_for(&mut h, 3.0);
     assert!(
         !ev.iter()
-            .any(|e| matches!(e, SonarEvent::TorpedoInbound { .. }))
+            .any(|e| matches!(e, RecordedSonar::TorpedoInbound { .. }))
     );
 }
 
@@ -741,12 +741,12 @@ fn clock_stopped_freezes_identification_and_estimate() {
     let mut h = SonarHarness::new();
     let _ = h.detect_new_source(SourceKind::Submarine);
     for _ in 0..200 {
-        let ev = h.step(MissionClock::Stopped);
+        let ev = h.step(MissionClock::stopped());
         assert!(ev.is_empty());
     }
     let ev = run_for(&mut h, IDENTIFICATION_TIME - 1.0);
     assert!(
         !ev.iter()
-            .any(|e| matches!(e, SonarEvent::TargetAcquired { .. }))
+            .any(|e| matches!(e, RecordedSonar::TargetAcquired { .. }))
     );
 }

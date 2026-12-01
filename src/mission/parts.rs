@@ -4,7 +4,7 @@ use bevy::log::warn;
 use bevy::prelude::*;
 
 use crate::scenario::{self, AreaDefinition};
-use crate::units::AreaId;
+use crate::units::{AreaId, Gate, impl_gate};
 use crate::uqc::Uqc;
 use crate::vessels::Vessels;
 use crate::weapons::Weapons;
@@ -51,6 +51,15 @@ pub enum PrepareOutcome {
     Skipped,
 }
 
+impl_gate!(PrepareOutcome, [None, Some(())]);
+
+impl PrepareOutcome {
+    /// 準備が中止されたときだけ `Some` にする。
+    pub fn skipped(self) -> Option<()> {
+        self.gate()
+    }
+}
+
 pub trait MissionParts {
     fn cleanup_part(&mut self, world: &mut World, part: PartKind);
     fn prepare_part(&mut self, world: &mut World, part: PartKind, area: &AreaId) -> PrepareOutcome;
@@ -64,25 +73,120 @@ pub struct CoreParts {
     pub uqc: Uqc,
 }
 
+/// 片付けの関数の型。
+type CleanupFn = fn(&mut CoreParts, &mut World);
+
+/// 準備の関数の型。
+type PrepareFn = fn(&mut CoreParts, &mut World, &AreaDefinition) -> PrepareOutcome;
+
+// 以下の 2 つの表は `PartKind` の宣言順（`part as usize`）で引く。並びを変えるときは両方を揃える。
+
+const CLEANUP: [CleanupFn; 7] = [
+    cleanup_ocean,
+    cleanup_acoustics,
+    cleanup_own_ship,
+    cleanup_sonar,
+    cleanup_weapons,
+    cleanup_uqc,
+    cleanup_vessels,
+];
+
+const PREPARE: [PrepareFn; 7] = [
+    prepare_ocean,
+    prepare_acoustics,
+    prepare_own_ship,
+    prepare_sonar,
+    prepare_weapons,
+    prepare_uqc,
+    prepare_vessels,
+];
+
+fn cleanup_ocean(_: &mut CoreParts, world: &mut World) {
+    ocean::teardown(world)
+}
+
+fn cleanup_acoustics(_: &mut CoreParts, world: &mut World) {
+    acoustics::teardown(world)
+}
+
+fn cleanup_own_ship(_: &mut CoreParts, world: &mut World) {
+    submarine::teardown(world)
+}
+
+fn cleanup_sonar(_: &mut CoreParts, world: &mut World) {
+    sonar::teardown(world)
+}
+
+fn cleanup_weapons(core: &mut CoreParts, _: &mut World) {
+    core.weapons.cleanup()
+}
+
+fn cleanup_uqc(core: &mut CoreParts, _: &mut World) {
+    core.uqc.cleanup()
+}
+
+fn cleanup_vessels(core: &mut CoreParts, _: &mut World) {
+    core.vessels.cleanup()
+}
+
+fn prepare_ocean(
+    _: &mut CoreParts,
+    world: &mut World,
+    definition: &AreaDefinition,
+) -> PrepareOutcome {
+    ocean::prepare(world, definition).map_or(PrepareOutcome::Skipped, |_| PrepareOutcome::Prepared)
+}
+
+fn prepare_acoustics(_: &mut CoreParts, world: &mut World, _: &AreaDefinition) -> PrepareOutcome {
+    acoustics::prepare(world);
+    PrepareOutcome::Prepared
+}
+
+fn prepare_own_ship(
+    _: &mut CoreParts,
+    world: &mut World,
+    definition: &AreaDefinition,
+) -> PrepareOutcome {
+    submarine::prepare(world, Some(definition.own_start()))
+        .map_or(PrepareOutcome::Skipped, |_| PrepareOutcome::Prepared)
+}
+
+fn prepare_sonar(_: &mut CoreParts, world: &mut World, _: &AreaDefinition) -> PrepareOutcome {
+    sonar::prepare(world);
+    PrepareOutcome::Prepared
+}
+
+fn prepare_weapons(core: &mut CoreParts, _: &mut World, _: &AreaDefinition) -> PrepareOutcome {
+    core.weapons.prepare();
+    PrepareOutcome::Prepared
+}
+
+fn prepare_uqc(core: &mut CoreParts, _: &mut World, _: &AreaDefinition) -> PrepareOutcome {
+    core.uqc.prepare();
+    PrepareOutcome::Prepared
+}
+
+fn prepare_vessels(
+    core: &mut CoreParts,
+    _: &mut World,
+    definition: &AreaDefinition,
+) -> PrepareOutcome {
+    core.vessels.prepare(definition);
+    PrepareOutcome::Prepared
+}
+
 impl MissionParts for CoreParts {
     fn cleanup_part(&mut self, world: &mut World, part: PartKind) {
-        match part {
-            PartKind::Vessels => self.vessels.cleanup(),
-            PartKind::Uqc => self.uqc.cleanup(),
-            PartKind::Weapons => self.weapons.cleanup(),
-            PartKind::Sonar => sonar::teardown(world),
-            PartKind::OwnShip => submarine::teardown(world),
-            PartKind::Acoustics => acoustics::teardown(world),
-            PartKind::Ocean => ocean::teardown(world),
-        }
+        CLEANUP[part as usize](self, world)
     }
 
     fn prepare_part(&mut self, world: &mut World, part: PartKind, area: &AreaId) -> PrepareOutcome {
-        let Some(definition) = scenario::lookup(area) else {
-            warn!("mission: area definition missing for {part:?}");
-            return PrepareOutcome::Skipped;
-        };
-        self.prepare_with(world, part, &definition)
+        scenario::lookup(area)
+            .map(|definition| self.prepare_with(world, part, &definition))
+            .unwrap_or_else(|| {
+                warn!("mission: area definition missing for {part:?}");
+                PrepareOutcome::Skipped
+            })
     }
 }
 
@@ -94,41 +198,37 @@ impl CoreParts {
         part: PartKind,
         definition: &AreaDefinition,
     ) -> PrepareOutcome {
-        match part {
-            PartKind::Ocean => {
-                if ocean::prepare(world, definition).is_ok() {
-                    PrepareOutcome::Prepared
-                } else {
-                    PrepareOutcome::Skipped
-                }
-            }
-            PartKind::Acoustics => {
-                acoustics::prepare(world);
-                PrepareOutcome::Prepared
-            }
-            PartKind::OwnShip => {
-                if submarine::prepare(world, Some(definition.own_start())).is_ok() {
-                    PrepareOutcome::Prepared
-                } else {
-                    PrepareOutcome::Skipped
-                }
-            }
-            PartKind::Sonar => {
-                sonar::prepare(world);
-                PrepareOutcome::Prepared
-            }
-            PartKind::Weapons => {
-                self.weapons.prepare();
-                PrepareOutcome::Prepared
-            }
-            PartKind::Uqc => {
-                self.uqc.prepare();
-                PrepareOutcome::Prepared
-            }
-            PartKind::Vessels => {
-                self.vessels.prepare(definition);
-                PrepareOutcome::Prepared
-            }
+        PREPARE[part as usize](self, world, definition)
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    /// `PartKind` の全部の値（宣言順）。表の添字と長さを確かめる。
+    const ALL: [PartKind; 7] = [
+        PartKind::Ocean,
+        PartKind::Acoustics,
+        PartKind::OwnShip,
+        PartKind::Sonar,
+        PartKind::Weapons,
+        PartKind::Uqc,
+        PartKind::Vessels,
+    ];
+
+    #[test]
+    fn part_index_follows_declaration_order_and_table_length() {
+        assert_eq!(ALL.len(), CLEANUP.len());
+        assert_eq!(ALL.len(), PREPARE.len());
+        for (i, part) in ALL.iter().enumerate() {
+            assert_eq!(*part as usize, i);
         }
+    }
+
+    #[test]
+    fn skipped_is_only_the_second_outcome() {
+        assert_eq!(PrepareOutcome::Prepared.skipped(), None);
+        assert_eq!(PrepareOutcome::Skipped.skipped(), Some(()));
     }
 }

@@ -7,7 +7,7 @@ use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
-use super::{EffectSettings, backend_of};
+use super::{EffectSettings, backend_of, when_enabled};
 use crate::app::ActiveBackend;
 use crate::camera::MainCamera;
 use crate::units::{
@@ -90,33 +90,36 @@ pub(super) fn spawn_grain(
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     images: Option<ResMut<Assets<Image>>>,
 ) {
-    let (Some(mut meshes), Some(mut materials), Some(mut images)) = (meshes, materials, images)
-    else {
-        return;
-    };
-    for camera in &cameras {
-        let material: Handle<StandardMaterial> = materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            base_color_texture: Some(images.add(grain_image())),
-            unlit: true,
-            fog_enabled: false,
-            alpha_mode: AlphaMode::Multiply,
-            cull_mode: None,
-            uv_transform: bevy::math::Affine2::from_scale(Vec2::new(8.0, 4.5)),
-            ..default()
-        });
-        commands.insert_resource(GrainMaterial(material.clone()));
-        commands.entity(camera).with_children(|children| {
-            children.spawn((
-                GrainPlane,
-                Mesh3d(meshes.add(Rectangle::new(8.0, 4.5))),
-                MeshMaterial3d(material),
-                Transform::from_xyz(0.0, 0.0, -GRAIN_PLANE_DISTANCE_M.get()),
-                Visibility::Inherited,
-            ));
-        });
-    }
+    meshes.zip(materials).zip(images).into_iter().for_each(
+        |((mut meshes, mut materials), mut images)| {
+            for camera in &cameras {
+                let material: Handle<StandardMaterial> = materials.add(StandardMaterial {
+                    base_color: Color::WHITE,
+                    base_color_texture: Some(images.add(grain_image())),
+                    unlit: true,
+                    fog_enabled: false,
+                    alpha_mode: AlphaMode::Multiply,
+                    cull_mode: None,
+                    uv_transform: bevy::math::Affine2::from_scale(Vec2::new(8.0, 4.5)),
+                    ..default()
+                });
+                commands.insert_resource(GrainMaterial(material.clone()));
+                commands.entity(camera).with_children(|children| {
+                    children.spawn((
+                        GrainPlane,
+                        Mesh3d(meshes.add(Rectangle::new(8.0, 4.5))),
+                        MeshMaterial3d(material),
+                        Transform::from_xyz(0.0, 0.0, -GRAIN_PLANE_DISTANCE_M.get()),
+                        Visibility::Inherited,
+                    ));
+                });
+            }
+        },
+    );
 }
+
+/// 表示の切り替え（宣言順の添字で引く。有効なら見せる）。
+const SHOWN_BY_ENABLEMENT: [Visibility; 2] = [Visibility::Inherited, Visibility::Hidden];
 
 /// 模様の位置を毎コマ動かす。グレインはフィルムの粒なので、一時停止中も動かす（実時間）。
 pub(super) fn update_grain(
@@ -128,26 +131,29 @@ pub(super) fn update_grain(
     mut planes: Query<&mut Visibility, With<GrainPlane>>,
 ) {
     let enabled: Enablement = settings.profile(backend_of(backend.as_deref())).film_grain;
-    let shown: Visibility = match enabled {
-        Enablement::Enabled => Visibility::Inherited,
-        Enablement::Disabled => Visibility::Hidden,
-    };
+    let shown: Visibility = SHOWN_BY_ENABLEMENT[enabled as usize];
     for mut visibility in &mut planes {
         visibility.set_if_neq(shown);
     }
-    if enabled == Enablement::Disabled {
-        return;
-    }
-    let (Some(time), Some(material), Some(materials)) = (time, material, materials.as_deref_mut())
-    else {
-        return;
-    };
-    if let Some(mut asset) = materials.get_mut(&material.0) {
-        let elapsed: Seconds = Seconds::saturating(Finite::or_zero(time.elapsed_secs()));
-        let offset: Vec2 = grain_offset(grain_frame(elapsed));
-        asset.uv_transform =
-            bevy::math::Affine2::from_scale_angle_translation(Vec2::new(8.0, 4.5), 0.0, offset);
-    }
+    // 無効な品質では模様を動かさない。
+    when_enabled(enabled, ())
+        .and_then(|()| time.zip(material).zip(materials.as_deref_mut()))
+        .into_iter()
+        .for_each(|((time, material), materials)| {
+            materials
+                .get_mut(&material.0)
+                .into_iter()
+                .for_each(|mut asset| {
+                    let elapsed: Seconds =
+                        Seconds::saturating(Finite::or_zero(time.elapsed_secs()));
+                    let offset: Vec2 = grain_offset(grain_frame(elapsed));
+                    asset.uv_transform = bevy::math::Affine2::from_scale_angle_translation(
+                        Vec2::new(8.0, 4.5),
+                        0.0,
+                        offset,
+                    );
+                });
+        });
 }
 
 #[cfg(test)]

@@ -7,22 +7,28 @@
 use bevy::prelude::*;
 use serde_json::Value;
 
-use super::commands::{CommandQueue, CommandRejectReason, HudItem};
+use super::commands::{CommandQueue, Rejection};
 use super::crew::{self, CrewReport, ReportKind};
-use super::deliver::{NotificationSink, SinkFault, deliver_with};
+use super::deliver::{DeliveryTally, NotificationSink, SinkFault, deliver_with};
 use super::dispatch::{DispatchContext, ForwardTally, dispatch};
-use super::events::{EncodeFault, Notification};
+use super::events::{CrewNotice, EncodeFault, Notification, ReadyNotice};
 use super::publisher::{PublishView, Publisher, own_ship_state};
-use crate::acoustics::DetectionEvent;
-use crate::mission::{
-    CoreParts, DevLog, DevLogCode, FailureCause, Mission, MissionElapsed, MissionState,
-    PauseTrigger,
+use crate::acoustics::{
+    DetectionFact, SourceDetected, SourceEnteredBaffle, SourceLost, SourceMasked,
 };
-use crate::scenario::{self, Figure};
+use crate::mission::{
+    CoreParts, DevLog, DevLogCode, Mission, MissionElapsed, MissionOutcome, MissionOwned,
+    MissionPhase, PauseTrigger,
+};
+use crate::scenario::{self};
 use crate::situation::{EnemyShip, FrameFacts, SituationLevel};
-use crate::sonar::{DetectionOrigin, SonarEvent, TargetEstimate, TargetKind, TrackedTarget};
-use crate::submarine::control::{ContactSpeed, NavigationMode, TargetValue};
-use crate::submarine::{OwnShip, OwnShipEvent, OwnShipState, SeaSample};
+use crate::sonar::{
+    DetectionOrigin, RearIlluminationJudged, SonarFact, TargetEstimate, TargetKind, TrackedTarget,
+};
+use crate::submarine::control::{ContactSpeed, NavigationMode};
+use crate::submarine::{
+    Contacted, ModeChanged, OwnShip, OwnShipFact, OwnShipState, SeaSample, ThermoclineCrossed,
+};
 use crate::terrain::Seabed;
 use crate::units::{
     AreaId, Bearing, Count, DecoyStock, Depth, Designation, EstimateConfidence, EstimatedPosition,
@@ -30,8 +36,8 @@ use crate::units::{
     ProtocolVersion, ReportText, Seconds, TargetId, TorpedoId, TorpedoStock, VesselId, WireJson,
     WireName,
 };
-use crate::uqc::{MusicAvailability, UqcEvent};
-use crate::weapons::{HitEntity, LaunchPose, TorpedoSide, WeaponsEvent};
+use crate::uqc::{BroadcastEnded, MusicAvailability, ReachedEnemy, UqcFact};
+use crate::weapons::{DecoyDeployed, HitContact, HitOwnShip, LaunchPose, TorpedoSide, WeaponsFact};
 
 /// 水深が十分に深い（海底に当たらない）値。
 fn far_seabed() -> Depth {
@@ -55,16 +61,107 @@ fn first_torpedo() -> TorpedoId {
     TorpedoId::new(1).unwrap_or_else(|| unreachable!("1 は 1 以上"))
 }
 
+/// 結果ごとに、そのフレームに差し込む出来事。添字は `MissionOutcome` の宣言順（成功は何もしない）。
+const FACTS_BY_OUTCOME: [fn(&mut Harness); 4] = [
+    push_no_fact,
+    push_enemy_torpedo_hit,
+    push_enemy_collision,
+    push_seabed_collision,
+];
+
+fn push_no_fact(_: &mut Harness) {}
+
+fn push_enemy_torpedo_hit(h: &mut Harness) {
+    h.facts.weapons.push(Box::new(HitOwnShip {
+        side: TorpedoSide::Enemy,
+        torpedo: first_torpedo(),
+    }));
+}
+
+fn push_enemy_collision(h: &mut Harness) {
+    let other: Entity = h.world.spawn(EnemyShip).id();
+    h.facts.own_ship.push(Box::new(Contacted {
+        other,
+        speed: ContactSpeed::saturating(Finite::from_const(1.0)),
+    }));
+}
+
+fn push_seabed_collision(h: &mut Harness) {
+    let other: Entity = h.world.spawn(Seabed).id();
+    h.facts.own_ship.push(Box::new(Contacted {
+        other,
+        speed: ContactSpeed::saturating(Finite::from_const(1.0)),
+    }));
+}
+
+/// 一時停止の契機の名前（宣言順: `Requested`、`TabHidden` の添字で引く）。
+const PAUSE_NAMES: [WireName; 2] = [
+    WireName::new_static("requested"),
+    WireName::new_static("tab_hidden"),
+];
+
 fn pause_name(trigger: PauseTrigger) -> WireName {
-    match trigger {
-        PauseTrigger::Requested => WireName::new_static("requested"),
-        PauseTrigger::TabHidden => WireName::new_static("tab_hidden"),
+    PAUSE_NAMES[trigger as usize].clone()
+}
+
+/// 注入する失敗の印（宣言順: `Armed`、`Off`）。`Armed` のときだけ `Some`。
+const ARMED_MARK: [Option<()>; 2] = [Some(()), None];
+
+/// 試験で、次の 1 回だけ失敗させる形の印を引く。
+impl InjectedFault {
+    fn armed_mark(&self) -> Option<()> {
+        ARMED_MARK[*self as usize]
     }
 }
+
+/// 試験の状態の名前ごとの、その状態の試験を作る関数。名前に無いものは待機にする。
+const STATE_HARNESS: [(WireName, fn() -> Harness); 3] = [
+    (WireName::new_static("Running"), Harness::running),
+    (WireName::new_static("Paused"), Harness::paused_with_sink),
+    (WireName::new_static("Ended"), Harness::ended_with_sink),
+];
+
+/// 戦況の区分ごとに、その区分にするための出来事（宣言順: `Calm`、`Detected`、`Engaged` の添字で引く）。
+const LEVEL_EFFECTS: [fn(&mut Harness, Entity, Entity); 3] = [
+    |h, enemy, own| {
+        h.facts.detections.push(Box::new(SourceLost {
+            listener: enemy,
+            source: own,
+        }));
+        h.parts.weapons.cleanup();
+        h.parts.weapons.prepare();
+    },
+    |h, enemy, own| {
+        h.facts.detections.push(Box::new(SourceDetected {
+            listener: enemy,
+            source: own,
+            bearing: Bearing::wrap(Finite::from_const(0.0)),
+        }));
+    },
+    |h, _, _| {
+        let events: Vec<Box<dyn WeaponsFact>> =
+            h.parts.weapons.fire_enemy_torpedo(LaunchPose::default());
+        h.facts.weapons.extend(events);
+    },
+];
+
+/// JSON の値が null のときだけ `Some` を返す判定の表。`find_map` で引く値と結果の組の対応。
+const DESIGNATION_BY_JSON: [(Value, Designation); 2] = [
+    (Value::Bool(true), Designation::Designated),
+    (Value::Bool(false), Designation::NotDesignated),
+];
 
 /// 件数の和。
 fn sum(left: Count, right: Count) -> Count {
     Count::of_len(left.get() + right.get())
+}
+
+/// 通知を 1 件も渡していない集計。
+fn no_delivery() -> DeliveryTally {
+    DeliveryTally {
+        delivered: Count::of_len(0),
+        dropped: Count::of_len(0),
+    }
 }
 
 /// 試験で時間を進めない間隔（0 秒）。
@@ -86,10 +183,10 @@ struct RecordingSink {
 
 impl NotificationSink for RecordingSink {
     fn deliver(&mut self, json: &WireJson) -> Result<(), SinkFault> {
-        if self.throw_once == InjectedFault::Armed {
+        self.throw_once.armed_mark().map_or(Ok(()), |()| {
             self.throw_once = InjectedFault::Off;
-            return Err(SinkFault);
-        }
+            Err(SinkFault)
+        })?;
         let value: Value = serde_json::from_str(json.as_str()).map_err(|_| SinkFault)?;
         self.entries.push((self.frame, value));
         Ok(())
@@ -99,11 +196,11 @@ impl NotificationSink for RecordingSink {
 /// フレームの間に差し込まれた出来事。
 #[derive(Default)]
 struct PendingFacts {
-    detections: Vec<DetectionEvent>,
-    own_ship: Vec<OwnShipEvent>,
-    weapons: Vec<WeaponsEvent>,
-    sonar: Vec<SonarEvent>,
-    uqc: Vec<UqcEvent>,
+    detections: Vec<Box<dyn DetectionFact>>,
+    own_ship: Vec<Box<dyn OwnShipFact>>,
+    weapons: Vec<Box<dyn WeaponsFact>>,
+    sonar: Vec<Box<dyn SonarFact>>,
+    uqc: Vec<Box<dyn UqcFact>>,
 }
 
 impl PendingFacts {
@@ -152,11 +249,10 @@ impl ReadyAreaView {
     }
 
     pub fn goal_has_fields(&self, names: &[WireName]) -> Presence {
-        if names.iter().all(|name| !self.goal[name.as_str()].is_null()) {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
+        names
+            .iter()
+            .find_map(|name| self.goal[name.as_str()].as_null())
+            .map_or(Presence::Present, |()| Presence::Absent)
     }
 }
 
@@ -204,9 +300,10 @@ pub struct Harness {
     failing_encode: InjectedFault,
     frame_count: Count,
     sortie_mark: Count,
-    rejections: Vec<CommandRejectReason>,
+    rejections: Vec<Rejection>,
     reports: Vec<CrewReport>,
     tally: ForwardTally,
+    delivery: DeliveryTally,
     last_raw: WireJson,
     enemy: Option<Entity>,
     /// 試験体ごとの受け口。スレッドローカルのキューを共有すると、同じスレッドの試験体どうしで下令を奪い合う。
@@ -244,6 +341,7 @@ impl Harness {
             rejections: Vec::new(),
             reports: Vec::new(),
             tally: ForwardTally::default(),
+            delivery: no_delivery(),
             last_raw: WireJson::new(String::new()),
             enemy: None,
             inbox: CommandQueue::default(),
@@ -260,7 +358,7 @@ impl Harness {
         )));
         self.process_commands();
         let view: PublishView<'_> = PublishView {
-            state: self.mission.state(),
+            state: self.mission.kind(),
             own_ship: own_ship_state(&self.world),
             tracked: &self.tracked,
             designated: self.parts.weapons.designated_target(),
@@ -276,6 +374,7 @@ impl Harness {
         self.rejections.clear();
         self.reports.clear();
         self.tally = ForwardTally::default();
+        self.delivery = no_delivery();
     }
 
     pub fn standby() -> Harness {
@@ -320,12 +419,16 @@ impl Harness {
 
     /// 試験が持つ状態の列挙（`Standby`・`Running`・`Paused`・`Ended`）を、名前で受ける。
     pub fn in_state<S: std::fmt::Debug>(state: S) -> Harness {
-        match format!("{state:?}").as_str() {
-            "Running" => Harness::running(),
-            "Paused" => Harness::paused_with_sink(),
-            "Ended" => Harness::ended_with_sink(),
-            _ => Harness::standby(),
-        }
+        let build: Option<fn() -> Harness> =
+            WireName::parse(&format!("{state:?}"))
+                .ok()
+                .and_then(|label| {
+                    STATE_HARNESS
+                        .iter()
+                        .find(|entry| entry.0 == label)
+                        .map(|entry| entry.1)
+                });
+        build.map_or_else(Harness::standby, |make| make())
     }
 
     /// 最初の受け口の呼び出しを 1 回だけ失敗させる。
@@ -347,7 +450,8 @@ impl Harness {
     // ---- NTF-01 の静的な読み出し ---------------------------------------------------------------
 
     fn ready_value() -> Value {
-        Notification::ready_from_scenario().to_value()
+        let notice: Box<dyn Notification> = Box::new(ReadyNotice::from_scenario());
+        notice.to_value()
     }
 
     pub fn ready_areas() -> Vec<ReadyAreaView> {
@@ -474,33 +578,39 @@ impl Harness {
 
     /// 溜めた通知を受け口へ渡す。
     fn deliver_pending(&mut self) {
-        let batch: Vec<Notification> = self.publisher.take();
-        if batch.is_empty() {
+        let batch: Vec<Box<dyn Notification>> = self.publisher.take();
+        if Count::of_len(batch.len()) == Count::ZERO {
             return;
         }
-        for notification in &batch {
-            if let Notification::Crew { report, .. } = notification {
-                self.reports.push(report.clone());
-            }
-        }
+        self.reports.extend(
+            batch
+                .iter()
+                .filter_map(|notification| notification.downcast_ref::<CrewNotice>())
+                .map(|crew| crew.report.clone()),
+        );
         self.frame_count = self.frame_count.increment();
         self.sink.frame = self.frame_count;
         let failing: &mut InjectedFault = &mut self.failing_encode;
-        let mut encode = |notification: &Notification| -> Result<WireJson, EncodeFault> {
-            if *failing == InjectedFault::Armed {
-                *failing = InjectedFault::Off;
-                Err(EncodeFault)
-            } else {
-                notification.to_json()
-            }
+        let mut encode = |notification: &dyn Notification| -> Result<WireJson, EncodeFault> {
+            failing.armed_mark().map_or_else(
+                || notification.to_json(),
+                |()| {
+                    *failing = InjectedFault::Off;
+                    Err(EncodeFault)
+                },
+            )
         };
-        let _ = deliver_with(&batch, &mut encode, &mut self.sink);
+        let outcome: DeliveryTally = deliver_with(&batch, &mut encode, &mut self.sink);
+        self.delivery = DeliveryTally {
+            delivered: sum(self.delivery.delivered, outcome.delivered),
+            dropped: sum(self.delivery.dropped, outcome.dropped),
+        };
     }
 
     /// 起動後の最初の NTF-01、実時間の間隔の通知を出して、受け口へ渡す。
     fn publish(&mut self, real: Seconds) {
         let view: PublishView<'_> = PublishView {
-            state: self.mission.state(),
+            state: self.mission.kind(),
             own_ship: own_ship_state(&self.world),
             tracked: &self.tracked,
             designated: self.parts.weapons.designated_target(),
@@ -558,22 +668,23 @@ impl Harness {
     }
 
     fn enemy(&mut self) -> Entity {
-        if let Some(entity) = self
+        let alive: Option<Entity> = self
             .enemy
-            .filter(|entity| self.world.get_entity(*entity).is_ok())
-        {
-            return entity;
-        }
-        let entity: Entity = self.world.spawn(EnemyShip).id();
-        self.enemy = Some(entity);
-        entity
+            .and_then(|e| self.world.get_entity(e).map(|_| e).ok());
+        alive.unwrap_or_else(|| {
+            let entity: Entity = self.world.spawn(EnemyShip).id();
+            self.enemy = Some(entity);
+            entity
+        })
     }
 
     pub fn set_own_position(&mut self, position: HorizontalPosition) {
-        let Some(own) = self.own_entity() else { return };
-        if let Some(mut state) = self.world.get_mut::<OwnShipState>(own) {
-            state.position = position;
-        }
+        self.own_entity().into_iter().for_each(|own| {
+            self.world
+                .get_mut::<OwnShipState>(own)
+                .into_iter()
+                .for_each(|mut state| state.position = position);
+        });
     }
 
     /// 探知していない敵艦を置く。C-14 はこの位置を読まない。
@@ -586,20 +697,18 @@ impl Harness {
 
     /// 探知中の目標を、無ければ置いてから返す。
     fn tracked_mut(&mut self, id: TargetId) -> &mut TrackedTarget {
-        let index = match self.tracked.iter().position(|tracked| tracked.id == id) {
-            Some(index) => index,
-            None => {
-                self.tracked.push(TrackedTarget {
-                    id,
-                    bearing: Bearing::wrap(Finite::from_const(0.0)),
-                    kind: TargetKind::Unidentified,
-                    origin: DetectionOrigin::Passive,
-                    estimate: TargetEstimate::default(),
-                    confidence: EstimateConfidence::from_const(0.0),
-                });
-                self.tracked.len() - 1
-            }
-        };
+        let found = self.tracked.iter().position(|tracked| tracked.id == id);
+        let index = found.unwrap_or_else(|| {
+            self.tracked.push(TrackedTarget {
+                id,
+                bearing: Bearing::wrap(Finite::from_const(0.0)),
+                kind: TargetKind::Unidentified,
+                origin: DetectionOrigin::Passive,
+                estimate: TargetEstimate::default(),
+                confidence: EstimateConfidence::from_const(0.0),
+            });
+            self.tracked.len() - 1
+        });
         &mut self.tracked[index]
     }
 
@@ -656,26 +765,16 @@ impl Harness {
 
     /// 突破線の北・包囲網の外へ自艦を置いて、達成させる。
     fn cross_goal(&mut self) {
-        let Some(area) = self.mission.state().map(|state| state.area().clone()) else {
-            return;
-        };
-        let Some(definition) = scenario::lookup(&area) else {
-            return;
-        };
-        let start: HorizontalPosition = definition.own_start().position();
-        let position: HorizontalPosition = match definition.achievement_figure() {
-            Figure::BreakthroughLine { from, to } => HorizontalPosition::new(
-                start.east(),
-                Finite::or_zero(from.north().get().max(to.north().get()) + 100.0),
-            ),
-            Figure::EncirclementArea(circle) | Figure::SurfacingPosition(circle) => {
-                HorizontalPosition::new(
-                    Finite::or_zero(circle.center().east().get() + circle.radius().get() + 100.0),
-                    circle.center().north(),
-                )
-            }
-        };
-        self.set_own_position(position);
+        let definition = self
+            .mission
+            .area()
+            .cloned()
+            .and_then(|area| scenario::lookup(&area));
+        definition.into_iter().for_each(|definition| {
+            let start: HorizontalPosition = definition.own_start().position();
+            let position: HorizontalPosition = definition.achievement_figure().chase_point(start);
+            self.set_own_position(position);
+        });
     }
 
     pub fn end_mission_this_frame_success(&mut self) {
@@ -686,142 +785,117 @@ impl Harness {
         self.end_mission_this_frame_success();
     }
 
-    pub fn end_mission_this_frame_with_failure_cause(&mut self, cause: FailureCause) {
-        self.finish_with(|h| match cause {
-            FailureCause::EnemyCollision => {
-                let other: Entity = h.world.spawn(EnemyShip).id();
-                h.facts.own_ship.push(OwnShipEvent::Contacted {
-                    other,
-                    speed: ContactSpeed::saturating(Finite::from_const(1.0)),
-                });
-            }
-            FailureCause::SeabedCollision => {
-                let other: Entity = h.world.spawn(Seabed).id();
-                h.facts.own_ship.push(OwnShipEvent::Contacted {
-                    other,
-                    speed: ContactSpeed::saturating(Finite::from_const(1.0)),
-                });
-            }
-            FailureCause::EnemyTorpedo => h.facts.weapons.push(WeaponsEvent::Hit {
-                hit: HitEntity::OwnShip,
-                side: TorpedoSide::Enemy,
-                torpedo: first_torpedo(),
-            }),
-        });
+    /// 結果の原因ごとに、そのフレームに起こす出来事（宣言順: 成功（何もしない）・3 原因）。
+    pub fn end_mission_this_frame_with_failure_cause(&mut self, cause: MissionOutcome) {
+        self.finish_with(|h| FACTS_BY_OUTCOME[cause as usize](h));
     }
 
     /// 7 種の戦術を、並びを崩して 1 フレームに差し込む。
     pub fn use_all_tactics_in_random_order_for_test(&mut self) {
-        let Some(own) = self.own_entity() else { return };
-        let enemy: Entity = self.enemy();
-        self.finish_with(|h| {
-            h.facts.uqc.push(UqcEvent::ReachedEnemy {
-                target: first_vessel(),
-            });
-            h.facts.detections.push(DetectionEvent::SourceMasked {
-                listener: enemy,
-                source: own,
-            });
-            h.facts.weapons.push(WeaponsEvent::DecoyDeployed);
-            h.facts.own_ship.push(OwnShipEvent::ThermoclineCrossed {
-                direction: crate::submarine::control::CrossingDirection::UpToDown,
-            });
-            h.facts.sonar.push(SonarEvent::RearIlluminationJudged {
-                target: first_target(),
-            });
-            h.facts
-                .detections
-                .push(DetectionEvent::SourceEnteredBaffle {
+        self.own_entity().into_iter().for_each(|own| {
+            let enemy: Entity = self.enemy();
+            self.finish_with(|h| {
+                h.facts.uqc.push(Box::new(ReachedEnemy {
+                    target: first_vessel(),
+                }));
+                h.facts.detections.push(Box::new(SourceMasked {
                     listener: enemy,
                     source: own,
-                });
-            h.facts
-                .own_ship
-                .push(OwnShipEvent::ModeChanged(NavigationMode::Silent));
+                }));
+                h.facts.weapons.push(Box::new(DecoyDeployed));
+                h.facts.own_ship.push(Box::new(ThermoclineCrossed {
+                    direction: crate::submarine::control::CrossingDirection::UpToDown,
+                }));
+                h.facts.sonar.push(Box::new(RearIlluminationJudged {
+                    target: first_target(),
+                }));
+                h.facts.detections.push(Box::new(SourceEnteredBaffle {
+                    listener: enemy,
+                    source: own,
+                }));
+                h.facts.own_ship.push(Box::new(ModeChanged {
+                    mode: NavigationMode::Silent,
+                }));
+            });
         });
     }
 
     /// 戦況の区分（calm・detected・engaged）を、その区分にする。
     pub fn set_level_for_test(&mut self, level: SituationLevel) {
-        let Some(own) = self.own_entity() else { return };
-        let enemy: Entity = self.enemy();
-        self.finish_with(|h| match level {
-            SituationLevel::Detected => h.facts.detections.push(DetectionEvent::SourceDetected {
-                listener: enemy,
-                source: own,
-                bearing: Bearing::wrap(Finite::from_const(0.0)),
-            }),
-            SituationLevel::Engaged => {
-                let event: WeaponsEvent = h.parts.weapons.fire_enemy_torpedo(LaunchPose::default());
-                h.facts.weapons.push(event);
-            }
-            SituationLevel::Calm => {
-                h.facts.detections.push(DetectionEvent::SourceLost {
-                    listener: enemy,
-                    source: own,
-                });
-                h.parts.weapons.cleanup();
-                h.parts.weapons.prepare();
-            }
+        self.own_entity().into_iter().for_each(|own| {
+            let enemy: Entity = self.enemy();
+            self.finish_with(|h| LEVEL_EFFECTS[level as usize](h, enemy, own));
         });
     }
 
     pub fn enemy_launches_torpedo(&mut self) {
         self.finish_with(|h| {
-            let event: WeaponsEvent = h.parts.weapons.fire_enemy_torpedo(LaunchPose::default());
-            h.facts.weapons.push(event);
+            let events: Vec<Box<dyn WeaponsFact>> =
+                h.parts.weapons.fire_enemy_torpedo(LaunchPose::default());
+            h.facts.weapons.extend(events);
         });
     }
 
     pub fn own_torpedo_hits_enemy(&mut self) {
         self.finish_with(|h| {
-            h.facts.weapons.push(WeaponsEvent::Hit {
-                hit: HitEntity::Contact(first_target()),
+            h.facts.weapons.push(Box::new(HitContact {
                 side: TorpedoSide::OwnShip,
                 torpedo: first_torpedo(),
-            });
+                target: first_target(),
+            }));
         });
     }
 
     pub fn enemy_torpedo_hits_own_ship(&mut self) {
-        self.end_mission_this_frame_with_failure_cause(FailureCause::EnemyTorpedo);
+        self.end_mission_this_frame_with_failure_cause(MissionOutcome::EnemyTorpedo);
     }
 
     pub fn broadcast_received_by_enemy(&mut self) {
         self.finish_with(|h| {
-            h.facts.uqc.push(UqcEvent::ReachedEnemy {
+            h.facts.uqc.push(Box::new(ReachedEnemy {
                 target: first_vessel(),
-            });
+            }));
         });
     }
 
     pub fn broadcast_ends(&mut self) {
-        self.finish_with(|h| h.facts.uqc.push(UqcEvent::BroadcastEnded));
+        self.finish_with(|h| h.facts.uqc.push(Box::new(BroadcastEnded)));
     }
 
     // ---- 読み取り --------------------------------------------------------------------------
 
-    pub fn mission_state(&self) -> Option<MissionState> {
-        self.mission.state().cloned()
+    /// 任務の状態。待機のときは「なし」。
+    pub fn mission_state(&self) -> Option<&dyn MissionPhase> {
+        self.mission
+            .kind()
+            .is_standby()
+            .map_or(Some(self.mission.phase()), |()| None)
     }
 
     pub fn elapsed_secs(&self) -> MissionElapsed {
         self.mission.elapsed()
     }
 
-    /// 下令の項目の目標値。命令された速力は静粛航行の上限で丸める前の値。
-    pub fn target_of(&mut self, item: HudItem) -> Option<TargetValue> {
+    /// 針路の目標値。
+    pub fn target_heading(&mut self) -> Option<crate::units::Heading> {
         self.drain();
-        let state = own_ship_state(&self.world)?;
-        Some(match item {
-            HudItem::Heading => TargetValue::Heading(state.target_heading()),
-            HudItem::Depth => TargetValue::Depth(state.target_depth()),
-            HudItem::Speed => TargetValue::Speed(state.ordered_speed()),
-        })
+        own_ship_state(&self.world).map(|state| state.target_heading())
+    }
+
+    /// 深度の目標値。
+    pub fn target_depth(&mut self) -> Option<crate::units::Depth> {
+        self.drain();
+        own_ship_state(&self.world).map(|state| state.target_depth())
+    }
+
+    /// 速力の目標値。命令された速力は静粛航行の上限で丸める前の値。
+    pub fn target_speed(&mut self) -> Option<crate::submarine::control::SpeedOrder> {
+        self.drain();
+        own_ship_state(&self.world).map(|state| state.ordered_speed())
     }
 
     /// 受け付けられなかった下令の理由。読む前に、積まれた下令を処理する。
-    pub fn rejections(&mut self) -> Vec<CommandRejectReason> {
+    pub fn rejections(&mut self) -> Vec<Rejection> {
         self.drain();
         self.rejections.clone()
     }
@@ -847,9 +921,10 @@ impl Harness {
 
     pub fn dev_log_codes(&self) -> Vec<DevLogCode> {
         let mut codes: Vec<DevLogCode> = self.inbox.dev_log().to_vec();
-        if let Some(log) = self.world.get_resource::<DevLog>() {
-            codes.extend(log.entries().iter().cloned());
-        }
+        self.world
+            .get_resource::<DevLog>()
+            .into_iter()
+            .for_each(|log| codes.extend(log.entries().iter().cloned()));
         codes
     }
 
@@ -866,6 +941,27 @@ impl Harness {
     pub fn silent_forwarded(&mut self) -> Count {
         self.drain();
         self.tally.silent
+    }
+
+    pub fn own_ship_forwarded(&mut self) -> Count {
+        self.drain();
+        self.tally.own_ship
+    }
+
+    pub fn weapons_forwarded(&mut self) -> Count {
+        self.drain();
+        self.tally.weapons
+    }
+
+    pub fn uqc_forwarded(&mut self) -> Count {
+        self.drain();
+        self.tally.uqc
+    }
+
+    /// 通知を渡せた件数と、捨てた件数（`deliver_with` の結果を積み上げたもの）。
+    pub fn delivery_tally(&mut self) -> DeliveryTally {
+        self.drain();
+        self.delivery
     }
 
     // ---- 受け口の記録 ----------------------------------------------------------------------
@@ -890,6 +986,16 @@ impl Harness {
         Count::of_len(self.sink.entries.len())
     }
 
+    /// 任務に属する印（`MissionOwned`）の付いた実体の数。読むのは呼び出し時点の World。
+    pub fn owned_entity_count(&self) -> Count {
+        Count::of_len(
+            self.world
+                .iter_entities()
+                .filter(|e| e.contains::<MissionOwned>())
+                .count(),
+        )
+    }
+
     pub fn sink_count(&self, type_name: &WireName) -> Count {
         Count::of_len(
             self.sink
@@ -901,14 +1007,17 @@ impl Harness {
     }
 
     fn last_frame_entries(&self) -> Vec<&(Count, Value)> {
-        let Some(last) = self.sink.entries.last().map(|entry| entry.0) else {
-            return Vec::new();
-        };
         self.sink
             .entries
-            .iter()
-            .filter(|entry| entry.0 == last)
-            .collect()
+            .last()
+            .map(|entry| entry.0)
+            .map_or_else(Vec::new, |last| {
+                self.sink
+                    .entries
+                    .iter()
+                    .filter(|entry| entry.0 == last)
+                    .collect()
+            })
     }
 
     pub fn sink_types_last_frame(&self) -> Vec<WireName> {
@@ -919,9 +1028,14 @@ impl Harness {
     }
 
     pub fn sink_crew_kinds_last_frame(&self) -> Vec<WireName> {
+        let crew: WireName = WireName::new_static("crew");
         self.last_frame_entries()
             .into_iter()
-            .filter(|entry| entry.1["type"] == "crew")
+            .filter_map(|entry| {
+                Harness::type_of(entry)
+                    .filter(|name| *name == crew)
+                    .map(|_| entry)
+            })
             .filter_map(|entry| {
                 entry.1["kind"]
                     .as_str()
@@ -948,14 +1062,13 @@ impl Harness {
                     .iter()
                     .map(|contact| {
                         let estimate: &Value = &contact["estimate"];
-                        let estimate_absent: Presence = if estimate["position"].is_null()
-                            && estimate["course"].is_null()
-                            && estimate["speed"].is_null()
-                        {
-                            Presence::Absent
-                        } else {
-                            Presence::Present
-                        };
+                        let estimate_present: Option<&Value> = [
+                            &estimate["position"],
+                            &estimate["course"],
+                            &estimate["speed"],
+                        ]
+                        .into_iter()
+                        .find_map(|field| field.as_null().map_or(Some(field), |()| None));
                         SinkContact {
                             id: contact["id"]
                                 .as_u64()
@@ -965,17 +1078,12 @@ impl Harness {
                             classification: contact["classification"]
                                 .as_str()
                                 .and_then(|raw| WireName::parse(raw).ok()),
-                            estimate: if estimate_absent == Presence::Absent {
-                                None
-                            } else {
-                                Some(estimate.clone())
-                            },
+                            estimate: estimate_present.map(|_| estimate.clone()),
                             estimate_position: position_of(&estimate["position"]),
-                            designated: if contact["designated"].as_bool().unwrap_or(false) {
-                                Designation::Designated
-                            } else {
-                                Designation::NotDesignated
-                            },
+                            designated: DESIGNATION_BY_JSON
+                                .iter()
+                                .find(|entry| entry.0 == contact["designated"])
+                                .map_or(Designation::NotDesignated, |entry| entry.1),
                         }
                     })
                     .collect()

@@ -3,10 +3,12 @@
 //! ここの値は有限・非負などの約束を満たす静的な定義値だけ。変換の失敗は定義の書き間違いなので、
 //! 下のマクロは `from_const` か `expect` で止め、単体テスト（tests/ocean_scenario.rs の値の確認）で見つける。
 
+use std::sync::Arc;
+
 use super::{
-    AreaDefinition, AreaName, AreaParts, Circle, Current, Entity, EntityKind, Figure, Ice,
-    LayerStrength, ObjectiveText, OwnStart, Route, RouteMode, TerrainSeed, TerrainShape,
-    TerrainSpec, Thermocline,
+    AreaDefinition, AreaName, AreaParts, BreakthroughLine, Circle, Current, EncirclementArea,
+    Entity, EntityKind, Ice, LayerStrength, ObjectiveText, OwnStart, Route, RouteMode,
+    SurfacingPosition, TerrainSeed, TerrainShape, TerrainSpec, Thermocline,
 };
 use crate::units::{
     AreaId, Depth, Distance, Finite, Heading, HorizontalPosition, PlacementName, Speed,
@@ -147,10 +149,10 @@ fn tokyo_sagami() -> AreaDefinition {
         polynyas: Vec::new(),
         own_start: start_shared(pos!(0.0, -1800.0), depth!(100.0)),
         entities,
-        figure: Figure::BreakthroughLine {
-            from: pos!(-2000.0, 1800.0),
-            to: pos!(2000.0, 1800.0),
-        },
+        figure: Arc::new(BreakthroughLine::new(
+            pos!(-2000.0, 1800.0),
+            pos!(2000.0, 1800.0),
+        )),
     })
 }
 
@@ -233,7 +235,10 @@ fn okinawa() -> AreaDefinition {
         polynyas: Vec::new(),
         own_start: start_shared(pos!(0.0, -200.0), depth!(150.0)),
         entities,
-        figure: Figure::EncirclementArea(Circle::new(pos!(0.0, 0.0), dist!(1500.0))),
+        figure: Arc::new(EncirclementArea::new(Circle::new(
+            pos!(0.0, 0.0),
+            dist!(1500.0),
+        ))),
     })
 }
 
@@ -282,6 +287,9 @@ fn arctic_bering() -> AreaDefinition {
         ],
         own_start: start_shared(pos!(0.0, -1700.0), depth!(80.0)),
         entities,
-        figure: Figure::SurfacingPosition(Circle::new(pos!(0.0, 1500.0), dist!(60.0))),
+        figure: Arc::new(SurfacingPosition::new(Circle::new(
+            pos!(0.0, 1500.0),
+            dist!(60.0),
+        ))),
     })
 }

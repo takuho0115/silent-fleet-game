@@ -1,6 +1,6 @@
 //! C-06 の試験用ハーネス（feature `test-support`）。`tests/core_vessels.rs` が要求する名前。
 
-use super::{Stance, Vessel, Vessels};
+use super::{ChaseTrack, Vessel, Vessels};
 // `Vessel` は snapshot のフィールドの型として使う。
 use crate::units::{Acceptance, Count, Depth, HorizontalPosition, MissionElapsed, VesselId};
 
@@ -21,15 +21,15 @@ impl Vessels {
     }
 
     pub fn force_chase_for_test(&mut self, id: VesselId) {
-        if let Some(v) = self.find_mut(id) {
+        self.find_mut(id).into_iter().for_each(|v| {
             let position = v.position;
-            if let Some(enemy) = v.enemy.as_mut() {
-                enemy.stance = Stance::Chase {
+            v.enemy.as_mut().into_iter().for_each(|enemy| {
+                enemy.track = Some(ChaseTrack {
                     position,
                     lost_since: None,
-                };
-            }
-        }
+                });
+            });
+        });
     }
 
     pub fn set_seabed_for_test(&mut self, id: VesselId, seabed: Depth) {
@@ -37,23 +37,23 @@ impl Vessels {
     }
 
     pub fn set_depth_for_test(&mut self, id: VesselId, depth: Depth) {
-        if let Some(v) = self.find_mut(id) {
-            v.depth = depth;
-        }
+        self.find_mut(id).into_iter().for_each(|v| v.depth = depth);
     }
 
     /// 任務の時計で測った、前回の発射の時刻。`None` は一度も撃っていない。
     pub fn set_last_fire_for_test(&mut self, id: VesselId, at: Option<MissionElapsed>) {
-        if let Some(enemy) = self.find_mut(id).and_then(|v| v.enemy.as_mut()) {
-            enemy.last_fire = at;
-        }
+        self.find_mut(id)
+            .and_then(|v| v.enemy.as_mut())
+            .into_iter()
+            .for_each(|enemy| enemy.last_fire = at);
     }
 
     pub fn record_fired_for_test(&mut self, id: VesselId) {
         let clock = self.clock;
-        if let Some(enemy) = self.find_mut(id).and_then(|v| v.enemy.as_mut()) {
-            enemy.last_fire = Some(clock);
-        }
+        self.find_mut(id)
+            .and_then(|v| v.enemy.as_mut())
+            .into_iter()
+            .for_each(|enemy| enemy.last_fire = Some(clock));
     }
 
     pub fn report_fire_refused_for_test(&mut self, id: VesselId) {

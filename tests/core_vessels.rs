@@ -19,8 +19,8 @@ use silent_fleet::units::{
     Acceptance, Depth, Finite, HorizontalPosition, Presence, Seconds, VesselId,
 };
 use silent_fleet::vessels::{
-    EnemyBehavior, Fighting, ListenerKind, VesselDefinition, VesselEvent, VesselKind, VesselMark,
-    VesselSource, Vessels,
+    EnemyBehavior, Fighting, ListenerKind, VesselChange, VesselDefinition, VesselEvent, VesselKind,
+    VesselMark, VesselSource, Vessels,
 };
 
 // ---------------------------------------------------------------------
@@ -117,10 +117,7 @@ fn fresh_vessels(defs: Vec<VesselDefStub>) -> Vessels {
 fn prepare_creates_one_entity_per_definition_with_marks() {
     let v = fresh_vessels(vec![enemy_def(1, "水上艦"), tanker_def(2)]);
     assert_eq!(v.count().get(), 2);
-    assert_eq!(
-        v.mark_of(vid(1)),
-        Some(VesselMark::Enemy(VesselKind::SurfaceShip))
-    );
+    assert_eq!(v.mark_of(vid(1)), Some(VesselMark::EnemySurfaceShip));
     assert_eq!(v.mark_of(vid(2)), Some(VesselMark::MerchantShip));
 }
 
@@ -130,10 +127,7 @@ fn unknown_kind_skips_only_that_vessel() {
     let v = fresh_vessels(vec![enemy_def(1, "未知の艦"), enemy_def(2, "対潜ヘリ")]);
     assert_eq!(v.count().get(), 1);
     assert_eq!(v.mark_of(vid(1)), None);
-    assert_eq!(
-        v.mark_of(vid(2)),
-        Some(VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter))
-    );
+    assert_eq!(v.mark_of(vid(2)), Some(VesselMark::EnemyHelicopter));
 }
 
 // INV-45: 1 件の配置定義から作られる実体は 1 つ（同じ ID を 2 回作らない）
@@ -321,7 +315,13 @@ fn enemy_without_listener_kind_moves_but_does_not_detect() {
 fn detecting_own_ship_switches_to_chase_with_position() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
     let ev = v.on_detection(vid(1), hpos(500.0, 200.0), VesselMark::OwnShip);
-    assert!(matches!(ev, Some(VesselEvent::ChaseStarted { .. })));
+    assert!(matches!(
+        ev,
+        Some(VesselEvent {
+            change: VesselChange::ChaseStarted,
+            ..
+        })
+    ));
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
     assert_eq!(v.chase_position_of(vid(1)), Some(hpos(500.0, 200.0)));
 }
@@ -365,10 +365,7 @@ fn lost_detection_chases_last_position_then_returns_to_route_at_30s() {
     v.advance(secs(29.9));
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
     let ev = v.advance(secs(0.1));
-    assert!(
-        ev.iter()
-            .any(|e| matches!(e, VesselEvent::ChaseEnded { .. }))
-    );
+    assert!(ev.iter().any(|e| e.change == VesselChange::ChaseEnded));
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Patrol);
 }
 
@@ -378,10 +375,7 @@ fn chase_never_gives_up_without_lost_event() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
     v.on_detection(vid(1), hpos(500.0, 200.0), VesselMark::OwnShip);
     let ev = v.advance(secs(1000.0));
-    assert!(
-        !ev.iter()
-            .any(|e| matches!(e, VesselEvent::ChaseEnded { .. }))
-    );
+    assert!(!ev.iter().any(|e| e.change == VesselChange::ChaseEnded));
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
 }
 
@@ -395,10 +389,7 @@ fn redetection_within_30s_discards_count_and_next_loss_restarts_it() {
     v.on_detection(vid(1), hpos(600.0, 100.0), VesselMark::OwnShip);
     // 再探知後は数えが無いので、失わない限りいつまでも追跡する
     let ev = v.advance(secs(100.0));
-    assert!(
-        !ev.iter()
-            .any(|e| matches!(e, VesselEvent::ChaseEnded { .. }))
-    );
+    assert!(!ev.iter().any(|e| e.change == VesselChange::ChaseEnded));
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Chase);
     assert_eq!(v.chase_position_of(vid(1)), Some(hpos(600.0, 100.0)));
     // 新しい受け取り時刻から 30 秒
@@ -448,10 +439,7 @@ fn morale_loss_discards_the_count() {
     v.on_detection_lost(vid(1), VesselMark::OwnShip);
     v.on_broadcast_reached(vid(1));
     let ev = v.advance(secs(60.0));
-    assert!(
-        !ev.iter()
-            .any(|e| matches!(e, VesselEvent::ChaseEnded { .. }))
-    );
+    assert!(!ev.iter().any(|e| e.change == VesselChange::ChaseEnded));
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Patrol);
 }
 
@@ -539,10 +527,7 @@ fn broadcast_reached_makes_chasing_enemy_lose_morale_and_return_to_route() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
     v.on_detection(vid(1), hpos(500.0, 0.0), VesselMark::OwnShip);
     let ev = v.on_broadcast_reached(vid(1));
-    assert!(
-        ev.iter()
-            .any(|e| matches!(e, VesselEvent::MoraleLost { .. }))
-    );
+    assert!(ev.iter().any(|e| e.change == VesselChange::MoraleLost));
     assert_eq!(v.behavior_of(vid(1)), EnemyBehavior::Patrol);
     assert_eq!(v.morale_of(vid(1)), Fighting::Lost);
 }
@@ -573,7 +558,7 @@ fn reach_for_other_vessel_is_ignored() {
     let ev = v.on_broadcast_reached(vid(2));
     assert!(
         ev.iter()
-            .all(|e| !matches!(e, VesselEvent::MoraleLost { vessel, .. } if *vessel == vid(1)))
+            .all(|e| !(e.change == VesselChange::MoraleLost && e.vessel == vid(1)))
     );
 }
 
@@ -617,7 +602,11 @@ fn behavior_events_carry_target_vessel_and_kind() {
     let mut v = fresh_vessels(vec![enemy_def(1, "水上艦")]);
     let ev = v.on_detection(vid(1), hpos(500.0, 0.0), VesselMark::OwnShip);
     match ev {
-        Some(VesselEvent::ChaseStarted { vessel, kind }) => {
+        Some(VesselEvent {
+            vessel,
+            kind,
+            change: VesselChange::ChaseStarted,
+        }) => {
             assert_eq!(vessel, vid(1));
             assert_eq!(kind, VesselKind::SurfaceShip);
         }
@@ -633,7 +622,7 @@ fn morale_lost_event_emitted_once() {
     assert_eq!(
         first
             .iter()
-            .filter(|e| matches!(e, VesselEvent::MoraleLost { .. }))
+            .filter(|e| e.change == VesselChange::MoraleLost)
             .count(),
         1
     );

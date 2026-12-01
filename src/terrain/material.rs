@@ -6,7 +6,11 @@ use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
 
-use crate::units::{Count, Distance, Enablement, Finite, ScreenPixels, Seconds, UnitFraction};
+use crate::effects::when_enabled;
+use crate::units::{
+    Change, Count, Depth, Distance, Enablement, Finite, Presence, ScreenPixels, Seconds,
+    UnitFraction,
+};
 
 /// 等深線の間隔。
 pub const CONTOUR_INTERVAL_M: Distance = Distance::from_const(50.0);
@@ -19,12 +23,18 @@ const LINE_WIDTH_PX: ScreenPixels = ScreenPixels::from_const(1.2);
 const SEABED_GLOW: UnitFraction = UnitFraction::from_const(0.09);
 const CONTOUR_SHADER_PATH: &str = "embedded://silent_fleet/terrain/contour.wesl"; // primitive-ok: 外部の API の型（Bevy の embedded アセットのパス）
 
+/// 海底の地肌の雑音の重ね数（品質ごと。宣言順の添字で引く。品質が無いときは 4）。
+const GROUND_OCTAVES: [Count; 3] = [
+    Count::from_const(2),
+    Count::from_const(4),
+    Count::from_const(4),
+];
+
 /// 海底の地肌の雑音の重ね数。品質の高では 4、低では 2。
 fn ground_octaves(quality: Option<crate::effects::EffectQuality>) -> Count {
-    match quality {
-        Some(crate::effects::EffectQuality::Low) => Count::of_len(2),
-        _ => Count::of_len(4),
-    }
+    quality.map_or(Count::from_const(4), |quality| {
+        GROUND_OCTAVES[quality as usize]
+    })
 }
 
 pub type ContourMaterial = ExtendedMaterial<StandardMaterial, ContourExtension>;
@@ -84,37 +94,92 @@ fn spawn_seabed_visual(
     meshes: Option<ResMut<Assets<Mesh>>>,
     materials: Option<ResMut<Assets<ContourMaterial>>>,
 ) {
-    let Some(ocean) = ocean else {
-        for entity in &existing {
-            commands.entity(entity).despawn();
-        }
-        return;
-    };
-    if !ocean.is_changed() && !existing.is_empty() {
-        return;
+    let row: SeabedRow = seabed_row(ocean.as_ref());
+    let presence: Presence = existing
+        .iter()
+        .next()
+        .map_or(Presence::Absent, |_| Presence::Present);
+    let plan: SeabedPlan = SEABED_PLAN[row as usize][presence as usize];
+    REMOVES[plan as usize]
+        .into_iter()
+        .for_each(|()| despawn_all(&mut commands, &existing));
+    // 資産の置き場が無いときは、作らずに抜ける（既存の見た目もそのまま残す）。
+    BUILDS[plan as usize]
+        .and_then(|()| meshes.zip(materials))
+        .zip(ocean.as_deref())
+        .into_iter()
+        .for_each(|((mut meshes, mut materials), ocean)| {
+            despawn_all(&mut commands, &existing);
+            let mesh: Mesh = seabed_mesh(ocean.grid());
+            let material: Handle<ContourMaterial> = materials.add(ContourMaterial {
+                base: StandardMaterial {
+                    base_color: Color::srgb(0.32, 0.3, 0.26),
+                    perceptual_roughness: 0.95,
+                    ..default()
+                },
+                extension: ContourExtension::default(),
+            });
+            commands.spawn((
+                SeabedVisual,
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material),
+                Transform::IDENTITY,
+                Visibility::default(),
+            ));
+        });
+}
+
+/// 海底の見た目の現在の行。海洋環境が無い（`Gone`）、変わった、変わっていない（宣言順）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SeabedRow {
+    Gone,
+    Changed,
+    Unchanged,
+}
+
+/// 行と既存の見た目の有無で決まる動き（宣言順）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SeabedPlan {
+    Remove,
+    Keep,
+    Rebuild,
+}
+
+/// 行（`SeabedRow`）と既存の見た目の有無（`Presence`。有が 0）で引く動きの表。
+const SEABED_PLAN: [[SeabedPlan; 2]; 3] = [
+    [SeabedPlan::Remove, SeabedPlan::Remove],
+    [SeabedPlan::Rebuild, SeabedPlan::Rebuild],
+    [SeabedPlan::Keep, SeabedPlan::Rebuild],
+];
+
+/// 見た目を消すときだけ `Some`（`SeabedPlan` の宣言順の添字で引く）。
+const REMOVES: [Option<()>; 3] = [Some(()), None, None];
+/// 見た目を作り直すときだけ `Some`。
+const BUILDS: [Option<()>; 3] = [None, None, Some(())];
+
+/// 海洋環境の変更の有無を、受け取った直後の 1 か所で `Change` に変える（E-1）。
+// primitive-ok: 外部の API の型（Bevy の DetectChanges::is_changed の戻り値）
+fn change_of(changed: bool) -> Change {
+    // branch-ok: 外部の真偽値（Bevy の DetectChanges::is_changed）を、受け取った直後に 1 か所だけ列挙に変える（E-1。CR-014）
+    if changed {
+        Change::Changed
+    } else {
+        Change::Unchanged
     }
-    let (Some(mut meshes), Some(mut materials)) = (meshes, materials) else {
-        return;
-    };
-    for entity in &existing {
+}
+
+/// 海洋環境の有無と変更の有無から、表の行を決める。
+fn seabed_row(ocean: Option<&Res<crate::ocean::OceanEnvironment>>) -> SeabedRow {
+    ocean.map_or(SeabedRow::Gone, |ocean| {
+        [SeabedRow::Changed, SeabedRow::Unchanged][change_of(ocean.is_changed()) as usize]
+    })
+}
+
+/// 既存の見た目を消す。
+fn despawn_all(commands: &mut Commands, existing: &Query<Entity, With<SeabedVisual>>) {
+    for entity in existing {
         commands.entity(entity).despawn();
     }
-    let mesh: Mesh = seabed_mesh(ocean.grid());
-    let material: Handle<ContourMaterial> = materials.add(ContourMaterial {
-        base: StandardMaterial {
-            base_color: Color::srgb(0.32, 0.3, 0.26),
-            perceptual_roughness: 0.95,
-            ..default()
-        },
-        extension: ContourExtension::default(),
-    });
-    commands.spawn((
-        SeabedVisual,
-        Mesh3d(meshes.add(mesh)),
-        MeshMaterial3d(material),
-        Transform::IDENTITY,
-        Visibility::default(),
-    ));
 }
 
 /// カメラの深度と時刻から、海底の材質のコースティクスの値を更新する。面の深度による減衰はシェーダーが行う。
@@ -125,33 +190,36 @@ fn update_caustics(
     camera: Query<&Transform, With<crate::camera::MainCamera>>,
     mut materials: Option<ResMut<Assets<ContourMaterial>>>,
 ) {
-    let (Some(materials), Ok(eye)) = (materials.as_deref_mut(), camera.single()) else {
-        return;
-    };
-    let Some(depth) = crate::camera::depth_at(eye.translation) else {
-        return;
-    };
-    let enabled: Enablement = settings
-        .as_ref()
-        .map(|s| {
-            s.profile(crate::effects::backend_of(backend.as_deref()))
-                .caustics
-        })
-        .unwrap_or(Enablement::Enabled);
-    let surface = crate::camera::depth_at(Vec3::ZERO).unwrap_or(depth);
-    let strength = if enabled == Enablement::Enabled {
-        crate::environment::caustics_strength(depth, surface)
-    } else {
-        UnitFraction::from_const(0.0)
-    };
-    let seconds = time.map_or(Seconds::ZERO, |t| {
-        Seconds::saturating(Finite::or_zero(t.elapsed_secs()))
+    // カメラが無いときと、深度が取れないときは動かさない。
+    let frame: Option<(&mut Assets<ContourMaterial>, Depth)> = materials
+        .as_deref_mut()
+        .zip(camera.single().ok())
+        .and_then(|(materials, eye)| {
+            crate::camera::depth_at(eye.translation).map(|depth| (materials, depth))
+        });
+    frame.into_iter().for_each(|(materials, depth)| {
+        let enabled: Enablement = settings
+            .as_ref()
+            .map(|s| {
+                s.profile(crate::effects::backend_of(backend.as_deref()))
+                    .caustics
+            })
+            .unwrap_or(Enablement::Enabled);
+        let surface = crate::camera::depth_at(Vec3::ZERO).unwrap_or(depth);
+        let strength: UnitFraction = when_enabled(
+            enabled,
+            crate::environment::caustics_strength(depth, surface),
+        )
+        .unwrap_or(UnitFraction::from_const(0.0));
+        let seconds = time.as_ref().map_or(Seconds::ZERO, |t| {
+            Seconds::saturating(Finite::or_zero(t.elapsed_secs()))
+        });
+        let octaves = ground_octaves(settings.as_ref().map(|s| s.quality));
+        for (_, material) in materials.iter_mut() {
+            material.extension.caustic_params =
+                Vec4::new(strength.get(), seconds.get(), octaves.get() as f32, 0.0);
+        }
     });
-    let octaves = ground_octaves(settings.as_ref().map(|s| s.quality));
-    for (_, material) in materials.iter_mut() {
-        material.extension.caustic_params =
-            Vec4::new(strength.get(), seconds.get(), octaves.get() as f32, 0.0);
-    }
 }
 
 impl Default for ContourExtension {
@@ -226,5 +294,118 @@ mod tests {
         assert!(
             mid.horizontal().east().get().abs() < 1.0 && mid.horizontal().north().get().abs() < 1.0
         );
+    }
+
+    // 品質ごとの重ね数（網羅の match で別に書いた値と比べる）。品質が無いときは 4。
+    #[test]
+    fn ground_octaves_table_matches_the_expected_values() {
+        use crate::effects::EffectQuality;
+        for quality in [
+            EffectQuality::Low,
+            EffectQuality::Medium,
+            EffectQuality::High,
+        ] {
+            let expected: usize = match quality {
+                EffectQuality::Low => 2,
+                EffectQuality::Medium | EffectQuality::High => 4,
+            };
+            assert_eq!(ground_octaves(Some(quality)).get(), expected, "{quality:?}");
+        }
+        assert_eq!(ground_octaves(None).get(), 4);
+        assert_eq!(GROUND_OCTAVES.len(), 3);
+    }
+
+    // 海底の見た目の行と既存の有無から、動きを決める表（期待する動きを網羅の match で書く）。
+    #[test]
+    fn seabed_plan_table_matches_the_expected_values() {
+        for row in [SeabedRow::Gone, SeabedRow::Changed, SeabedRow::Unchanged] {
+            for presence in [Presence::Present, Presence::Absent] {
+                let expected: SeabedPlan = match (row, presence) {
+                    (SeabedRow::Gone, _) => SeabedPlan::Remove,
+                    (SeabedRow::Changed, _) => SeabedPlan::Rebuild,
+                    (SeabedRow::Unchanged, Presence::Present) => SeabedPlan::Keep,
+                    (SeabedRow::Unchanged, Presence::Absent) => SeabedPlan::Rebuild,
+                };
+                assert_eq!(
+                    SEABED_PLAN[row as usize][presence as usize], expected,
+                    "{row:?} {presence:?}"
+                );
+            }
+        }
+    }
+
+    /// 海底の見た目を作る系だけを持つ World と、その系を回す Schedule。
+    fn visual_world() -> (World, Schedule) {
+        let mut world: World = World::new();
+        world.insert_resource(Assets::<Mesh>::default());
+        world.insert_resource(Assets::<ContourMaterial>::default());
+        let mut schedule: Schedule = Schedule::default();
+        schedule.add_systems(spawn_seabed_visual);
+        (world, schedule)
+    }
+
+    fn visuals(world: &mut World) -> Vec<Entity> {
+        world
+            .query_filtered::<Entity, With<SeabedVisual>>()
+            .iter(world)
+            .collect()
+    }
+
+    fn tokyo_sagami() -> crate::scenario::AreaDefinition {
+        AreaId::parse("tokyo-sagami")
+            .ok()
+            .and_then(|id| crate::scenario::lookup(&id))
+            .expect("known area")
+    }
+
+    // AC-branching-02 CR-014 の引き継ぐ検査（spawn_seabed_visual。書き換える前に足す。change-design 2.5）:
+    // 海洋環境が無いフレームでは、作ってあった海底の見た目を消す。
+    #[test]
+    fn seabed_visual_is_removed_when_the_ocean_environment_is_gone() {
+        let (mut world, mut schedule) = visual_world();
+        crate::ocean::prepare(&mut world, &tokyo_sagami()).expect("prepare succeeds");
+        schedule.run(&mut world);
+        assert_eq!(
+            visuals(&mut world).len(),
+            1,
+            "海洋環境があれば見た目が 1 つできる"
+        );
+        crate::ocean::teardown(&mut world);
+        schedule.run(&mut world);
+        assert_eq!(
+            visuals(&mut world).len(),
+            0,
+            "海洋環境が無ければ見た目を消す"
+        );
+    }
+
+    // AC-branching-02 CR-014 の引き継ぐ検査: 海洋環境が変わっていなければ、作ってある見た目をそのまま使う（作り直さない）
+    #[test]
+    fn seabed_visual_is_kept_while_the_ocean_environment_is_unchanged() {
+        let (mut world, mut schedule) = visual_world();
+        crate::ocean::prepare(&mut world, &tokyo_sagami()).expect("prepare succeeds");
+        schedule.run(&mut world);
+        let first: Vec<Entity> = visuals(&mut world);
+        schedule.run(&mut world);
+        assert_eq!(visuals(&mut world), first, "変化が無いフレームで作り直した");
+    }
+
+    // AC-branching-02 CR-014 の引き継ぐ検査: 海洋環境が無いまま始まるなら、何も作らない
+    #[test]
+    fn seabed_visual_is_not_created_without_the_ocean_environment() {
+        let (mut world, mut schedule) = visual_world();
+        schedule.run(&mut world);
+        assert_eq!(visuals(&mut world).len(), 0);
+    }
+
+    // AC-branching-02 CR-014 の引き継ぐ検査: 資産の置き場（メッシュ・材質）が無いときは、見た目を作らずに抜ける（パニックしない）
+    #[test]
+    fn seabed_visual_is_not_created_without_the_asset_stores() {
+        let mut world: World = World::new();
+        let mut schedule: Schedule = Schedule::default();
+        schedule.add_systems(spawn_seabed_visual);
+        crate::ocean::prepare(&mut world, &tokyo_sagami()).expect("prepare succeeds");
+        schedule.run(&mut world);
+        assert_eq!(visuals(&mut world).len(), 0);
     }
 }

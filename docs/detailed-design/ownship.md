@@ -121,6 +121,31 @@
 - `Arrived` の速力の値は、操艦に使う目標速力（静粛航行の抑えを掛けた後）である（AC-022 とプロトタイプの `silent_cap_is_the_speed_that_counts_as_arrival` に合わせる）
 - 理由・原因は列挙値（海底 / 氷盤、通常 / 静粛、上から下 / 下から上）で運び、文字列を載せない。本文は C-13 が作る（RL-02）
 
+#### 型での表し方（change-design branching の CR-002、コードは CR-007・CR-015）
+
+上の出来事の表と規則は、振る舞いの仕様として残す。以下は実装（CR-007・CR-015）で確定した名前である。
+
+出来事の型（コードは CR-015）。共通の trait は `OwnShipFact`（`deliver`）で、出来事は出した順に `Vec<Box<dyn OwnShipFact>>` へ溜める。OS-EV-01 と OS-EV-05 は、載せる値の型が項目ごとに違うので、項目ごとの型に分けた（11 型）:
+
+| ID | 型 | 受け手の trait `OwnShipReceiver` のメソッド |
+|---|---|---|
+| OS-EV-01 | `HeadingTargetUpdated`・`DepthTargetUpdated`・`SpeedTargetUpdated` | `heading_target_updated`・`depth_target_updated`・`speed_target_updated` |
+| OS-EV-02 | `SilentSpeedLimited` | `silent_speed_limited` |
+| OS-EV-03 | `DepthTargetHeld` | `depth_target_held` |
+| OS-EV-04 | `ModeChanged` | `mode_changed` |
+| OS-EV-05 | `HeadingArrived`・`DepthArrived`・`SpeedArrived` | `heading_arrived`・`depth_arrived`・`speed_arrived` |
+| OS-EV-06 | `ThermoclineCrossed` | `thermocline_crossed` |
+| OS-EV-07 | `Contacted` | `contacted` |
+
+- 受け手（C-13・C-14・C-10・C-11）は、`OwnShipReceiver`（11 メソッド、既定の実装なし）を実装する。その場合を使わない受け手は空の実装を書く（例: C-11 は `Contacted` だけに反応し、ほかは空の実装）。受け手ごとに、全部の場合を 1 回ずつ渡して、反応する場合が元の枝と同じであることを確かめるテストを置く
+- 要求（OS-REQ-01〜05）も、場合ごとの型 5 個（`SetHeading`・`SetDepth`・`SetSpeed`・`StepTarget`・`SwitchSilent`）にした。共通の trait は `OwnShipOrder`（`deliver`）、受け手は `OrderReceiver`（5 メソッド）である。旧 `TargetValue`（項目ごとの値を 1 つの列挙にしたもの）は無くし、項目ごとの型（`Heading`・`Depth`・`SpeedOrder`）をそのまま使う。`StepTarget` は項目 `TargetItem` を持ち、増減は `TargetItem` の添字の表 `STEP_ACTIONS` から `OrderRanges::step_heading`・`step_depth`・`step_speed` を引く
+
+値を持たない列挙（3.2。コードは CR-007）: `NavigationMode`・`HoldCause`・`TargetItem`・`StepDirection`・`CrossingDirection`・`RangeAdjustment` は列挙のまま残す。値ごとに引く値（目標の項目ごとの丸め方、モードごとの速力の上限など）は、宣言順の添字で引く `const` の表にする。「航行モードが前と変わったか」は、前と今のモードの 2 次元の表で引き、値どうしの比較は書かない。
+
+到達の待ち（OS-EV-05。「1 回の下令につき 1 回」）は、`ArrivalTracker` が `[Option<Armed>; 3]`（添字は `TargetItem` の宣言順。`Some(Armed)` が待っている、`None` が待っていない）で持つ。1 フレームの到達は `Arrivals`（項目ごとの `Option`）で返し、`into_facts` が針路・深度・速力の順に出来事へ変える。状態ごとの型と trait にしなかったのは、`Armed` が値を持たず、待っているか待っていないかの 2 つしか無いため、型を分けても `Option` の有無以上の区別が生まれないからである。静粛航行の切り替えだけでは待ちに入れない規則（U-OS-03）は変えない。
+
+外部の列挙の境界（E-3）: 物理エンジンが出す衝突の出来事（`CollisionEvent`）は、中の値を取り出すメソッドが無い。`Contacted`（OS-EV-07）を作るところで、受け取った直後の 1 か所だけ、「接触が始まった（2 つの実体）」を表す自前の型に変える。この箇所だけに `branch-ok` と理由を書く。接触が始まったのではない出来事は、今と同じく捨てる。変えた後は、自前の型のメソッドと `Option` のメソッドだけで読む。
+
 ### 2.4 内部で適用する作用（要求の入口を持たない。RL-06）
 
 | 作用 | 動作 | 対応 AC |
@@ -136,9 +161,9 @@
 
 位置と速度の進め方（任務の時計に従う。spec-review Critical 1）:
 
-- 位置・速度を積分するのは、物理エンジンの剛体ではなく C-05 である。F3 で `MissionClock` が `Running(dt)` のときだけ、`dt` の分、自動操艦・海流・水面の制限・氷盤の制限を適用して位置と速度を進める
-- 物理エンジンは接触の検出だけに使い、自艦の剛体に速度を持たせて積分させない。物理エンジンに渡す時間は、C-19 が `MissionClock` から決める（`Stopped` のとき 0。上限は `FrameDeltaSeconds` と同じ 1 秒にそろえる。C-19 の責務で、rendering が書く）。方式は basic-design の決定に合わせる（物理の進行を時計に従わせる方式 (1)）
-- `Stopped` のフレーム: 位置・速度・トリム・到達判定・通過の検出を変えない。速度は保たれた値のまま（再開で続きから進む）で、エンジンの慣性で動かない。`Contacted` は出さない（接触の判定は時計が `Running` のフレームだけ。一時停止の間に接触が起きない）
+- 位置・速度を積分するのは、物理エンジンの剛体ではなく C-05 である。F3 で `MissionClock::running()` が `Some(dt)` のときだけ、`dt` の分、自動操艦・海流・水面の制限・氷盤の制限を適用して位置と速度を進める
+- 物理エンジンは接触の検出だけに使い、自艦の剛体に速度を持たせて積分させない。物理エンジンに渡す時間は、C-19 が `MissionClock` から決める（止まっているとき 0。`MissionClock::delta()` が 0 を返す。上限は `FrameDeltaSeconds` と同じ 1 秒にそろえる。C-19 の責務で、rendering が書く）。方式は basic-design の決定に合わせる（物理の進行を時計に従わせる方式 (1)）
+- 時計が止まっている（`running()` が `None`）フレーム: 位置・速度・トリム・到達判定・通過の検出を変えない。速度は保たれた値のまま（再開で続きから進む）で、エンジンの慣性で動かない。`Contacted` は出さない（接触の判定は時計が進んでいるフレームだけ。一時停止の間に接触が起きない）
 - 再開した最初のフレームで、停止の間に溜まった時間を進めない（`dt` は 1 フレームの実時間の差で、上限 1 秒）
 
 エラーケース（SE-11）: C-03 の海洋環境（海底・氷盤・海流）や自艦の実体が引けないとき、そのフレームの該当する作用を飛ばして続ける。パニックしない。
@@ -162,7 +187,7 @@
 | `AreaId` | 海域の ID | 英小文字・数字・ハイフン 1〜32 文字。既知かどうかは C-02 が判定する | `AreaId::parse(&str) -> Result<AreaId, BadId>` | DE-12 |
 | `Bearing` | 方位（度） | 0 以上 360 未満。真方位 | `Bearing::wrap(Finite) -> Bearing` | basic-design 2.2 |
 | `FrameDeltaSeconds` | 1 フレームで進む時間（秒） | 0 以上 1 以下 | `FrameDeltaSeconds::new(Finite) -> Result<_, OutOfRange>` | 要件 8.2、RL-08 |
-| `MissionClock` | 任務の時計 | 列挙: 進む（`FrameDeltaSeconds`）/ 止まっている。0 で止まりを表さない。読むだけで、書くのは C-11 | `MissionClock::Running(FrameDeltaSeconds)`、`MissionClock::Stopped` | basic-design 1.7、RL-05 |
+| `MissionClock` | 任務の時計 | 構造体（中身は `Option<FrameDeltaSeconds>`）: 進む（`FrameDeltaSeconds`）/ 止まっている。0 で止まりを表さない。読むだけで、書くのは C-11。列挙の 2 値（`Running`・`Stopped`）にしなかったのは、進んでいるときの時間を取り出す読み方（`running`・`delta`・`presence`）を型に持たせ、読む側が `match` を書かずに済むようにするためである | 作る: `MissionClock::with_delta(FrameDeltaSeconds)`、`MissionClock::stopped()`。読む: `running()`（`Option<FrameDeltaSeconds>`）、`delta()`（止まっているとき 0）、`presence()`（`Presence`） | basic-design 1.7、RL-05 |
 | `HorizontalPosition` | 水平の位置（m） | 東・北の成分（有限）。海域の中心が原点 | `HorizontalPosition::new(east: Finite, north: Finite)` | basic-design 2.2 |
 | `Position` | 位置 | `HorizontalPosition` と `Depth` の組。エンジンの座標との変換はここの 1 か所 | `Position::new(HorizontalPosition, Depth)` | basic-design 2.2 |
 | `HorizontalOffset` | 水平の位置の差（m） | 東・北の成分（有限） | `HorizontalOffset::new(Finite, Finite)` | basic-design 2.2 |
@@ -257,7 +282,7 @@ C-12 と C-14（NTF-01 の「下令の範囲」）は、ここだけを読む。
 | C-12 | C-12 → C-05 | OS-REQ-01〜05 を送る。値は C-05 の定義（3.3）で丸めたものを渡す |
 | C-13 | C-05 → C-13 | OS-EV-01〜06 を受けて報告の文言にする。C-05 は文言を作らない（RL-02） |
 | C-11 | C-05 → C-11 | OS-EV-07 を受けて、相手の実体が海底の印または敵艦の印を持つかを C-11 が判定する。C-05 は相手が何かを判定しない |
-| C-01 の `MissionClock` | C-05 が読む | F3 で C-03 の次、C-07 の前に動く（basic-design 1.7）。`Stopped` のフレームは位置・到達判定・通過の検出・接触の出来事を変えない。`Running` のフレームは、その時間だけ進める。要求（F1）は時計が止まっていても処理する（C-12 が受け付けを決める）。C-11 の状態は読まない |
+| C-01 の `MissionClock` | C-05 が読む | F3 で C-03 の次、C-07 の前に動く（basic-design 1.7）。時計が止まっているフレームは位置・到達判定・通過の検出・接触の出来事を変えない。進んでいるフレームは、その時間だけ進める。要求（F1）は時計が止まっていても処理する（C-12 が受け付けを決める）。C-11 の状態は読まない |
 
 ## 4. 未解決事項
 

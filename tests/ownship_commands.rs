@@ -6,7 +6,7 @@
 //   silent_fleet::submarine::{OwnShipOrder, OwnShipEvent}
 //     OwnShipOrder::{Heading(Heading), Depth(DepthOrder), Speed(SpeedOrder),
 //                    Step { item: TargetItem, direction: StepDirection }, Silent(SilentSwitch)}
-//     OwnShipEvent::{TargetUpdated { item, new_target: TargetValue, current: TargetValue },
+//     RecordedOwnShip::{TargetUpdated { item, new_target: TargetValue, current: TargetValue },
 //                    SilentSpeedLimited { requested: SpeedOrder, limit: Speed },
 //                    DepthTargetHeld { requested: DepthOrder, held: Depth, cause: HoldCause },
 //                    ModeChanged(NavigationMode), ...}（PartialEq + Debug）
@@ -14,17 +14,19 @@
 //                                      NavigationMode, HoldCause}
 //   silent_fleet::testing::OwnShipHarness（ECS の試験用ハーネス。実装が `#[doc(hidden)] pub mod testing` で出す）
 //     with_sea(seabed: Option<Depth>, ice_underside: Option<Depth>, heading: Heading, depth: Depth) -> Self
-//     send(&mut self, OwnShipOrder) -> Vec<OwnShipEvent>   // 1 件送り、そのフレームで出た出来事を返す
+//     send(&mut self, OwnShipOrder) -> Vec<RecordedOwnShip>   // 1 件送り、そのフレームで出た出来事を返す
 //     target_heading() -> Heading / target_depth() -> Depth / ordered_speed() -> SpeedOrder
 //     operating_speed() -> Speed / mode() -> NavigationMode
 
 use proptest::prelude::*;
 use silent_fleet::submarine::control::{
     HoldCause, NavigationMode, OrderRanges, RangeAdjustment, SilentSwitch, StepDirection,
-    TargetItem, TargetValue,
+    TargetItem,
 };
-use silent_fleet::submarine::{OwnShipEvent, OwnShipOrder};
-use silent_fleet::testing::OwnShipHarness;
+use silent_fleet::submarine::{
+    OrderReceiver, OwnShipOrder, SetDepth, SetHeading, SetSpeed, StepTarget, SwitchSilent,
+};
+use silent_fleet::testing::{OwnShipHarness, RecordedOwnShip};
 use silent_fleet::units::{Depth, Finite, Heading, Speed};
 
 fn f(v: f32) -> Finite {
@@ -39,70 +41,113 @@ fn hdg(deg: f32) -> Heading {
     Heading::wrap(f(deg))
 }
 
-fn hv(deg: f32) -> TargetValue {
-    TargetValue::Heading(Heading::wrap(f(deg)))
-}
-
-fn dv(m: f32) -> TargetValue {
-    TargetValue::Depth(Depth::new(f(m)).unwrap())
-}
-
-fn sv(kt: f32) -> TargetValue {
-    TargetValue::Speed(OrderRanges::speed(f(kt)).0)
-}
-
-fn nv(v: TargetValue) -> f32 {
-    match v {
-        TargetValue::Heading(h) => h.get(),
-        TargetValue::Depth(d) => d.get(),
-        TargetValue::Speed(s) => s.get(),
-    }
-}
-
 // 設計 ownship.md 2.1〜2.3・3.3 の形（実装に要る公開 API）:
-//   OwnShipOrder::{Heading(Heading, RangeAdjustment), Depth(DepthOrder, RangeAdjustment), Speed(SpeedOrder, RangeAdjustment)}
-//   OwnShipEvent::TargetUpdated { item, new_target, current, adjustment: RangeAdjustment }
+//   SetHeading { heading, adjustment } / SetDepth { requested, adjustment } / SetSpeed { speed, adjustment }
+//   HeadingTargetUpdated・DepthTargetUpdated・SpeedTargetUpdated { new_target, current, adjustment: RangeAdjustment }
 //   submarine::control::RangeAdjustment::{InRange, Wrapped（折り返した。針路だけ）, Clamped（端に丸めた。深度・速力だけ）}
 //   OrderRanges::{heading, depth, speed}(Finite) -> (値, RangeAdjustment)。step は値だけ
-fn heading_order(deg: f32) -> OwnShipOrder {
-    let (h, a) = OrderRanges::heading(f(deg));
-    OwnShipOrder::Heading(h, a)
-}
-
-fn depth_order(m: f32) -> OwnShipOrder {
-    let (d, a) = OrderRanges::depth(f(m));
-    OwnShipOrder::Depth(d, a)
-}
-
-fn speed_order(kt: f32) -> OwnShipOrder {
-    let (s, a) = OrderRanges::speed(f(kt));
-    OwnShipOrder::Speed(s, a)
-}
-
-fn updated(item: TargetItem, new: TargetValue, current: TargetValue) -> OwnShipEvent {
-    updated_adj(item, new, current, RangeAdjustment::InRange)
-}
-
-fn updated_adj(
-    item: TargetItem,
-    new: TargetValue,
-    current: TargetValue,
-    adjustment: RangeAdjustment,
-) -> OwnShipEvent {
-    OwnShipEvent::TargetUpdated {
-        item,
-        new_target: new,
-        current,
+fn heading_order(deg: f32) -> SetHeading {
+    let (heading, adjustment) = OrderRanges::heading(f(deg));
+    SetHeading {
+        heading,
         adjustment,
     }
 }
 
-fn is_held(e: &OwnShipEvent) -> bool {
-    matches!(e, OwnShipEvent::DepthTargetHeld { .. })
+fn depth_order(m: f32) -> SetDepth {
+    let (requested, adjustment) = OrderRanges::depth(f(m));
+    SetDepth {
+        requested,
+        adjustment,
+    }
 }
 
-fn is_limited(e: &OwnShipEvent) -> bool {
-    matches!(e, OwnShipEvent::SilentSpeedLimited { .. })
+fn speed_order(kt: f32) -> SetSpeed {
+    let (speed, adjustment) = OrderRanges::speed(f(kt));
+    SetSpeed { speed, adjustment }
+}
+
+fn heading_updated(new: f32, current: f32) -> RecordedOwnShip {
+    heading_updated_adj(new, current, RangeAdjustment::InRange)
+}
+
+fn heading_updated_adj(new: f32, current: f32, adjustment: RangeAdjustment) -> RecordedOwnShip {
+    RecordedOwnShip::HeadingTargetUpdated {
+        new_target: hdg(new),
+        current: hdg(current),
+        adjustment,
+    }
+}
+
+fn depth_updated(new: f32, current: f32) -> RecordedOwnShip {
+    depth_updated_adj(new, current, RangeAdjustment::InRange)
+}
+
+fn depth_updated_adj(new: f32, current: f32, adjustment: RangeAdjustment) -> RecordedOwnShip {
+    RecordedOwnShip::DepthTargetUpdated {
+        new_target: dp(new),
+        current: dp(current),
+        adjustment,
+    }
+}
+
+fn speed_updated(new: f32, current: f32) -> RecordedOwnShip {
+    speed_updated_adj(new, current, RangeAdjustment::InRange)
+}
+
+fn speed_updated_adj(new: f32, current: f32, adjustment: RangeAdjustment) -> RecordedOwnShip {
+    RecordedOwnShip::SpeedTargetUpdated {
+        new_target: OrderRanges::speed(f(new)).0,
+        current: OrderRanges::speed(f(current)).0,
+        adjustment,
+    }
+}
+
+fn is_held(e: &RecordedOwnShip) -> bool {
+    matches!(e, RecordedOwnShip::DepthTargetHeld { .. })
+}
+
+fn is_limited(e: &RecordedOwnShip) -> bool {
+    matches!(e, RecordedOwnShip::SilentSpeedLimited { .. })
+}
+
+/// 目標が変わった出来事なら、その項目と調整の種類。
+fn target_update(e: &RecordedOwnShip) -> Option<(TargetItem, RangeAdjustment)> {
+    match e {
+        RecordedOwnShip::HeadingTargetUpdated { adjustment, .. } => {
+            Some((TargetItem::Heading, *adjustment))
+        }
+        RecordedOwnShip::DepthTargetUpdated { adjustment, .. } => {
+            Some((TargetItem::Depth, *adjustment))
+        }
+        RecordedOwnShip::SpeedTargetUpdated { adjustment, .. } => {
+            Some((TargetItem::Speed, *adjustment))
+        }
+        _ => None,
+    }
+}
+
+/// 順番に呼ばれたメソッドの名前を返す受け手（下令の種類の網羅の確認に使う）。
+struct OrderName {
+    name: &'static str,
+}
+
+impl OrderReceiver for OrderName {
+    fn set_heading(&mut self, _order: &SetHeading) {
+        self.name = "heading";
+    }
+    fn set_depth(&mut self, _order: &SetDepth) {
+        self.name = "depth";
+    }
+    fn set_speed(&mut self, _order: &SetSpeed) {
+        self.name = "speed";
+    }
+    fn step_target(&mut self, _order: &StepTarget) {
+        self.name = "step";
+    }
+    fn switch_silent(&mut self, _order: &SwitchSilent) {
+        self.name = "silent";
+    }
 }
 
 // ---------------------------------------------------------------
@@ -114,7 +159,7 @@ fn is_limited(e: &OwnShipEvent) -> bool {
 fn heading_order_emits_target_updated_with_new_and_current() {
     let mut h = OwnShipHarness::with_sea(None, None, hdg(0.0), dp(50.0));
     let ev = h.send(heading_order(90.0));
-    assert_eq!(ev, vec![updated(TargetItem::Heading, hv(90.0), hv(0.0))]);
+    assert_eq!(ev, vec![heading_updated(90.0, 0.0)]);
     assert_eq!(h.target_heading().get(), 90.0);
 }
 
@@ -125,12 +170,12 @@ fn heading_order_event_carries_values_for_turn_direction() {
     let mut h = OwnShipHarness::with_sea(None, None, hdg(350.0), dp(50.0));
     let ev = h.send(heading_order(10.0));
     match &ev[0] {
-        OwnShipEvent::TargetUpdated {
+        RecordedOwnShip::HeadingTargetUpdated {
             new_target,
             current,
             ..
         } => {
-            let d = Heading::wrap(f(nv(*current))).delta_to(Heading::wrap(f(nv(*new_target))));
+            let d = Heading::wrap(f(current.get())).delta_to(Heading::wrap(f(new_target.get())));
             assert_eq!(d.get(), 20.0);
         }
         other => panic!("TargetUpdated が出るはず: {other:?}"),
@@ -139,12 +184,12 @@ fn heading_order_event_carries_values_for_turn_direction() {
     let mut h2 = OwnShipHarness::with_sea(None, None, hdg(10.0), dp(50.0));
     let ev2 = h2.send(heading_order(350.0));
     match &ev2[0] {
-        OwnShipEvent::TargetUpdated {
+        RecordedOwnShip::HeadingTargetUpdated {
             new_target,
             current,
             ..
         } => {
-            let d = Heading::wrap(f(nv(*current))).delta_to(Heading::wrap(f(nv(*new_target))));
+            let d = Heading::wrap(f(current.get())).delta_to(Heading::wrap(f(new_target.get())));
             assert_eq!(d.get(), -20.0);
         }
         other => panic!("TargetUpdated が出るはず: {other:?}"),
@@ -160,7 +205,7 @@ fn heading_order_replaces_pending_target_and_reports_only_new() {
     assert_eq!(ev.len(), 1);
     assert!(matches!(
         &ev[0],
-        OwnShipEvent::TargetUpdated { item: TargetItem::Heading, new_target, .. } if nv(*new_target) == 180.0
+        RecordedOwnShip::HeadingTargetUpdated { new_target, .. } if new_target.get() == 180.0
     ));
     assert_eq!(h.target_heading().get(), 180.0);
 }
@@ -174,7 +219,7 @@ fn heading_order_replaces_pending_target_and_reports_only_new() {
 fn depth_order_within_limits_is_accepted_as_is() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
     let ev = h.send(depth_order(100.0));
-    assert_eq!(ev, vec![updated(TargetItem::Depth, dv(100.0), dv(50.0))]);
+    assert_eq!(ev, vec![depth_updated(100.0, 50.0)]);
     assert_eq!(h.target_depth().get(), 100.0);
 }
 
@@ -184,13 +229,13 @@ fn depth_order_event_carries_current_for_dive_and_rise() {
     let mut dive = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
     let ev = dive.send(depth_order(100.0));
     assert!(
-        matches!(&ev[0], OwnShipEvent::TargetUpdated { new_target, current, .. } if nv(*current) < nv(*new_target))
+        matches!(&ev[0], RecordedOwnShip::DepthTargetUpdated { new_target, current, .. } if current.get() <new_target.get())
     );
 
     let mut rise = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(120.0));
     let ev2 = rise.send(depth_order(60.0));
     assert!(
-        matches!(&ev2[0], OwnShipEvent::TargetUpdated { new_target, current, .. } if nv(*current) > nv(*new_target))
+        matches!(&ev2[0], RecordedOwnShip::DepthTargetUpdated { new_target, current, .. } if current.get() >new_target.get())
     );
 }
 
@@ -203,11 +248,11 @@ fn depth_order_deeper_than_seabed_margin_is_held_on_seabed_side() {
     // 2.3 の規則: DepthTargetHeld は、対応する TargetUpdated の後に出す
     assert_eq!(ev.len(), 2);
     assert!(
-        matches!(&ev[0], OwnShipEvent::TargetUpdated { new_target, .. } if nv(*new_target) == 70.0)
+        matches!(&ev[0], RecordedOwnShip::DepthTargetUpdated { new_target, .. } if new_target.get() == 70.0)
     );
     assert_eq!(
         ev[1],
-        OwnShipEvent::DepthTargetHeld {
+        RecordedOwnShip::DepthTargetHeld {
             requested: OrderRanges::depth(f(500.0)).0,
             held: Depth::new(f(70.0)).unwrap(),
             cause: HoldCause::Seabed,
@@ -226,7 +271,7 @@ fn depth_order_at_seabed_margin_boundary_is_not_held() {
     let ev2 = just_below.send(depth_order(70.5));
     assert!(ev2.iter().any(|e| matches!(
         e,
-        OwnShipEvent::DepthTargetHeld {
+        RecordedOwnShip::DepthTargetHeld {
             cause: HoldCause::Seabed,
             ..
         }
@@ -241,7 +286,7 @@ fn depth_order_shallower_than_ice_margin_is_held_on_ice_side() {
     assert_eq!(h.target_depth().get(), 50.0);
     assert!(matches!(
         &ev[1],
-        OwnShipEvent::DepthTargetHeld { held, cause: HoldCause::Ice, .. } if held.get() == 50.0
+        RecordedOwnShip::DepthTargetHeld { held, cause: HoldCause::Ice, .. } if held.get() == 50.0
     ));
 }
 
@@ -258,7 +303,7 @@ fn depth_order_at_ice_margin_boundary_is_not_held() {
     let ev2 = shallow.send(depth_order(49.5));
     assert!(ev2.iter().any(|e| matches!(
         e,
-        OwnShipEvent::DepthTargetHeld {
+        RecordedOwnShip::DepthTargetHeld {
             cause: HoldCause::Ice,
             ..
         }
@@ -285,7 +330,7 @@ fn depth_range_empty_holds_midway_with_seabed_cause() {
     assert!((70.0..=110.0).contains(&held));
     assert!(ev.iter().any(|e| matches!(
         e,
-        OwnShipEvent::DepthTargetHeld {
+        RecordedOwnShip::DepthTargetHeld {
             cause: HoldCause::Seabed,
             ..
         }
@@ -328,7 +373,7 @@ proptest! {
 fn speed_order_in_normal_mode_is_accepted_as_is() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
     let ev = h.send(speed_order(12.0));
-    assert_eq!(ev, vec![updated(TargetItem::Speed, sv(12.0), sv(0.0))]);
+    assert_eq!(ev, vec![speed_updated(12.0, 0.0)]);
     assert_eq!(h.ordered_speed().get(), 12.0);
     assert_eq!(h.operating_speed().get(), 12.0);
 }
@@ -338,15 +383,17 @@ fn speed_order_in_normal_mode_is_accepted_as_is() {
 #[test]
 fn speed_order_in_silent_mode_limits_operating_only() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-    let _ = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
+    let _ = h.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
     let ev = h.send(speed_order(12.0));
     assert_eq!(ev.len(), 2);
     assert!(
-        matches!(&ev[0], OwnShipEvent::TargetUpdated { item: TargetItem::Speed, new_target, .. } if nv(*new_target) == 12.0)
+        matches!(&ev[0], RecordedOwnShip::SpeedTargetUpdated { new_target, .. } if new_target.get() == 12.0)
     );
     assert_eq!(
         ev[1],
-        OwnShipEvent::SilentSpeedLimited {
+        RecordedOwnShip::SilentSpeedLimited {
             requested: OrderRanges::speed(f(12.0)).0,
             limit: Speed::new(f(5.0))
         }
@@ -359,13 +406,17 @@ fn speed_order_in_silent_mode_limits_operating_only() {
 #[test]
 fn speed_order_at_5_kt_in_silent_is_not_limited() {
     let mut exact = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-    let _ = exact.send(OwnShipOrder::Silent(SilentSwitch::Start));
+    let _ = exact.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
     let ev = exact.send(speed_order(5.0));
     assert!(!ev.iter().any(is_limited));
     assert_eq!(exact.operating_speed().get(), 5.0);
 
     let mut over = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-    let _ = over.send(OwnShipOrder::Silent(SilentSwitch::Start));
+    let _ = over.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
     let ev2 = over.send(speed_order(5.1));
     assert!(ev2.iter().any(is_limited));
     assert_eq!(over.operating_speed().get(), 5.0);
@@ -375,7 +426,9 @@ fn speed_order_at_5_kt_in_silent_is_not_limited() {
 #[test]
 fn speed_order_negative_in_silent_is_not_limited() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-    let _ = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
+    let _ = h.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
     let ev = h.send(speed_order(-5.0));
     assert!(!ev.iter().any(is_limited));
     assert_eq!(h.operating_speed().get(), -5.0);
@@ -387,7 +440,7 @@ proptest! {
     #[test]
     fn inv23_silent_operating_speed_within_minus5_to_5(order in -5.0f32..=30.0) {
         let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-        let _ = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
+        let _ = h.send(SwitchSilent { switch: SilentSwitch::Start });
         let ev = h.send(speed_order(order));
         prop_assert!((-5.0..=5.0).contains(&h.operating_speed().get()));
         prop_assert_eq!(h.ordered_speed().get(), OrderRanges::speed(f(order)).0.get());
@@ -404,11 +457,11 @@ proptest! {
 fn step_heading_increase_uses_c05_target() {
     let mut h = OwnShipHarness::with_sea(None, None, hdg(0.0), dp(50.0));
     let _ = h.send(heading_order(355.0));
-    let ev = h.send(OwnShipOrder::Step {
+    let ev = h.send(StepTarget {
         item: TargetItem::Heading,
         direction: StepDirection::Increase,
     });
-    assert_eq!(ev, vec![updated(TargetItem::Heading, hv(5.0), hv(0.0))]);
+    assert_eq!(ev, vec![heading_updated(5.0, 0.0)]);
 }
 
 // FR-004 AC-015: 針路の減は 0° の手前で 355° へ折り返す
@@ -416,12 +469,12 @@ fn step_heading_increase_uses_c05_target() {
 fn step_heading_decrease_wraps_below_zero() {
     let mut h = OwnShipHarness::with_sea(None, None, hdg(0.0), dp(50.0));
     let _ = h.send(heading_order(5.0));
-    let ev = h.send(OwnShipOrder::Step {
+    let ev = h.send(StepTarget {
         item: TargetItem::Heading,
         direction: StepDirection::Decrease,
     });
     assert!(
-        matches!(&ev[0], OwnShipEvent::TargetUpdated { new_target, .. } if nv(*new_target) == 355.0)
+        matches!(&ev[0], RecordedOwnShip::HeadingTargetUpdated { new_target, .. } if new_target.get() == 355.0)
     );
 }
 
@@ -430,14 +483,14 @@ fn step_heading_decrease_wraps_below_zero() {
 fn step_depth_uses_c05_target_not_actual_depth() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(0.0));
     let _ = h.send(depth_order(100.0));
-    let ev = h.send(OwnShipOrder::Step {
+    let ev = h.send(StepTarget {
         item: TargetItem::Depth,
         direction: StepDirection::Increase,
     });
     assert!(matches!(
         &ev[0],
-        OwnShipEvent::TargetUpdated { item: TargetItem::Depth, new_target, current, .. }
-            if nv(*new_target) == 125.0 && nv(*current) == 0.0
+        RecordedOwnShip::DepthTargetUpdated { new_target, current, .. }
+            if new_target.get() == 125.0 && current.get() == 0.0
     ));
 }
 
@@ -446,13 +499,13 @@ fn step_depth_uses_c05_target_not_actual_depth() {
 fn step_at_end_still_reports_target_updated() {
     let mut h = OwnShipHarness::with_sea(Some(dp(900.0)), None, hdg(0.0), dp(50.0));
     let _ = h.send(depth_order(600.0));
-    let ev = h.send(OwnShipOrder::Step {
+    let ev = h.send(StepTarget {
         item: TargetItem::Depth,
         direction: StepDirection::Increase,
     });
     assert_eq!(h.target_depth().get(), 600.0);
     assert!(
-        matches!(&ev[0], OwnShipEvent::TargetUpdated { item: TargetItem::Depth, new_target, .. } if nv(*new_target) == 600.0)
+        matches!(&ev[0], RecordedOwnShip::DepthTargetUpdated { new_target, .. } if new_target.get() == 600.0)
     );
 }
 
@@ -461,14 +514,14 @@ fn step_at_end_still_reports_target_updated() {
 fn step_depth_beyond_seabed_margin_is_held() {
     let mut h = OwnShipHarness::with_sea(Some(dp(100.0)), None, hdg(0.0), dp(50.0));
     let _ = h.send(depth_order(70.0));
-    let ev = h.send(OwnShipOrder::Step {
+    let ev = h.send(StepTarget {
         item: TargetItem::Depth,
         direction: StepDirection::Increase,
     });
     assert_eq!(h.target_depth().get(), 70.0);
     assert!(ev.iter().any(|e| matches!(
         e,
-        OwnShipEvent::DepthTargetHeld {
+        RecordedOwnShip::DepthTargetHeld {
             cause: HoldCause::Seabed,
             ..
         }
@@ -480,9 +533,11 @@ fn step_depth_beyond_seabed_margin_is_held() {
 fn step_speed_in_silent_uses_ordered_speed_as_base() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
     let _ = h.send(speed_order(3.0));
-    let _ = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
+    let _ = h.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
     assert_eq!(h.operating_speed().get(), 3.0);
-    let ev = h.send(OwnShipOrder::Step {
+    let ev = h.send(StepTarget {
         item: TargetItem::Speed,
         direction: StepDirection::Increase,
     });
@@ -490,18 +545,22 @@ fn step_speed_in_silent_uses_ordered_speed_as_base() {
     assert_eq!(h.operating_speed().get(), 5.0);
     assert_eq!(ev.len(), 2);
     assert!(
-        matches!(&ev[0], OwnShipEvent::TargetUpdated { item: TargetItem::Speed, new_target, .. } if nv(*new_target) == 8.0)
+        matches!(&ev[0], RecordedOwnShip::SpeedTargetUpdated { new_target, .. } if new_target.get() == 8.0)
     );
-    assert!(matches!(&ev[1], OwnShipEvent::SilentSpeedLimited { limit, .. } if limit.get() == 5.0));
+    assert!(
+        matches!(&ev[1], RecordedOwnShip::SilentSpeedLimited { limit, .. } if limit.get() == 5.0)
+    );
 }
 
 // FR-006 AC-025: 静粛航行の間の速力の減でも、基にするのは命令された速力（12 kt から 5 kt を引いて 7 kt）
 #[test]
 fn step_speed_decrease_in_silent_keeps_ordered_base() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-    let _ = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
+    let _ = h.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
     let _ = h.send(speed_order(12.0));
-    let ev = h.send(OwnShipOrder::Step {
+    let ev = h.send(StepTarget {
         item: TargetItem::Speed,
         direction: StepDirection::Decrease,
     });
@@ -519,8 +578,13 @@ fn step_speed_decrease_in_silent_keeps_ordered_base() {
 #[test]
 fn silent_start_emits_mode_changed() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-    let ev = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
-    assert_eq!(ev, vec![OwnShipEvent::ModeChanged(NavigationMode::Silent)]);
+    let ev = h.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
+    assert_eq!(
+        ev,
+        vec![RecordedOwnShip::ModeChanged(NavigationMode::Silent)]
+    );
     assert_eq!(h.mode(), NavigationMode::Silent);
 }
 
@@ -529,12 +593,14 @@ fn silent_start_emits_mode_changed() {
 fn silent_start_with_over_5_ordered_emits_mode_then_limit() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
     let _ = h.send(speed_order(12.0));
-    let ev = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
+    let ev = h.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
     assert_eq!(ev.len(), 2);
-    assert_eq!(ev[0], OwnShipEvent::ModeChanged(NavigationMode::Silent));
+    assert_eq!(ev[0], RecordedOwnShip::ModeChanged(NavigationMode::Silent));
     assert_eq!(
         ev[1],
-        OwnShipEvent::SilentSpeedLimited {
+        RecordedOwnShip::SilentSpeedLimited {
             requested: OrderRanges::speed(f(12.0)).0,
             limit: Speed::new(f(5.0))
         }
@@ -547,9 +613,16 @@ fn silent_start_with_over_5_ordered_emits_mode_then_limit() {
 fn silent_release_restores_ordered_speed() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
     let _ = h.send(speed_order(12.0));
-    let _ = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
-    let ev = h.send(OwnShipOrder::Silent(SilentSwitch::Release));
-    assert_eq!(ev, vec![OwnShipEvent::ModeChanged(NavigationMode::Normal)]);
+    let _ = h.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
+    let ev = h.send(SwitchSilent {
+        switch: SilentSwitch::Release,
+    });
+    assert_eq!(
+        ev,
+        vec![RecordedOwnShip::ModeChanged(NavigationMode::Normal)]
+    );
     assert_eq!(h.mode(), NavigationMode::Normal);
     assert_eq!(h.operating_speed().get(), 12.0);
     assert_eq!(h.ordered_speed().get(), 12.0);
@@ -559,13 +632,19 @@ fn silent_release_restores_ordered_speed() {
 #[test]
 fn silent_switch_to_same_mode_is_noop() {
     let mut normal = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-    let ev = normal.send(OwnShipOrder::Silent(SilentSwitch::Release));
+    let ev = normal.send(SwitchSilent {
+        switch: SilentSwitch::Release,
+    });
     assert!(ev.is_empty());
     assert_eq!(normal.mode(), NavigationMode::Normal);
 
     let mut silent = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-    let _ = silent.send(OwnShipOrder::Silent(SilentSwitch::Start));
-    let ev2 = silent.send(OwnShipOrder::Silent(SilentSwitch::Start));
+    let _ = silent.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
+    let ev2 = silent.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
     assert!(ev2.is_empty());
     assert_eq!(silent.mode(), NavigationMode::Silent);
 }
@@ -603,22 +682,30 @@ const ALL_PAIRS: [(Path, NavigationMode, f32); 12] = [
 fn all_pairs_speed_order_path_mode_class() {
     for (path, final_mode, v) in ALL_PAIRS {
         let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-        let mut events: Vec<OwnShipEvent> = Vec::new();
+        let mut events: Vec<RecordedOwnShip> = Vec::new();
         match path {
             Path::Direct => {
                 if final_mode == NavigationMode::Silent {
-                    events.extend(h.send(OwnShipOrder::Silent(SilentSwitch::Start)));
+                    events.extend(h.send(SwitchSilent {
+                        switch: SilentSwitch::Start,
+                    }));
                 }
                 events.extend(h.send(speed_order(v)));
             }
             Path::Start => {
                 events.extend(h.send(speed_order(v)));
-                events.extend(h.send(OwnShipOrder::Silent(SilentSwitch::Start)));
+                events.extend(h.send(SwitchSilent {
+                    switch: SilentSwitch::Start,
+                }));
             }
             Path::Release => {
-                events.extend(h.send(OwnShipOrder::Silent(SilentSwitch::Start)));
+                events.extend(h.send(SwitchSilent {
+                    switch: SilentSwitch::Start,
+                }));
                 events.extend(h.send(speed_order(v)));
-                events.extend(h.send(OwnShipOrder::Silent(SilentSwitch::Release)));
+                events.extend(h.send(SwitchSilent {
+                    switch: SilentSwitch::Release,
+                }));
             }
         }
 
@@ -691,11 +778,11 @@ proptest! {
                     prop_assert_eq!((h.target_heading().get(), h.target_depth().get(), h.mode()), (h0, d0, m0));
                 }
                 3 => {
-                    let _ = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
+                    let _ = h.send(SwitchSilent { switch: SilentSwitch::Start });
                     prop_assert_eq!((h.target_heading().get(), h.target_depth().get(), h.ordered_speed().get()), (h0, d0, s0));
                 }
                 _ => {
-                    let _ = h.send(OwnShipOrder::Silent(SilentSwitch::Release));
+                    let _ = h.send(SwitchSilent { switch: SilentSwitch::Release });
                     prop_assert_eq!((h.target_heading().get(), h.target_depth().get(), h.ordered_speed().get()), (h0, d0, s0));
                 }
             }
@@ -718,20 +805,19 @@ proptest! {
 #[test]
 fn in_range_orders_carry_in_range_adjustment() {
     let mut h = OwnShipHarness::with_sea(Some(dp(900.0)), None, hdg(0.0), dp(50.0));
-    for (order, item) in [
-        (heading_order(0.0), TargetItem::Heading),
-        (heading_order(359.0), TargetItem::Heading),
-        (depth_order(0.0), TargetItem::Depth),
-        (depth_order(600.0), TargetItem::Depth),
-        (speed_order(-5.0), TargetItem::Speed),
-        (speed_order(30.0), TargetItem::Speed),
-    ] {
-        let ev = h.send(order);
-        assert!(
-            matches!(&ev[0], OwnShipEvent::TargetUpdated { item: i, adjustment: RangeAdjustment::InRange, .. } if *i == item),
+    let check = |ev: Vec<RecordedOwnShip>, item: TargetItem| {
+        assert_eq!(
+            target_update(&ev[0]),
+            Some((item, RangeAdjustment::InRange)),
             "{item:?}: {ev:?}"
         );
-    }
+    };
+    check(h.send(heading_order(0.0)), TargetItem::Heading);
+    check(h.send(heading_order(359.0)), TargetItem::Heading);
+    check(h.send(depth_order(0.0)), TargetItem::Depth);
+    check(h.send(depth_order(600.0)), TargetItem::Depth);
+    check(h.send(speed_order(-5.0)), TargetItem::Speed);
+    check(h.send(speed_order(30.0)), TargetItem::Speed);
 }
 
 // AC-017: 針路 370 は 10 に折り返し、Wrapped を載せる。360 と -10 も同じ
@@ -742,12 +828,7 @@ fn heading_outside_range_carries_wrapped() {
         let ev = h.send(heading_order(raw));
         assert_eq!(
             ev,
-            vec![updated_adj(
-                TargetItem::Heading,
-                hv(want),
-                hv(0.0),
-                RangeAdjustment::Wrapped
-            )],
+            vec![heading_updated_adj(want, 0.0, RangeAdjustment::Wrapped)],
             "raw={raw}"
         );
     }
@@ -761,12 +842,7 @@ fn depth_outside_range_carries_clamped() {
         let ev = h.send(depth_order(raw));
         assert_eq!(
             ev,
-            vec![updated_adj(
-                TargetItem::Depth,
-                dv(want),
-                dv(50.0),
-                RangeAdjustment::Clamped
-            )],
+            vec![depth_updated_adj(want, 50.0, RangeAdjustment::Clamped)],
             "raw={raw}"
         );
     }
@@ -780,12 +856,7 @@ fn speed_outside_range_carries_clamped() {
         let ev = h.send(speed_order(raw));
         assert_eq!(
             ev,
-            vec![updated_adj(
-                TargetItem::Speed,
-                sv(want),
-                sv(0.0),
-                RangeAdjustment::Clamped
-            )],
+            vec![speed_updated_adj(want, 0.0, RangeAdjustment::Clamped)],
             "raw={raw}"
         );
     }
@@ -796,13 +867,10 @@ fn speed_outside_range_carries_clamped() {
 fn seabed_hold_is_not_range_adjustment() {
     let mut h = OwnShipHarness::with_sea(Some(dp(100.0)), None, hdg(0.0), dp(50.0));
     let ev = h.send(depth_order(500.0));
-    assert!(matches!(
-        &ev[0],
-        OwnShipEvent::TargetUpdated {
-            adjustment: RangeAdjustment::InRange,
-            ..
-        }
-    ));
+    assert_eq!(
+        target_update(&ev[0]).map(|(_, adjustment)| adjustment),
+        Some(RangeAdjustment::InRange)
+    );
     assert!(ev.iter().any(is_held));
 }
 
@@ -810,15 +878,14 @@ fn seabed_hold_is_not_range_adjustment() {
 #[test]
 fn silent_cap_is_not_range_adjustment() {
     let mut h = OwnShipHarness::with_sea(Some(dp(300.0)), None, hdg(0.0), dp(50.0));
-    let _ = h.send(OwnShipOrder::Silent(SilentSwitch::Start));
+    let _ = h.send(SwitchSilent {
+        switch: SilentSwitch::Start,
+    });
     let ev = h.send(speed_order(12.0));
-    assert!(matches!(
-        &ev[0],
-        OwnShipEvent::TargetUpdated {
-            adjustment: RangeAdjustment::InRange,
-            ..
-        }
-    ));
+    assert_eq!(
+        target_update(&ev[0]).map(|(_, adjustment)| adjustment),
+        Some(RangeAdjustment::InRange)
+    );
     assert!(ev.iter().any(is_limited));
 }
 
@@ -835,18 +902,13 @@ fn step_orders_always_carry_in_range() {
         (TargetItem::Depth, StepDirection::Increase),   // 600 で頭打ち
         (TargetItem::Speed, StepDirection::Increase),   // 30 で頭打ち
     ] {
-        let ev = h.send(OwnShipOrder::Step {
+        let ev = h.send(StepTarget {
             item,
             direction: dir,
         });
-        assert!(
-            matches!(
-                &ev[0],
-                OwnShipEvent::TargetUpdated {
-                    adjustment: RangeAdjustment::InRange,
-                    ..
-                }
-            ),
+        assert_eq!(
+            target_update(&ev[0]).map(|(_, adjustment)| adjustment),
+            Some(RangeAdjustment::InRange),
             "{item:?} {dir:?}: {ev:?}"
         );
     }
@@ -864,18 +926,16 @@ fn adjusted_order_emits_single_target_updated() {
 // OwnShipOrder の全バリアントを網羅する match が、舵角・推進の出力を直接操作するバリアントの追加でコンパイルできなくなる
 #[test]
 fn own_ship_order_has_only_target_and_silent_variants() {
-    fn classify(o: &OwnShipOrder) -> &'static str {
-        match o {
-            OwnShipOrder::Heading(..) => "heading",
-            OwnShipOrder::Depth(..) => "depth",
-            OwnShipOrder::Speed(..) => "speed",
-            OwnShipOrder::Step { .. } => "step",
-            OwnShipOrder::Silent(_) => "silent",
-        }
+    fn classify(o: &dyn OwnShipOrder) -> &'static str {
+        let mut receiver: OrderName = OrderName { name: "" };
+        o.deliver(&mut receiver);
+        receiver.name
     }
     assert_eq!(classify(&heading_order(0.0)), "heading");
     assert_eq!(
-        classify(&OwnShipOrder::Silent(SilentSwitch::Start)),
+        classify(&SwitchSilent {
+            switch: SilentSwitch::Start
+        }),
         "silent"
     );
 }

@@ -6,14 +6,14 @@
 //! 命中の判定は、フレームの終わりの位置だけで見る。1 フレームは 1 秒以下（`FRAME_DELTA_MAX_SECONDS`）で、
 //! 魚雷は 1 フレームに約 21 m しか進まず、命中の直径 30 m より短いので、正面から来る魚雷が通り抜けない。
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use bevy::prelude::{Entity, World};
 
 use crate::units::{
     AngleSpan, Containment, Count, DecoyId, Depth, Detection, Distance, Finite, Heading,
-    HorizontalPosition, NoiseLevel, Party, Position, Presence, ReloadState, Seconds, Speed,
-    TargetId, TorpedoId,
+    HorizontalPosition, NoiseLevel, Party, Position, Presence, Seconds, Speed, TargetId, TorpedoId,
 };
 
 pub mod values;
@@ -25,14 +25,23 @@ pub mod testing;
 /// 魚雷を発射した側（`Party` と同じ。公開の名前を保つ）。
 pub use crate::units::Party as TorpedoSide;
 pub use crate::units::{DecoyStock, ReloadRemaining, TorpedoStock};
-pub use values::{
-    DecoyRefusal, GuidanceTarget, HitEntity, TargetDesignationRefusal, TorpedoRefusal,
-    TorpedoTarget, WeaponsEvent,
-};
+use crate::units::{Gate, impl_gate};
 use values::{
-    full_loadout, minus, next_decoy_id, next_torpedo_id, reload_after, reload_empty, reload_full,
-    reload_state,
+    ContactGuidance, DecoyGuidance, LastPositionGuidance, OwnShipGuidance, StraightGuidance, boxed,
+    full_loadout, guide, minus, next_decoy_id, next_torpedo_id, reload_after, reload_empty,
+    reload_full, reload_state,
 };
+pub use values::{
+    DecoyDeployed, DecoyRefusal, DecoyRefused, GuidanceReceiver, GuidanceTarget, HitContact,
+    HitDecoy, HitOwnShip, TargetDesignated, TargetDesignationRefusal, TargetDesignationRefused,
+    TargetLostHeadingToLastPosition, TorpedoEndedWithoutHit, TorpedoFired, TorpedoRefusal,
+    TorpedoRefused, TorpedoTarget, WeaponsFact, WeaponsReceiver,
+};
+
+/// 発射する実体の射程。添字は `Party` の宣言順。
+const RANGES: [Distance; 2] = [OWN_TORPEDO_RANGE, ENEMY_TORPEDO_RANGE];
+/// 魚雷の速さ。添字は `Party` の宣言順。
+const SPEEDS: [Speed; 2] = [OWN_TORPEDO_SPEED, ENEMY_TORPEDO_SPEED];
 
 // ---- 設計値（1.1）。テストプレイでの調整はここだけを変える -------------------------------------
 const OWN_TORPEDO_SPEED: Speed = Speed::from_const(40.0);
@@ -55,6 +64,9 @@ const DEFAULT_CONTACT_AHEAD: Distance = Distance::from_const(500.0);
 const DISTANCE_EPSILON: Distance = Distance::from_const(1e-3);
 /// 角度の境界の比較に使う許容差。
 const ANGLE_EPSILON: AngleSpan = AngleSpan::from_const(1e-3);
+
+/// 探知の決め方。`None` は接触の音源の有無だけで決める。`Some` は渡された探知中の一覧で決める。
+type Sensing<'a> = Option<&'a [TargetId]>;
 
 /// 発射する実体（自艦・敵艦）の位置と針路。
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -85,27 +97,17 @@ struct Contact {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum SeekState {
-    Seeking,
-    /// 探知を失った。最後に探知した位置へ向かう。
-    Lost(HorizontalPosition),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
 enum PauseState {
     Running,
     Paused,
 }
 
-/// 誘導の探知の決め方。
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Sensing<'a> {
-    /// 目標の探知は、渡された接触の音源の有無だけで決める。
-    FromContacts,
-    Listed(&'a [TargetId]),
-}
+impl_gate!(PauseState, [Some(()), None]);
 
 /// 航走中の魚雷。
+///
+/// `target` は探知した目標の ID（`None` は敵の魚雷が自艦を狙う）。`seek` は探知を失ったときの
+/// 最後に探知した位置（`None` は探知中）。出典: 2.2.5。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Torpedo {
     id: TorpedoId,
@@ -116,7 +118,7 @@ pub struct Torpedo {
     launch_heading: Heading,
     range_left: Distance,
     travelled: Distance,
-    seek: SeekState,
+    seek: Option<HorizontalPosition>,
 }
 
 impl Torpedo {
@@ -208,6 +210,8 @@ enum Preparation {
     Prepared,
 }
 
+impl_gate!(Preparation, [None, Some(())]);
+
 impl Default for Weapons {
     fn default() -> Weapons {
         Weapons {
@@ -290,6 +294,16 @@ impl Weapons {
         );
     }
 
+    /// 準備しているときだけ `Some`。
+    fn prepared_gate(&self) -> Option<()> {
+        self.prepared.gate()
+    }
+
+    /// 一時停止していないときだけ `Some`。
+    fn running_gate(&self) -> Option<()> {
+        self.pause.gate()
+    }
+
     // ---- 状態の照会（2.2.8） -------------------------------------------------------------------
 
     pub fn torpedo_stock(&self) -> TorpedoStock {
@@ -318,85 +332,104 @@ impl Weapons {
 
     // ---- 要求（2.2.1〜2.2.4） ------------------------------------------------------------------
 
-    /// CMD-07。探知中の一覧に無い ID は拒否し、指定中の目標を変えない。
-    pub fn designate_target(&mut self, target: TargetId, detected: &[TargetId]) -> WeaponsEvent {
-        if self.prepared == Preparation::NotPrepared {
-            return WeaponsEvent::NoEvent;
-        }
-        if !detected.contains(&target) {
-            return WeaponsEvent::TargetDesignationRefused {
-                reason: TargetDesignationRefusal::TargetNotDetected,
-            };
-        }
-        self.designated = Some(target);
-        WeaponsEvent::TargetDesignated { target }
+    /// CMD-07。探知中の一覧に無い ID は拒否し、指定中の目標を変えない。出来事は 0 件か 1 件。
+    pub fn designate_target(
+        &mut self,
+        target: TargetId,
+        detected: &[TargetId],
+    ) -> Vec<Box<dyn WeaponsFact>> {
+        self.prepared_gate().map_or_else(Vec::new, |()| {
+            detected
+                .iter()
+                .copied()
+                .find(|&listed| listed == target)
+                .map_or_else(
+                    || {
+                        vec![boxed(TargetDesignationRefused {
+                            reason: TargetDesignationRefusal::TargetNotDetected,
+                        })]
+                    },
+                    |target| {
+                        self.designated = Some(target);
+                        vec![boxed(TargetDesignated { target })]
+                    },
+                )
+        })
     }
 
     /// CMD-08。判定の順は設計 2.2.2 の表のとおりで、最初に当てはまった理由だけを返す。
-    pub fn fire_torpedo(&mut self, detected: &[TargetId]) -> WeaponsEvent {
-        if self.prepared == Preparation::NotPrepared {
-            return WeaponsEvent::NoEvent;
-        }
-        let refuse = |reason: TorpedoRefusal| WeaponsEvent::TorpedoRefused {
-            reason,
-            side: Party::OwnShip,
-        };
-        let Some(target) = self.designated else {
-            return refuse(TorpedoRefusal::NoTargetDesignated);
-        };
-        if !detected.contains(&target) {
-            return refuse(TorpedoRefusal::TargetNotDetected);
-        }
-        if self.torpedo_remaining.is_zero() {
-            return refuse(TorpedoRefusal::NoTorpedoRemaining);
-        }
-        if reload_state(self.reload) == ReloadState::Reloading {
-            return refuse(TorpedoRefusal::Reloading);
-        }
-        if self.torpedoes.len() >= MAX_FLYING_TORPEDOES.get() {
-            return refuse(TorpedoRefusal::TorpedoLimitReached);
-        }
-        self.torpedo_remaining = Count::of_len(self.torpedo_remaining.get() - 1);
-        self.fired_own = self.fired_own.increment();
-        self.reload = reload_full();
-        let torpedo = self.launch(
-            Party::OwnShip,
-            TorpedoTarget::Contact(target),
-            self.own_ship,
-        );
-        WeaponsEvent::TorpedoFired {
-            side: Party::OwnShip,
-            target: TorpedoTarget::Contact(target),
-            torpedo,
+    pub fn fire_torpedo(&mut self, detected: &[TargetId]) -> Vec<Box<dyn WeaponsFact>> {
+        self.prepared_gate().map_or_else(Vec::new, |()| {
+            self.check_fire(detected).map_or_else(
+                |reason| {
+                    vec![boxed(TorpedoRefused {
+                        reason,
+                        side: Party::OwnShip,
+                    })]
+                },
+                |target| self.fire_own(target),
+            )
+        })
+    }
+
+    /// CMD-08 の拒否の判定。判定の順は設計 2.2.2 の表のとおりで、最初に当てはまった理由を返す。
+    fn check_fire(&self, detected: &[TargetId]) -> Result<TargetId, TorpedoRefusal> {
+        let target = self.designated.ok_or(TorpedoRefusal::NoTargetDesignated)?;
+        let target = detected
+            .iter()
+            .copied()
+            .find(|&listed| listed == target)
+            .ok_or(TorpedoRefusal::TargetNotDetected)?;
+        self.torpedo_remaining
+            .occupancy()
+            .into_present()
+            .ok_or(TorpedoRefusal::NoTorpedoRemaining)?;
+        reload_state(self.reload)
+            .gate()
+            .ok_or(TorpedoRefusal::Reloading)?;
+        if self.torpedoes.len() < MAX_FLYING_TORPEDOES.get() {
+            Ok(target)
+        } else {
+            Err(TorpedoRefusal::TorpedoLimitReached)
         }
     }
 
-    /// 敵艦からの発射（C-06 → C-08）。残りと装填は数えない。準備の前は要求を捨てる。
-    pub fn fire_enemy_torpedo(&mut self, source: LaunchPose) -> WeaponsEvent {
-        if self.prepared == Preparation::NotPrepared {
-            return WeaponsEvent::NoEvent;
-        }
-        if self.torpedoes.len() >= MAX_FLYING_TORPEDOES.get() {
-            return WeaponsEvent::TorpedoRefused {
-                reason: TorpedoRefusal::TorpedoLimitReached,
-                side: Party::Enemy,
-            };
-        }
-        let torpedo = self.launch(Party::Enemy, TorpedoTarget::OwnShip, source);
-        WeaponsEvent::TorpedoFired {
-            side: Party::Enemy,
-            target: TorpedoTarget::OwnShip,
+    /// 判定を通った自艦の発射。残りと装填を減らす。
+    fn fire_own(&mut self, target: TargetId) -> Vec<Box<dyn WeaponsFact>> {
+        self.torpedo_remaining = Count::of_len(self.torpedo_remaining.get() - 1);
+        self.fired_own = self.fired_own.increment();
+        self.reload = reload_full();
+        let torpedo = self.launch(Party::OwnShip, Some(target), self.own_ship);
+        vec![boxed(TorpedoFired {
+            side: Party::OwnShip,
+            target: Some(target),
             torpedo,
-        }
+        })]
+    }
+
+    /// 敵艦からの発射（C-06 → C-08）。残りと装填は数えない。準備の前は要求を捨てる。
+    pub fn fire_enemy_torpedo(&mut self, source: LaunchPose) -> Vec<Box<dyn WeaponsFact>> {
+        self.prepared_gate().map_or_else(Vec::new, |()| {
+            if self.torpedoes.len() < MAX_FLYING_TORPEDOES.get() {
+                let torpedo = self.launch(Party::Enemy, None, source);
+                vec![boxed(TorpedoFired {
+                    side: Party::Enemy,
+                    target: None,
+                    torpedo,
+                })]
+            } else {
+                vec![boxed(TorpedoRefused {
+                    reason: TorpedoRefusal::TorpedoLimitReached,
+                    side: Party::Enemy,
+                })]
+            }
+        })
     }
 
     fn launch(&mut self, side: Party, target: TorpedoTarget, pose: LaunchPose) -> TorpedoId {
         let id = self.next_torpedo;
         self.next_torpedo = next_torpedo_id(id);
-        let range = match side {
-            Party::OwnShip => OWN_TORPEDO_RANGE,
-            Party::Enemy => ENEMY_TORPEDO_RANGE,
-        };
+        let range = RANGES[side as usize];
         self.torpedoes.push(Torpedo {
             id,
             side,
@@ -406,21 +439,26 @@ impl Weapons {
             launch_heading: pose.heading,
             range_left: range,
             travelled: Distance::from_const(0.0),
-            seek: SeekState::Seeking,
+            seek: None,
         });
         id
     }
 
     /// CMD-09。同時に働く数の上限は無い（DE-VW-03 は欠番）。拒否の理由は「残りが無い」だけ。
-    pub fn deploy_decoy(&mut self) -> WeaponsEvent {
-        if self.prepared == Preparation::NotPrepared {
-            return WeaponsEvent::NoEvent;
-        }
-        if self.decoy_remaining.get() == 0 {
-            return WeaponsEvent::DecoyRefused {
-                reason: DecoyRefusal::NoDecoyRemaining,
-            };
-        }
+    pub fn deploy_decoy(&mut self) -> Vec<Box<dyn WeaponsFact>> {
+        self.prepared_gate().map_or_else(Vec::new, |()| {
+            if self.decoy_remaining.get() != 0 {
+                self.deploy_one()
+            } else {
+                vec![boxed(DecoyRefused {
+                    reason: DecoyRefusal::NoDecoyRemaining,
+                })]
+            }
+        })
+    }
+
+    /// 残りがある放出。残りを 1 つ減らし、デコイを置く。
+    fn deploy_one(&mut self) -> Vec<Box<dyn WeaponsFact>> {
         let id = self.next_decoy;
         self.next_decoy = next_decoy_id(id);
         self.decoy_remaining = DecoyStock::saturating(self.decoy_remaining.get() - 1);
@@ -430,14 +468,14 @@ impl Weapons {
             position: self.own_ship.position,
             remaining: DECOY_LIFETIME,
         });
-        WeaponsEvent::DecoyDeployed
+        vec![boxed(DecoyDeployed)]
     }
 
     // ---- 航走・誘導・命中（2.2.5） -------------------------------------------------------------
 
     /// 目標の探知は、接触の音源の有無で決める。
-    pub fn advance(&mut self, dt: Seconds) -> Vec<WeaponsEvent> {
-        self.step(dt, Sensing::FromContacts)
+    pub fn advance(&mut self, dt: Seconds) -> Vec<Box<dyn WeaponsFact>> {
+        self.step(dt, None)
     }
 
     /// 目標の探知を、C-07 の探知中の一覧で決める。
@@ -445,43 +483,26 @@ impl Weapons {
         &mut self,
         dt: Seconds,
         detected: &[TargetId],
-    ) -> Vec<WeaponsEvent> {
-        self.step(dt, Sensing::Listed(detected))
+    ) -> Vec<Box<dyn WeaponsFact>> {
+        self.step(dt, Some(detected))
     }
 
-    fn step(&mut self, dt: Seconds, sensing: Sensing<'_>) -> Vec<WeaponsEvent> {
-        let mut events = Vec::new();
-        if self.pause == PauseState::Paused {
-            return events;
-        }
+    fn step(&mut self, dt: Seconds, sensing: Sensing<'_>) -> Vec<Box<dyn WeaponsFact>> {
+        self.running_gate()
+            .map_or_else(Vec::new, |()| self.run_frame(dt, sensing))
+    }
+
+    /// 一時停止していない 1 フレーム。
+    fn run_frame(&mut self, dt: Seconds, sensing: Sensing<'_>) -> Vec<Box<dyn WeaponsFact>> {
+        let mut events: Vec<Box<dyn WeaponsFact>> = Vec::new();
         let flying = std::mem::take(&mut self.torpedoes);
         for mut torpedo in flying {
-            if let Some(event) = self.update_seek_state(&mut torpedo, sensing) {
-                events.push(event);
-            }
-            let aim = self.aim(&torpedo, sensing);
-            self.advance_torpedo(&mut torpedo, aim, dt);
-            match self.resolve(&torpedo, sensing) {
-                Resolution::Hit(hit) => {
-                    if let HitEntity::Decoy(id) = hit {
-                        self.decoys.retain(|decoy| decoy.id != id);
-                    }
-                    self.record_end(torpedo.id);
-                    events.push(WeaponsEvent::Hit {
-                        hit,
-                        side: torpedo.side,
-                        torpedo: torpedo.id,
-                    });
-                }
-                Resolution::OutOfRange => {
-                    self.record_end(torpedo.id);
-                    events.push(WeaponsEvent::TorpedoEndedWithoutHit {
-                        side: torpedo.side,
-                        torpedo: torpedo.id,
-                    });
-                }
-                Resolution::Flying => self.torpedoes.push(torpedo),
-            }
+            events.extend(self.update_seek_state(&mut torpedo, sensing));
+            let aim: Box<dyn GuidanceTarget> = self.aim(&torpedo, sensing);
+            self.advance_torpedo(&mut torpedo, aim.as_ref(), dt);
+            let (event, still_flying) = self.settle(torpedo, sensing);
+            events.extend(event);
+            self.torpedoes.extend(still_flying);
         }
         self.reload = reload_after(self.reload, dt);
         for decoy in &mut self.decoys {
@@ -496,36 +517,35 @@ impl Weapons {
         &self,
         torpedo: &mut Torpedo,
         sensing: Sensing<'_>,
-    ) -> Option<WeaponsEvent> {
-        let TorpedoTarget::Contact(id) = torpedo.target else {
-            return None;
-        };
-        match (torpedo.seek, self.is_detected(id, sensing)) {
-            (SeekState::Seeking, Detection::NotDetected) => {
-                torpedo.seek = SeekState::Lost(self.contact(id).position);
-                Some(WeaponsEvent::TargetLostHeadingToLastPosition {
-                    torpedo: torpedo.id,
-                })
-            }
-            // 再探知したら誘導をやり直す（U-CM-10 未確定のため仮）。
-            (SeekState::Lost(_), Detection::Detected) => {
-                torpedo.seek = SeekState::Seeking;
-                None
-            }
-            _ => None,
-        }
+    ) -> Option<Box<dyn WeaponsFact>> {
+        let id = torpedo.target?;
+        let detection: Detection = self.is_detected(id, sensing);
+        let newly_lost: Option<()> = detection
+            .gate()
+            .map_or(Some(()), |()| None)
+            .and_then(|()| torpedo.seek.map_or(Some(()), |_| None));
+        // 再探知したら誘導をやり直す（U-CM-10 未確定のため仮）。
+        let regained: Option<()> = detection.gate().and_then(|()| torpedo.seek.map(|_| ()));
+        let last_position: HorizontalPosition = self.contact(id).position;
+        newly_lost
+            .into_iter()
+            .for_each(|()| torpedo.seek = Some(last_position));
+        regained.into_iter().for_each(|()| torpedo.seek = None);
+        newly_lost.map(|()| {
+            boxed(TargetLostHeadingToLastPosition {
+                torpedo: torpedo.id,
+            })
+        })
     }
 
     fn is_detected(&self, id: TargetId, sensing: Sensing<'_>) -> Detection {
-        let listed = match sensing {
-            Sensing::FromContacts => true,
-            Sensing::Listed(ids) => ids.contains(&id),
-        };
-        if listed && self.contact(id).source == Presence::Present {
-            Detection::Detected
-        } else {
-            Detection::NotDetected
-        }
+        let listed: Option<()> = sensing.map_or(Some(()), |ids| {
+            ids.iter().copied().find(|&listed| listed == id).map(|_| ())
+        });
+        let present = self.contact(id).source.into_present();
+        listed
+            .and(present)
+            .map_or(Detection::NotDetected, |()| Detection::Detected)
     }
 
     fn contact(&self, id: TargetId) -> Contact {
@@ -548,66 +568,95 @@ impl Weapons {
     }
 
     /// 追う先を決める。(1) 探索範囲で雑音が最大かつ目標より大きいデコイ (2) 目標 (3) 直進。
-    fn aim(&self, torpedo: &Torpedo, sensing: Sensing<'_>) -> Aim {
-        let (target_noise, target_point, detected) = match torpedo.target {
-            TorpedoTarget::Contact(id) => {
-                let contact = self.contact(id);
-                (
-                    contact.noise,
-                    contact.position,
-                    self.is_detected(id, sensing),
-                )
-            }
-            TorpedoTarget::OwnShip => (
-                self.own_noise,
-                self.own_ship.position.horizontal(),
-                Detection::Detected,
-            ),
-        };
+    fn aim(&self, torpedo: &Torpedo, sensing: Sensing<'_>) -> Box<dyn GuidanceTarget> {
+        let (target_noise, target_point, detected): (NoiseLevel, HorizontalPosition, Detection) =
+            torpedo.target.map_or_else(
+                || {
+                    (
+                        self.own_noise,
+                        self.own_ship.position.horizontal(),
+                        Detection::Detected,
+                    )
+                },
+                |id| {
+                    let contact = self.contact(id);
+                    (
+                        contact.noise,
+                        contact.position,
+                        self.is_detected(id, sensing),
+                    )
+                },
+            );
         let louder_decoy = self
             .decoys
             .iter()
             .filter(|decoy| decoy.noise() > target_noise)
-            .filter(|decoy| in_seeker(torpedo, decoy.position.horizontal()) == Containment::Inside)
+            .filter_map(|decoy| inside_gate(torpedo, decoy.position.horizontal()).map(|()| decoy))
             .max_by(|a, b| {
                 a.noise()
                     .partial_cmp(&b.noise())
-                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .unwrap_or(Ordering::Equal)
                     .then_with(|| {
                         let da = range_to(torpedo.position, a.position.horizontal());
                         let db = range_to(torpedo.position, b.position.horizontal());
-                        db.partial_cmp(&da).unwrap_or(std::cmp::Ordering::Equal)
+                        db.partial_cmp(&da).unwrap_or(Ordering::Equal)
                     })
             });
-        if let Some(decoy) = louder_decoy {
-            return Aim::Decoy(decoy.id, decoy.position.horizontal());
-        }
-        if detected == Detection::NotDetected {
-            return match torpedo.seek {
-                SeekState::Lost(position) => Aim::Last(position),
-                SeekState::Seeking => Aim::Straight,
-            };
-        }
-        if in_seeker(torpedo, target_point) == Containment::Inside {
-            return match torpedo.target {
-                TorpedoTarget::Contact(id) => Aim::Contact(id, target_point),
-                TorpedoTarget::OwnShip => Aim::OwnShip(target_point),
-            };
-        }
-        Aim::Straight
+        louder_decoy.map_or_else(
+            || self.aim_at(torpedo, target_point, detected),
+            |decoy| {
+                guide(DecoyGuidance {
+                    id: decoy.id,
+                    position: decoy.position.horizontal(),
+                })
+            },
+        )
     }
 
-    fn advance_torpedo(&self, torpedo: &mut Torpedo, aim: Aim, dt: Seconds) {
+    /// 探知の結果で追う先を決める。探知を失っていれば最後の位置（または直進）、探知中なら探索範囲の内の目標。
+    fn aim_at(
+        &self,
+        torpedo: &Torpedo,
+        target_point: HorizontalPosition,
+        detected: Detection,
+    ) -> Box<dyn GuidanceTarget> {
+        detected.gate().map_or_else(
+            || {
+                torpedo.seek.map_or_else(
+                    || guide(StraightGuidance),
+                    |position| guide(LastPositionGuidance { position }),
+                )
+            },
+            |()| {
+                inside_gate(torpedo, target_point).map_or_else(
+                    || guide(StraightGuidance),
+                    |()| self.target_aim(torpedo, target_point),
+                )
+            },
+        )
+    }
+
+    /// 目標の種類ごとの追う先（探索範囲の内にあるとき）。
+    fn target_aim(&self, torpedo: &Torpedo, point: HorizontalPosition) -> Box<dyn GuidanceTarget> {
+        torpedo.target.map_or_else(
+            || guide(OwnShipGuidance { position: point }),
+            |id| {
+                guide(ContactGuidance {
+                    id,
+                    position: point,
+                })
+            },
+        )
+    }
+
+    fn advance_torpedo(&self, torpedo: &mut Torpedo, aim: &dyn GuidanceTarget, dt: Seconds) {
         let steer_to = aim
             .point()
             .filter(|point| range_to(torpedo.position, *point).get() > DISTANCE_EPSILON.get());
-        if let Some(point) = steer_to {
+        steer_to.into_iter().for_each(|point| {
             torpedo.heading = bearing_to(torpedo.position, point);
-        }
-        let speed = match torpedo.side {
-            Party::OwnShip => OWN_TORPEDO_SPEED,
-            Party::Enemy => ENEMY_TORPEDO_SPEED,
-        };
+        });
+        let speed = SPEEDS[torpedo.side as usize];
         let step = (speed.to_mps().get() * dt.get()).min(torpedo.range_left.get());
         let step_m = Distance::saturating(Finite::or_zero(step));
         torpedo.position = offset_ahead(torpedo.position, torpedo.heading, step_m);
@@ -617,43 +666,99 @@ impl Weapons {
             Distance::saturating(Finite::or_zero(torpedo.range_left.get() - step_m.get()));
     }
 
-    /// 命中は、デコイを先にし、同じ種類は近い方を当たりにする。1 発は 1 回しか当たらない。
-    fn resolve(&self, torpedo: &Torpedo, sensing: Sensing<'_>) -> Resolution {
-        if torpedo.travelled.get() > SAFE_TRAVEL.get() {
-            let decoy_hit = self
-                .decoys
-                .iter()
-                .map(|decoy| {
-                    (
-                        decoy.id,
-                        range_to(torpedo.position, decoy.position.horizontal()),
-                    )
+    /// 1 フレームの終わりに、命中か航走の終了かを決める。残るときは魚雷を返す。
+    /// 命中は、フレームの終わりで、航走が安全距離を超えたあとだけ見る。デコイを先にし、
+    /// 同じ種類は近い方を当たりにする。命中のとき、当たったデコイは消す。1 発は 1 回しか当たらない。
+    /// 命中と航走の終了は、どちらも出来事を 1 つ返す。
+    fn settle(
+        &mut self,
+        torpedo: Torpedo,
+        sensing: Sensing<'_>,
+    ) -> (Option<Box<dyn WeaponsFact>>, Option<Torpedo>) {
+        let safe: Option<()> = if torpedo.travelled.get() > SAFE_TRAVEL.get() {
+            Some(())
+        } else {
+            None
+        };
+        let decoy: Option<DecoyId> = safe.and_then(|()| self.decoy_hit(&torpedo));
+        let hit: Option<Box<dyn WeaponsFact>> = decoy
+            .map(|id| {
+                self.decoys.retain(|decoy| decoy.id != id);
+                self.record_end(torpedo.id);
+                boxed(HitDecoy {
+                    side: torpedo.side,
+                    torpedo: torpedo.id,
+                    decoy: id,
                 })
-                .filter(|(_, distance)| distance.get() <= HIT_RADIUS.get())
-                .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-            if let Some((id, _)) = decoy_hit {
-                return Resolution::Hit(HitEntity::Decoy(id));
-            }
-            let target_hit = match torpedo.target {
-                TorpedoTarget::Contact(id) => (self.is_detected(id, sensing)
-                    == Detection::Detected
-                    && range_to(torpedo.position, self.contact(id).position).get()
-                        <= HIT_RADIUS.get())
-                .then_some(HitEntity::Contact(id)),
-                TorpedoTarget::OwnShip => {
-                    (range_to(torpedo.position, self.own_ship.position.horizontal()).get()
-                        <= HIT_RADIUS.get())
-                    .then_some(HitEntity::OwnShip)
+            })
+            .or_else(|| {
+                safe.and_then(|()| self.target_hit(&torpedo, sensing))
+                    .inspect(|_| self.record_end(torpedo.id))
+            });
+        let ended: Option<()> = if torpedo.range_left.get() <= DISTANCE_EPSILON.get() {
+            Some(())
+        } else {
+            None
+        };
+        let event: Option<Box<dyn WeaponsFact>> = hit.or_else(|| {
+            ended.map(|()| {
+                self.record_end(torpedo.id);
+                boxed(TorpedoEndedWithoutHit {
+                    side: torpedo.side,
+                    torpedo: torpedo.id,
+                })
+            })
+        });
+        let still_flying: Option<Torpedo> = event.as_ref().map_or(Some(torpedo), |_| None);
+        (event, still_flying)
+    }
+
+    /// 命中したデコイの ID。魚雷の位置から命中の半径の内にある一番近いデコイ。
+    fn decoy_hit(&self, torpedo: &Torpedo) -> Option<DecoyId> {
+        self.decoys
+            .iter()
+            .map(|decoy| {
+                (
+                    decoy.id,
+                    range_to(torpedo.position, decoy.position.horizontal()),
+                )
+            })
+            .filter(|(_, distance)| distance.get() <= HIT_RADIUS.get())
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(Ordering::Equal))
+            .map(|(id, _)| id)
+    }
+
+    /// 目標に当たったか。探知中の目標に限る（自艦の魚雷は、自艦に届いたときだけ）。
+    fn target_hit(&self, torpedo: &Torpedo, sensing: Sensing<'_>) -> Option<Box<dyn WeaponsFact>> {
+        torpedo.target.map_or_else(
+            || {
+                if range_to(torpedo.position, self.own_ship.position.horizontal()).get()
+                    <= HIT_RADIUS.get()
+                {
+                    Some(boxed(HitOwnShip {
+                        side: torpedo.side,
+                        torpedo: torpedo.id,
+                    }))
+                } else {
+                    None
                 }
-            };
-            if let Some(hit) = target_hit {
-                return Resolution::Hit(hit);
-            }
-        }
-        if torpedo.range_left.get() <= DISTANCE_EPSILON.get() {
-            return Resolution::OutOfRange;
-        }
-        Resolution::Flying
+            },
+            |id| {
+                self.is_detected(id, sensing).gate().and_then(|()| {
+                    if range_to(torpedo.position, self.contact(id).position).get()
+                        <= HIT_RADIUS.get()
+                    {
+                        Some(boxed(HitContact {
+                            side: torpedo.side,
+                            torpedo: torpedo.id,
+                            target: id,
+                        }))
+                    } else {
+                        None
+                    }
+                })
+            },
+        )
     }
 
     #[cfg(feature = "test-support")]
@@ -663,41 +768,6 @@ impl Weapons {
 
     #[cfg(not(feature = "test-support"))]
     fn record_end(&mut self, _id: TorpedoId) {}
-}
-
-enum Resolution {
-    Hit(HitEntity),
-    OutOfRange,
-    Flying,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Aim {
-    Decoy(DecoyId, HorizontalPosition),
-    Contact(TargetId, HorizontalPosition),
-    OwnShip(HorizontalPosition),
-    Last(HorizontalPosition),
-    Straight,
-}
-
-impl Aim {
-    fn point(self) -> Option<HorizontalPosition> {
-        match self {
-            Aim::Decoy(_, p) | Aim::Contact(_, p) | Aim::OwnShip(p) | Aim::Last(p) => Some(p),
-            Aim::Straight => None,
-        }
-    }
-
-    #[cfg(feature = "test-support")]
-    fn guidance(self) -> GuidanceTarget {
-        match self {
-            Aim::Decoy(id, _) => GuidanceTarget::Decoy(id),
-            Aim::Contact(id, _) => GuidanceTarget::Contact(id),
-            Aim::OwnShip(_) => GuidanceTarget::OwnShip,
-            Aim::Last(p) => GuidanceTarget::LastPosition(p),
-            Aim::Straight => GuidanceTarget::Straight,
-        }
-    }
 }
 
 // ---- 幾何 ------------------------------------------------------------------------------------
@@ -727,6 +797,11 @@ fn offset_ahead(
 }
 
 /// 点が魚雷のシーカーの探索範囲（前方 ±60°、800 m 以内）にあるか。境界は含む。
+/// 点が探索範囲の内にあるときだけ `Some`。
+fn inside_gate(torpedo: &Torpedo, point: HorizontalPosition) -> Option<()> {
+    in_seeker(torpedo, point).gate()
+}
+
 fn in_seeker(torpedo: &Torpedo, point: HorizontalPosition) -> Containment {
     let distance = range_to(torpedo.position, point).get();
     if distance > SEEKER_RANGE.get() + DISTANCE_EPSILON.get() {

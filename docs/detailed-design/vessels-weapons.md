@@ -129,6 +129,34 @@ C-06 は下令を受け付けない。要求の公開インターフェイスは
 | 敵艦の行動が変わった（戦意を失った） | 対象の敵艦、敵艦の種別 | C-13、C-10（NTF-11 の戦意喪失の演出の開始は、C-14 が C-09 の「放送が敵艦に届いた」から作る。C-14 は C-06 を読まない） |
 命中後の敵艦の状態（撃沈など）と、それを知らせる出来事は、U-CM-09 が決まるまで公開しない。
 
+#### 型での表し方（change-design branching の CR-002、コードは CR-010・CR-015）
+
+2.1.4 の状態と遷移の表、2.1.5 の出来事の表は、振る舞いの仕様として残す。以下は実装（CR-010・CR-015）で確定した形である。
+
+行動の持ち方（行動の軸）:
+
+| 行動 | 表し方 | 持つ値 |
+|---|---|---|
+| 経路の航行 | `Stance::Cruising`（`EnemyState::track` が `None`） | なし |
+| 追跡 | `Stance::Pursuing`（`EnemyState::track` が `Some(ChaseTrack)`） | `ChaseTrack { position, lost_since }`。`lost_since` は探知を失った時刻で、数えていなければ `None` |
+
+- 行動は、値を持たない列挙 `Stance`（`Cruising`・`Pursuing`）と、追跡の位置を持つ `Option<ChaseTrack>` で表す。行動の種類は `Vessel::stance()`（`track` の有無）で読む。「行動の trait を `Box<dyn ..>` で持ち、今の型が次の型を返す」形は採らなかった。`Stance` を値を持たない列挙にしないと、`STANCE_FIGHTING_TABLE[stance as usize]` のような行動 × 戦意の表と、`Stance::ALL` による全部の組のテストが書けないためである
+- 戦意（あり / 喪失）は、値を持たない列挙 `Fighting`（`Active`・`Lost`）のまま、行動とは別の軸で持つ。1 つの列挙にまとめない（2.1.4 の決定）。戦意があるときだけ通すゲートは `ACTIVE_GATE`（`Option<()>` の表）で引く
+- 表の読み方: 遷移の表の「契機」（探知した / 探知を失った / 30 秒がたった / 放送が届いた）は、`Vessel` のメソッドが `track` を `Option` のメソッドで読み書きして表す。受け付けない契機は、`Option` が `None` のままで何もしない。「戦意が喪失のときは遷移しない」と「放送が届いたら戦意を失い、追跡中なら経路の航行へ戻す」は、行動の種類と戦意の 2 次元の表 `STANCE_FIGHTING_TABLE`（行 `Stance`、列 `Fighting`、値 `Reaction`。全 2 × 2 組を 1 回ずつ引く）で引く
+- 種別ごとの値（巡航と追跡の速さ、雑音、聞き手の種類・深さ・死角、実体の印）は、`EntityKind::ALL` の宣言順の添字で引く `ENTITY_ROWS` の表に持つ
+- 実装は `src/vessels/mod.rs` にまとめる。2.1.4 の遷移の表と、上の `STANCE_FIGHTING_TABLE` が、全部の契機 × 行動 × 戦意の組のテストの期待する値の出典になる
+- 30 秒の数え方（起点は「探知を失った」の受け取り時刻、数え中の再通知で起点を変えない）は変えない。起点は `ChaseTrack::lost_since` が持つ
+
+出来事の型（2.1.5。3 つとも、対象の敵艦と敵艦の種別が同じ項目なので、構造体と値を持たない種類の列挙に分ける。`VesselEvent { vessel, kind, change }` と `VesselChange`）:
+
+| 出来事 | 型 | `VesselChange` |
+|---|---|---|
+| 敵艦の行動が変わった（追跡を始めた） | `VesselEvent` | `ChaseStarted` |
+| 敵艦の行動が変わった（追跡をやめた） | `VesselEvent` | `ChaseEnded` |
+| 敵艦の行動が変わった（戦意を失った） | `VesselEvent` | `MoraleLost` |
+
+受け手（C-13・C-10）は、`VesselChange` ごとの反応を値を持たない列挙の表で引く。反応しない種類も、空の反応として表に残す。受け手の trait は置かない（場合ごとの型にしなかったのは、3 つとも同じ項目を持ち、違いが種類だけのため）。
+
 #### 2.1.6 印（公開）
 
 | 印 | 付く実体 |
@@ -286,6 +314,17 @@ DE-11（届く範囲に敵艦がいない）は拒否ではないため、理由
 
 C-10 は「航走中の魚雷」の発射した側を見て、交戦の区分（AC-078）を決める。
 
+#### 型での表し方（change-design branching の CR-002、コードは CR-009・CR-015）
+
+2.2.5 の誘導の規則、2.2.7 の出来事と列挙の表は、振る舞いの仕様として残す。以下は実装（CR-009・CR-015）で確定した形である。
+
+- 出来事（2.2.7）は、場合ごとの型 11 個（`TargetDesignated`・`TargetDesignationRefused`・`TorpedoFired`・`TorpedoRefused`・`HitDecoy`・`HitContact`・`HitOwnShip`・`TorpedoEndedWithoutHit`・`TargetLostHeadingToLastPosition`・`DecoyDeployed`・`DecoyRefused`）にする。共通の trait は `WeaponsFact`（`deliver`）で、出来事は出した順に `Vec<Box<dyn WeaponsFact>>` へ溜める。受け手（C-13・C-10・C-14・C-11・C-04）は、場合ごとにメソッドを 1 つ持つ trait `WeaponsReceiver`（11 メソッド、既定の実装なし）を実装し、その場合を使わない受け手は空の実装を書く。「何も起きなかった」を表す場合は型にせず、出来事を出さない（空の並びが「何も起きない」）
+- 場合に付く「発射した側」「目標」は、値の型で持つ。命中の対象（旧 `HitEntity`）は、当たった実体ごとの型（`HitDecoy`・`HitContact`・`HitOwnShip`）に分けた。誘導の追う先は、trait `GuidanceTarget`（`point`・`deliver`）と、場合ごとの型 5 個（`DecoyGuidance`・`ContactGuidance`・`OwnShipGuidance`・`LastPositionGuidance`・`StraightGuidance`）にした。受け手は `GuidanceReceiver`（5 メソッド）で、`aim` は `Box<dyn GuidanceTarget>` を返す
+- 魚雷の目標（`TorpedoTarget`）は、`Option<TargetId>` にした（`None` が自艦を狙う敵の魚雷）。探索の状態（旧 `SeekState`）は `Torpedo::seek: Option<HorizontalPosition>`（`None` が探知中、`Some` が探知を失った位置）、探知の入力（旧 `Sensing`）は `Option<&[TargetId]>`（`None` が接触の音源で決める）にした。場合ごとの型にしなかったのは、どれも場合が 2 つで、データを持つ側が 1 つだけなので、`Option` のメソッド（`map_or_else`・`and`）で足りるためである
+- 拒否の理由（`TorpedoRefusal`・`DecoyRefusal`・`BroadcastRefusal`・`TargetDesignationRefusal`）は、値を持たない列挙のまま残す。値ごとの文言・DE の対応は、上の「列挙値の名前と DE の対応」の表と 1 対 1 の `const` の表で引く
+- 魚雷の誘導の状態（追っている先が目標・デコイ・直前の位置のどれか、探知を失ったか）は、上の `Option` と `GuidanceTarget` の型で表す。2.2.5 の「次の順で追う先を決める」(1)(2)(3) は、`aim` が順に `Option` を引いて追う先の型を返す形にした。装填・発射の準備（`Preparation`）と一時停止（`PauseState`）は、値を持たない列挙のまま残し、「準備の前は要求を捨てる」「装填中は拒否する」「一時停止中は何もしない」は、宣言順の添字で引く `Option<()>` のゲートで書く。状態ごとの型と trait にしなかったのは、これらの状態が値を持たず、状態ごとに変わる振る舞いが「通す / 通さない」の 1 つだけのためである。発射した側（`TorpedoSide`）による射程・速さは、射程・速さの表を宣言順の添字で引く（自艦が添字 0）。命中・航走終了の結果は、`decoy_hit` が `Option<DecoyId>`、`target_hit` が `map_or_else` と、算術比較の `if` で `HitContact`・`HitOwnShip` を作り、`hit.or_else(..)` で命中と航走の終了を分ける
+- 受け手ごとに、全部の場合を 1 回ずつ渡して、反応する場合と反応しない場合が元の `match` の枝と同じであることを確かめるテストを置く
+
 ### 2.3 C-09 UQC 放送
 
 #### 2.3.1 放送する曲を使えるかどうかの設定（CMD-17）
@@ -336,6 +375,8 @@ C-10 は「航走中の魚雷」の発射した側を見て、交戦の区分（
 | 放送が敵艦に届いた | 対象（受け手の実体） | C-06、C-13、C-10、C-14（NTF-11 の戦意喪失の演出の開始） |
 | 届く範囲に敵艦がいない | なし | C-13 |
 | 放送が終わった | なし | C-14（NTF-11 の終了）、C-30（通知経由） |
+
+型での表し方（コードは CR-010・CR-015）: 5 つの出来事は、場合ごとの型 5 個（`BroadcastStarted`・`BroadcastRefused { reason }`・`ReachedEnemy { target }`・`NoEnemyInRange`・`BroadcastEnded`）と、共通の trait `UqcFact`（`deliver`）で表す（2.2.7 と同じ決まり）。受け手は `UqcReceiver`（5 メソッド、既定の実装なし）で、出来事は出した順に `Vec<Box<dyn UqcFact>>` へ溜める。放送の状態（放送していない / 放送中）は、`Option<Seconds>`（残り時間。`None` が放送していない）で持ち、一時停止は `Option<Paused>`（`None` が動いている）で持つ。状態ごとの型と trait にしなかったのは、放送中だけが残り時間という値を持つ 2 状態で、`Option` のメソッド（`map_or`・`map_or_else`）で足りるためである。放送中の「放送を始める」を受け付けない遷移（DE-VW-04）は、曲の可否の拒否の表 `MUSIC_REFUSAL`（行は曲の可否）の後ろに `.or(remaining.map(AlreadyBroadcasting))` を足して表す。
 
 #### 2.3.5 印（公開）
 

@@ -13,7 +13,7 @@ pub mod vessel_look;
 use bevy::prelude::*;
 
 use crate::app::{ActiveBackend, Backend, CurrentClock};
-use crate::units::{FrameDeltaSeconds, MissionClock, Seconds};
+use crate::units::{Containment, Enablement, Finite, FrameDeltaSeconds, MissionClock, Seconds};
 
 pub use quality::{EffectQuality, QualityProfile};
 
@@ -51,15 +51,36 @@ pub fn step_seconds(
     clock: Option<MissionClock>,
     engine_delta: FrameDeltaSeconds,
 ) -> FrameDeltaSeconds {
-    match clock {
-        Some(MissionClock::Running(dt)) => dt,
-        Some(MissionClock::Stopped) => FrameDeltaSeconds::ZERO,
-        None => engine_delta,
-    }
+    clock.map_or(engine_delta, |c| c.delta())
 }
 
 pub(crate) fn backend_of(active: Option<&ActiveBackend>) -> Backend {
     active.map_or(Backend::WebGl2, |a| a.0)
+}
+
+/// 有効のときだけ値を持つ。宣言順の添字（`Enabled` が 0）で引く。
+pub(crate) fn when_enabled<T>(enablement: Enablement, value: T) -> Option<T> {
+    [Some(value), None]
+        .into_iter()
+        .nth(enablement as usize)
+        .flatten()
+}
+
+/// 内側のときだけ値を持つ。宣言順の添字（`Inside` が 0）で引く。
+pub(crate) fn when_inside<T>(containment: Containment, value: T) -> Option<T> {
+    [Some(value), None]
+        .into_iter()
+        .nth(containment as usize)
+        .flatten()
+}
+
+/// 3 つの成分がすべて有限のときだけ値を持つ（`Vec3::is_finite` の代わり。2.4）。
+pub(crate) fn finite_point(point: Vec3) -> Option<Vec3> {
+    Finite::new(point.x)
+        .ok()
+        .and_then(|_| Finite::new(point.y).ok())
+        .and_then(|_| Finite::new(point.z).ok())
+        .map(|_| point)
 }
 
 pub struct EffectsPlugin;
@@ -114,7 +135,7 @@ mod tests {
     fn paused_clock_freezes_effects() {
         assert_eq!(
             step_seconds(
-                Some(MissionClock::Stopped),
+                Some(MissionClock::stopped()),
                 FrameDeltaSeconds::from_engine(0.5)
             )
             .get(),
@@ -128,7 +149,7 @@ mod tests {
             FrameDeltaSeconds::new(Finite::new(0.25).expect("有限")).expect("0〜1");
         assert_eq!(
             step_seconds(
-                Some(MissionClock::Running(dt)),
+                Some(MissionClock::with_delta(dt)),
                 FrameDeltaSeconds::from_engine(0.9)
             )
             .get(),

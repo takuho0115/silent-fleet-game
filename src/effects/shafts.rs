@@ -6,14 +6,14 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use super::motion::{ice_shaft_factor, wrap_around};
-use super::{EffectSettings, backend_of};
+use super::{EffectSettings, backend_of, finite_point, when_inside};
 use crate::app::ActiveBackend;
 use crate::camera::{MainCamera, depth_at};
 use crate::environment::{shaft_strength, water_state};
 use crate::ocean::OceanEnvironment;
 use crate::units::{
-    Count, Distance, Finite, HorizontalPosition, ItemIndex, NoiseChannel, NoiseSeed, SignedMetres,
-    UnitFraction,
+    Count, Depth, Distance, Finite, HorizontalPosition, ItemIndex, NoiseChannel, NoiseSeed,
+    SignedMetres, UnitFraction,
 };
 
 const SHAFT_POOL: Count = Count::from_const(24);
@@ -24,6 +24,9 @@ const SHAFT_TILT: Vec3 = Vec3::new(0.18, 1.0, 0.1);
 const SHAFT_TEXTURE_W: Count = Count::from_const(32);
 const SHAFT_TEXTURE_H: Count = Count::from_const(128);
 const SHAFT_ALPHA: UnitFraction = UnitFraction::from_const(0.22);
+/// 色の係数。氷盤の下では青白くする（0.7）。氷盤が無いときは 1。
+const TINT_UNDER_ICE: UnitFraction = UnitFraction::from_const(0.7);
+const TINT_OPEN_WATER: UnitFraction = UnitFraction::from_const(1.0);
 
 #[derive(Component)]
 pub(super) struct ShaftCard {
@@ -87,33 +90,33 @@ pub(super) fn spawn_shafts(
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     images: Option<ResMut<Assets<Image>>>,
 ) {
-    let (Some(mut meshes), Some(mut materials), Some(mut images)) = (meshes, materials, images)
-    else {
-        return;
-    };
-    let texture: Handle<Image> = images.add(shaft_image());
-    let material: Handle<StandardMaterial> = materials.add(StandardMaterial {
-        base_color: Color::linear_rgba(0.6, 0.85, 1.0, 0.0),
-        base_color_texture: Some(texture),
-        unlit: true,
-        alpha_mode: AlphaMode::Add,
-        double_sided: true,
-        cull_mode: None,
-        ..default()
-    });
-    let card: Handle<Mesh> = meshes.add(Rectangle::new(1.0, 1.0));
-    for slot in 0..SHAFT_POOL.get() {
-        commands.spawn((
-            ShaftCard {
-                slot: ItemIndex::new(slot),
-            },
-            Mesh3d(card.clone()),
-            MeshMaterial3d(material.clone()),
-            Transform::default(),
-            Visibility::Hidden,
-        ));
-    }
-    commands.insert_resource(ShaftMaterial(material));
+    meshes.zip(materials).zip(images).into_iter().for_each(
+        |((mut meshes, mut materials), mut images)| {
+            let texture: Handle<Image> = images.add(shaft_image());
+            let material: Handle<StandardMaterial> = materials.add(StandardMaterial {
+                base_color: Color::linear_rgba(0.6, 0.85, 1.0, 0.0),
+                base_color_texture: Some(texture),
+                unlit: true,
+                alpha_mode: AlphaMode::Add,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            });
+            let card: Handle<Mesh> = meshes.add(Rectangle::new(1.0, 1.0));
+            for slot in 0..SHAFT_POOL.get() {
+                commands.spawn((
+                    ShaftCard {
+                        slot: ItemIndex::new(slot),
+                    },
+                    Mesh3d(card.clone()),
+                    MeshMaterial3d(material.clone()),
+                    Transform::default(),
+                    Visibility::Hidden,
+                ));
+            }
+            commands.insert_resource(ShaftMaterial(material));
+        },
+    );
 }
 
 pub(super) fn update_shafts(
@@ -125,73 +128,82 @@ pub(super) fn update_shafts(
     camera: Query<&Transform, (With<MainCamera>, Without<ShaftCard>)>,
     mut cards: Query<(&ShaftCard, &mut Transform, &mut Visibility)>,
 ) {
-    let Ok(eye) = camera.single() else {
-        return;
-    };
-    let center: Vec3 = eye.translation;
-    let Some(depth) = depth_at(center).filter(|_| center.is_finite()) else {
-        return;
-    };
+    // カメラが無いときと、位置・深度が有限でないときは動かさない（SE-11）。
+    let frame: Option<(Vec3, Depth)> =
+        camera
+            .single()
+            .ok()
+            .map(|eye| eye.translation)
+            .and_then(|center| {
+                finite_point(center)
+                    .and_then(depth_at)
+                    .map(|depth| (center, depth))
+            });
     let profile = settings.profile(backend_of(backend.as_deref()));
-    let ice = ocean.as_deref().and_then(|ocean| {
-        let east: Finite = Finite::new(center.x).ok()?;
-        let north: Finite = Finite::new(-center.z).ok()?;
-        ocean.ice_underside(HorizontalPosition::new(east, north))
-    });
-    let strength: UnitFraction =
-        UnitFraction::from_raw_clamped(shaft_strength(depth).get() * ice_shaft_factor(ice).get());
-    let active: Count = if strength.get() > 0.01 {
-        Count::of_len(profile.shaft_cards.get().min(SHAFT_POOL.get()))
-    } else {
-        Count::ZERO
-    };
-
-    if let (Some(handle), Some(materials)) = (material, materials.as_deref_mut())
-        && let Some(mut asset) = materials.get_mut(&handle.0)
-    {
-        let sun = water_state(depth).sun_color;
-        // 氷盤の下では青白くする。
-        let tint: UnitFraction = if ice.is_some() {
-            UnitFraction::from_const(0.7)
+    frame.into_iter().for_each(|(center, depth)| {
+        let ice: Option<Depth> = ocean.as_deref().and_then(|ocean| {
+            let east: Finite = Finite::new(center.x).ok()?;
+            let north: Finite = Finite::new(-center.z).ok()?;
+            ocean.ice_underside(HorizontalPosition::new(east, north))
+        });
+        let strength: UnitFraction = UnitFraction::from_raw_clamped(
+            shaft_strength(depth).get() * ice_shaft_factor(ice).get(),
+        );
+        let active: Count = if strength.get() > 0.01 {
+            Count::of_len(profile.shaft_cards.get().min(SHAFT_POOL.get()))
         } else {
-            UnitFraction::from_const(1.0)
+            Count::ZERO
         };
-        asset.base_color = Color::linear_rgba(
-            sun.red.get() * tint.get(),
-            sun.green.get(),
-            sun.blue.get(),
-            strength.get() * SHAFT_ALPHA.get(),
-        );
-    }
 
-    let axis: Vec3 = SHAFT_TILT.normalize();
-    for (card, mut transform, mut visibility) in &mut cards {
-        if !card.slot.is_below(active) {
-            visibility.set_if_neq(Visibility::Hidden);
-            continue;
+        material
+            .as_deref()
+            .zip(materials.as_deref_mut())
+            .and_then(|(handle, materials)| materials.get_mut(&handle.0))
+            .into_iter()
+            .for_each(|mut asset| {
+                let sun = water_state(depth).sun_color;
+                // 氷盤の下では青白くする。
+                let tint: UnitFraction = ice.map_or(TINT_OPEN_WATER, |_| TINT_UNDER_ICE);
+                asset.base_color = Color::linear_rgba(
+                    sun.red.get() * tint.get(),
+                    sun.green.get(),
+                    sun.blue.get(),
+                    strength.get() * SHAFT_ALPHA.get(),
+                );
+            });
+
+        let axis: Vec3 = SHAFT_TILT.normalize();
+        for (card, mut transform, mut visibility) in &mut cards {
+            // 数の外の板は隠す。
+            when_inside(card.slot.containment_in(active), ())
+                .map(|()| {
+                    let seed: NoiseSeed = NoiseSeed::from(card.slot);
+                    let half = SHAFT_HALF_M.get();
+                    let metres = |raw| SignedMetres::from_finite(Finite::or_zero(raw));
+                    let base: Vec3 = Vec3::new(
+                        (seed.hash01(NoiseChannel::new(11)).get() * 2.0 - 1.0) * half,
+                        0.0,
+                        (seed.hash01(NoiseChannel::new(12)).get() * 2.0 - 1.0) * half,
+                    );
+                    let top: Vec3 = Vec3::new(
+                        wrap_around(metres(base.x), metres(center.x), SHAFT_HALF_M).get(),
+                        0.0,
+                        wrap_around(metres(base.z), metres(center.z), SHAFT_HALF_M).get(),
+                    );
+                    let width: Distance = Distance::saturating(Finite::or_zero(
+                        25.0 + seed.hash01(NoiseChannel::new(13)).get() * 45.0, // primitive-ok: 計算の途中
+                    ));
+                    let (x, y, z) = shaft_basis(axis, center - top);
+                    transform.translation = top - y * (SHAFT_HEIGHT_M.get() / 2.0);
+                    transform.rotation = Quat::from_mat3(&Mat3::from_cols(x, y, z));
+                    transform.scale = Vec3::new(width.get(), SHAFT_HEIGHT_M.get(), 1.0);
+                    visibility.set_if_neq(Visibility::Inherited);
+                })
+                .unwrap_or_else(|| {
+                    visibility.set_if_neq(Visibility::Hidden);
+                });
         }
-        let seed: NoiseSeed = NoiseSeed::from(card.slot);
-        let half = SHAFT_HALF_M.get();
-        let metres = |raw| SignedMetres::from_finite(Finite::or_zero(raw));
-        let base: Vec3 = Vec3::new(
-            (seed.hash01(NoiseChannel::new(11)).get() * 2.0 - 1.0) * half,
-            0.0,
-            (seed.hash01(NoiseChannel::new(12)).get() * 2.0 - 1.0) * half,
-        );
-        let top: Vec3 = Vec3::new(
-            wrap_around(metres(base.x), metres(center.x), SHAFT_HALF_M).get(),
-            0.0,
-            wrap_around(metres(base.z), metres(center.z), SHAFT_HALF_M).get(),
-        );
-        let width: Distance = Distance::saturating(Finite::or_zero(
-            25.0 + seed.hash01(NoiseChannel::new(13)).get() * 45.0, // primitive-ok: 計算の途中
-        ));
-        let (x, y, z) = shaft_basis(axis, center - top);
-        transform.translation = top - y * (SHAFT_HEIGHT_M.get() / 2.0);
-        transform.rotation = Quat::from_mat3(&Mat3::from_cols(x, y, z));
-        transform.scale = Vec3::new(width.get(), SHAFT_HEIGHT_M.get(), 1.0);
-        visibility.set_if_neq(Visibility::Inherited);
-    }
+    });
 }
 
 #[cfg(test)]
@@ -235,5 +247,22 @@ mod tests {
         let d = |m: f32| Depth::new(Finite::new(m).expect("有限")).expect("0 以上"); // primitive-ok: 試験の入力
         assert!(shaft_strength(d(20.0)).get() > shaft_strength(d(90.0)).get());
         assert_eq!(shaft_strength(d(170.0)).get(), 0.0);
+    }
+
+    // 氷盤の有無ごとの期待する値を、網羅の match で別に書いたもの。
+    #[test]
+    fn tint_matches_the_expected_values_for_each_case() {
+        for under_ice in [false, true] {
+            let expected: f32 = match under_ice {
+                true => 0.7,
+                false => 1.0,
+            };
+            let tint: UnitFraction = if under_ice {
+                TINT_UNDER_ICE
+            } else {
+                TINT_OPEN_WATER
+            };
+            assert_eq!(tint.get(), expected, "{under_ice}");
+        }
     }
 }

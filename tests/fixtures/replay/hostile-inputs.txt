@@ -1,0 +1,2702 @@
+hostile heading=1e308
+rejections(+1/1): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(1)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth=1e308
+rejections(+1/2): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed=1e308
+rejections(+1/3): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(3), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile heading=-1e308
+rejections(+1/4): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(4), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(4)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth=-1e308
+rejections(+1/5): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(5), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(5)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed=-1e308
+rejections(+1/6): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(6), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(6)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile heading=1e400
+rejections(+1/7): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(7), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(7)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile depth=1e400
+rejections(+1/8): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(8), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(8)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile speed=1e400
+rejections(+1/9): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(9), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(9)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile heading=-1e400
+rejections(+1/10): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(10), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(10)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile depth=-1e400
+rejections(+1/11): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(11), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(11)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile speed=-1e400
+rejections(+1/12): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(12), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(12)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile heading=1e-400
+rejections(+0/12): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckHeading, text: ReportText("面舵、針路 000 ヨーソロー") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(1) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(13), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(13)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("ack_heading")]
+last_state: Null
+last_result: Null
+hostile depth=1e-400
+rejections(+0/12): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckDepthRise, text: ReportText("深度 0 まで浮上します") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(2) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(14), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(14)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("ack_depth_rise")]
+last_state: Null
+last_result: Null
+hostile speed=1e-400
+rejections(+0/12): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckSpeed, text: ReportText("速力 0 ノット、ヨーソロー") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(3) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(15), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(15)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("ack_speed")]
+last_state: Null
+last_result: Null
+hostile heading=3.4028235e38
+rejections(+0/12): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: HeadingAdjusted, text: ReportText("面舵、針路 000 ヨーソロー。範囲外のため折り返しました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(4) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(16), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(16)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("heading_adjusted")]
+last_state: Null
+last_result: Null
+hostile depth=3.4028235e38
+rejections(+0/12): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: DepthAdjusted, text: ReportText("範囲外のため、深度 600 に調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(5) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(17), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(17)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("depth_adjusted")]
+last_state: Null
+last_result: Null
+hostile speed=3.4028235e38
+rejections(+0/12): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: SpeedAdjusted, text: ReportText("範囲外のため、速力 30 ノットに調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(6) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(18), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(18)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("speed_adjusted")]
+last_state: Null
+last_result: Null
+hostile heading=3.5e38
+rejections(+1/13): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(6) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(19), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(19)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth=3.5e38
+rejections(+1/14): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(6) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(20), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(20)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed=3.5e38
+rejections(+1/15): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(6) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(21), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(21)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile heading=-3.5e38
+rejections(+1/16): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(6) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(22), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(22)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth=-3.5e38
+rejections(+1/17): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(6) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(23), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(23)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed=-3.5e38
+rejections(+1/18): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(6) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(24), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(24)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile heading=9007199254740993
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: HeadingAdjusted, text: ReportText("面舵、針路 032 ヨーソロー。範囲外のため折り返しました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(7) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(25), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(25)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("heading_adjusted")]
+last_state: Null
+last_result: Null
+hostile depth=9007199254740993
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: DepthAdjusted, text: ReportText("範囲外のため、深度 600 に調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(8) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(26), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(26)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("depth_adjusted")]
+last_state: Null
+last_result: Null
+hostile speed=9007199254740993
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: SpeedAdjusted, text: ReportText("範囲外のため、速力 30 ノットに調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(9) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(27), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(27)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("speed_adjusted")]
+last_state: Null
+last_result: Null
+hostile heading=18446744073709551616
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: HeadingAdjusted, text: ReportText("面舵、針路 016 ヨーソロー。範囲外のため折り返しました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(10) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(28), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(28)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("heading_adjusted")]
+last_state: Null
+last_result: Null
+hostile depth=18446744073709551616
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: DepthAdjusted, text: ReportText("範囲外のため、深度 600 に調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(11) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(29), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(29)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("depth_adjusted")]
+last_state: Null
+last_result: Null
+hostile speed=18446744073709551616
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: SpeedAdjusted, text: ReportText("範囲外のため、速力 30 ノットに調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(12) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(30), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(30)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("speed_adjusted")]
+last_state: Null
+last_result: Null
+hostile heading=-9223372036854775809
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: HeadingAdjusted, text: ReportText("取舵、針路 352 ヨーソロー。範囲外のため折り返しました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(13) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(31), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(31)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("heading_adjusted")]
+last_state: Null
+last_result: Null
+hostile depth=-9223372036854775809
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: DepthAdjusted, text: ReportText("範囲外のため、深度 0 に調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(14) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(32), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(32)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("depth_adjusted")]
+last_state: Null
+last_result: Null
+hostile speed=-9223372036854775809
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: SpeedAdjusted, text: ReportText("範囲外のため、速力 -5 ノットに調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(15) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(33), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(33)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("speed_adjusted")]
+last_state: Null
+last_result: Null
+hostile heading=0.0000001
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckHeading, text: ReportText("面舵、針路 000 ヨーソロー") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(16) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(34), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(34)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("ack_heading")]
+last_state: Null
+last_result: Null
+hostile depth=0.0000001
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckDepthRise, text: ReportText("深度 0 まで浮上します") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(17) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(35), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(35)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("ack_depth_rise")]
+last_state: Null
+last_result: Null
+hostile speed=0.0000001
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckSpeed, text: ReportText("速力 0 ノット、ヨーソロー") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(18) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(36), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(36)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("ack_speed")]
+last_state: Null
+last_result: Null
+hostile heading=-0
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckHeading, text: ReportText("面舵、針路 000 ヨーソロー") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(19) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(37), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(37)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("ack_heading")]
+last_state: Null
+last_result: Null
+hostile depth=-0
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckDepthRise, text: ReportText("深度 0 まで浮上します") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(20) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(38), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(38)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("ack_depth_rise")]
+last_state: Null
+last_result: Null
+hostile speed=-0
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: AckSpeed, text: ReportText("速力 0 ノット、ヨーソロー") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(21) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(39), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(39)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("ack_speed")]
+last_state: Null
+last_result: Null
+hostile heading=1E5
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: HeadingAdjusted, text: ReportText("取舵、針路 280 ヨーソロー。範囲外のため折り返しました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(22) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(40), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(40)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("heading_adjusted")]
+last_state: Null
+last_result: Null
+hostile depth=1E5
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: DepthAdjusted, text: ReportText("範囲外のため、深度 600 に調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(23) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(41), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(41)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("depth_adjusted")]
+last_state: Null
+last_result: Null
+hostile speed=1E5
+rejections(+0/18): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: SpeedAdjusted, text: ReportText("範囲外のため、速力 30 ノットに調整して受け付けました") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(42), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(42)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("speed_adjusted")]
+last_state: Null
+last_result: Null
+hostile heading=0x10
+rejections(+1/19): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(43), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(43)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile depth=0x10
+rejections(+1/20): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(44), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(44)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile speed=0x10
+rejections(+1/21): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(45), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(45)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile heading=Infinity
+rejections(+1/22): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(46), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(46)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile depth=Infinity
+rejections(+1/23): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(47), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(47)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile speed=Infinity
+rejections(+1/24): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(48), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(48)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile heading=-Infinity
+rejections(+1/25): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(49), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(49)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile depth=-Infinity
+rejections(+1/26): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(50), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(50)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile speed=-Infinity
+rejections(+1/27): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(51), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(51)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile heading=NaN
+rejections(+1/28): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(52), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(52)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile depth=NaN
+rejections(+1/29): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(53), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(53)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile speed=NaN
+rejections(+1/30): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(54), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(54)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+hostile heading="NaN"
+rejections(+1/31): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(55), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(55)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth="NaN"
+rejections(+1/32): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(56), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(56)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed="NaN"
+rejections(+1/33): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(57), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(57)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile heading="1e999"
+rejections(+1/34): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(58), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(58)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth="1e999"
+rejections(+1/35): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(59), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(59)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed="1e999"
+rejections(+1/36): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(60), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(60)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile heading=[1]
+rejections(+1/37): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(61), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(61)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth=[1]
+rejections(+1/38): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(62), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(62)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed=[1]
+rejections(+1/39): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(63), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(63)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile heading={}
+rejections(+1/40): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(64), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(64)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth={}
+rejections(+1/41): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(65), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(65)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed={}
+rejections(+1/42): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(66), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(66)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile heading=true
+rejections(+1/43): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(67), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(67)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth=true
+rejections(+1/44): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(68), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(68)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed=true
+rejections(+1/45): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(69), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(69)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile heading=null
+rejections(+1/46): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(70), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(70)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile depth=null
+rejections(+1/47): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(71), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(71)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+hostile speed=null
+rejections(+1/48): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(72), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(72)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+target 0
+rejections(+1/49): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(1) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(74), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(74)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target -1
+rejections(+1/50): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(2) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(76), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(76)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target 1.5
+rejections(+1/51): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(3) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(78), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(78)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target 4294967295
+rejections(+0/51): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: TorpedoTargetRejected, text: ReportText("目標を指定できません。探知中の目標ではありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(5) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(80), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(80)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("torpedo_target_rejected"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target 4294967296
+rejections(+1/52): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(6) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(82), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(82)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target 18446744073709551615
+rejections(+1/53): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(7) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(84), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(84)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target 1e10
+rejections(+1/54): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(8) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(86), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(86)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target "1"
+rejections(+1/55): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(9) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(88), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(88)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target null
+rejections(+1/56): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(10) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(90), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(90)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target [1]
+rejections(+1/57): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(11) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(92), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(92)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+target true
+rejections(+1/58): [NotFinite]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+crew: CrewReport { kind: TorpedoNoTarget, text: ReportText("発射できません。目標が指定されていません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(94), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(94)
+sink_types_last_frame: [WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite"), WireName("torpedo_no_target")]
+last_state: Null
+last_result: Null
+other {"kind": 
+rejections(+1/59): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(95), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(95)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+other {"kind": "teleport"}
+rejections(+1/60): [UnknownKind]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(96), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(96)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+other {"kind": "input_fault", "fault": "not_numeric", "items": ["heading"]}
+rejections(+1/61): [InputNotNumeric { items: [Heading] }]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedInputNotNumeric, text: ReportText("復唱できません。針路の数値が正しくありません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(97), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(97)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_input_not_numeric")]
+last_state: Null
+last_result: Null
+other {"kind": "input_fault", "fault": "all_blank", "items": []}
+rejections(+1/62): [InputBlank]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedInputBlank, text: ReportText("復唱できません。針路・深度・速力が空欄です") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(98), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(98)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_input_blank")]
+last_state: Null
+last_result: Null
+other {"kind": "sortie", "areaId": "zzz-unknown"}
+rejections(+0/62): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(98), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(98)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_input_blank")]
+last_state: Null
+last_result: Null
+other {"kind": "retry"}
+rejections(+0/62): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+tally: sonar=Count(0) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(98), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(98)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_input_blank")]
+last_state: Null
+last_result: Null
+oversized flood
+rejections(+64/126): [UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind, UnknownKind]
+dev_log(+1/1): [Se11]
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(0) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(162), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(162)
+sink_types_last_frame: [WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+count flood
+rejections(+0/126): []
+dev_log(+1/2): [Se11]
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(162), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(162)
+sink_types_last_frame: [WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew"), WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind"), WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+rejected example 0
+rejections(+1/127): [NotFinite]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(163), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(163)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+rejected example 1
+rejections(+1/128): [NotFinite]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(164), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(164)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+rejected example 2
+rejections(+1/129): [NotFinite]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(165), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(165)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+rejected example 3
+rejections(+1/130): [NotFinite]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(166), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(166)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+rejected example 4
+rejections(+1/131): [NotFinite]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(167), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(167)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+rejected example 5
+rejections(+1/132): [UnknownKind]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(168), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(168)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+rejected example 6
+rejections(+1/133): [UnknownKind]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(169), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(169)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+rejected example 7
+rejections(+1/134): [NotFinite]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(170), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(170)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+rejected example 8
+rejections(+1/135): [NotFinite]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(171), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(171)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+rejected example 9
+rejections(+1/136): [NotFinite]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(172), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(172)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+rejected example 10
+rejections(+1/137): [UnknownKind]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(173), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(173)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+rejected example 11
+rejections(+1/138): [UnknownKind]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(174), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(174)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+rejected example 12
+rejections(+1/139): [UnknownKind]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(175), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(175)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+rejected example 13
+rejections(+1/140): [UnknownKind]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(176), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(176)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+rejected example 14
+rejections(+1/141): [NotFinite]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedNotFinite, text: ReportText("復唱できません。数値が正しくありません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(177), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(177)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_not_finite")]
+last_state: Null
+last_result: Null
+rejected example 15
+rejections(+1/142): [UnknownKind]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(178), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(178)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+rejected example 16
+rejections(+1/143): [UnknownKind]
+dev_log(+0/2): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+crew: CrewReport { kind: RejectedUnknownKind, text: ReportText("復唱できません。命令の種類が分かりません") }
+tally: sonar=Count(64) mission=Count(2) silent=Count(0)
+tally2: own_ship=Count(24) weapons=Count(12) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(179), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(179)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_unknown_kind")]
+last_state: Null
+last_result: Null
+standby example 0
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 1
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 2
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 3
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 4
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 5
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 6
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 7
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 8
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 9
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 10
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 11
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 12
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 13
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(6), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(6)
+sink_types_last_frame: [WireName("mission_state"), WireName("situation"), WireName("ready"), WireName("mode"), WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("sortie"), "type": String("mission_state")}
+last_result: Null
+standby example 14
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(1)
+sink_types_last_frame: [WireName("ready")]
+sink_crew_kinds_last_frame: []
+last_state: Null
+last_result: Null
+standby example 15
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(1)
+sink_types_last_frame: [WireName("ready")]
+sink_crew_kinds_last_frame: []
+last_state: Null
+last_result: Null
+standby example 16
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(1)
+sink_types_last_frame: [WireName("ready")]
+sink_crew_kinds_last_frame: []
+last_state: Null
+last_result: Null
+standby example 17
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(1)
+sink_types_last_frame: [WireName("ready")]
+sink_crew_kinds_last_frame: []
+last_state: Null
+last_result: Null
+standby example 18
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(1)
+sink_types_last_frame: [WireName("ready")]
+sink_crew_kinds_last_frame: []
+last_state: Null
+last_result: Null
+standby example 19
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 20
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(2), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew"), WireName("ready")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Null
+last_result: Null
+standby example 21
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(1)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(1)
+sink_types_last_frame: [WireName("ready")]
+sink_crew_kinds_last_frame: []
+last_state: Null
+last_result: Null
+standby example 22
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(1)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(1)
+sink_types_last_frame: [WireName("ready")]
+sink_crew_kinds_last_frame: []
+last_state: Null
+last_result: Null
+paused example 0
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 1
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 2
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 3
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 4
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 5
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 6
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 7
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 8
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 9
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 10
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 11
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 12
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 13
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(1)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 14
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(1)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 15
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(2)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": Null, "elapsedSeconds": Number(0.0), "state": Null, "trigger": String("return_to_selection"), "type": String("mission_state")}
+last_result: Null
+paused example 16
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(1)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 17
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(1)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 18
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("resume"), "type": String("mission_state")}
+last_result: Null
+paused example 19
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 20
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 21
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(1)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(1)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+paused example 22
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Paused { area: AreaId("tokyo-sagami"), trigger: Requested })
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(1)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(1)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("paused"), "trigger": String("pause_requested"), "type": String("mission_state")}
+last_result: Null
+ended example 0
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 1
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 2
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 3
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 4
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 5
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 6
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 7
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 8
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 9
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 10
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 11
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 12
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 13
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 14
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Running { area: AreaId("tokyo-sagami") })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(5), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(7)
+sink_types_last_frame: [WireName("mission_state"), WireName("situation"), WireName("mode"), WireName("telemetry"), WireName("tactical")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("in_progress"), "trigger": String("retry"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 15
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: None
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(0)
+delivered: Count(3)
+sink_types_last_frame: [WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": Null, "elapsedSeconds": Number(0.0), "state": Null, "trigger": String("return_to_selection"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 16
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 17
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 18
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+tally: sonar=Count(0) mission=Count(1) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 19
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 20
+rejections(+1/1): [MissionStateMismatch]
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+crew: CrewReport { kind: RejectedMissionState, text: ReportText("復唱できません。いまは下令を受け付けられません") }
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(0)
+delivery_tally: DeliveryTally { delivered: Count(1), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(3)
+sink_types_last_frame: [WireName("crew")]
+sink_crew_kinds_last_frame: [WireName("rejected_mission_state")]
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 21
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(1)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}
+ended example 22
+rejections(+0/0): []
+dev_log(+0/0): []
+queued: Count(0)
+mission: Some(Ended { area: AreaId("tokyo-sagami"), outcome: Success })
+tally: sonar=Count(0) mission=Count(0) silent=Count(0)
+tally2: own_ship=Count(0) weapons=Count(0) uqc=Count(1)
+delivery_tally: DeliveryTally { delivered: Count(0), dropped: Count(0) }
+owned_entities: Count(2)
+delivered: Count(2)
+sink_types_last_frame: [WireName("mission_result"), WireName("mission_state")]
+sink_crew_kinds_last_frame: []
+last_state: Object {"areaId": String("tokyo-sagami"), "elapsedSeconds": Number(0.0), "state": String("ended"), "trigger": String("achieved"), "type": String("mission_state")}
+last_result: Object {"elapsedSeconds": Number(0.0), "failureCause": Null, "outcome": String("success"), "tacticsUsed": Array [], "type": String("mission_result")}

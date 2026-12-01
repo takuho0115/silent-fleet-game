@@ -33,37 +33,30 @@ impl DeliveryTally {
 
 /// 通知を出した順に 1 件ずつ渡す。`encode` は JSON にする関数で、既定は `Notification::to_json`。
 pub fn deliver_with(
-    notifications: &[Notification],
-    encode: &mut dyn FnMut(&Notification) -> Result<WireJson, EncodeFault>,
+    notifications: &[Box<dyn Notification>],
+    encode: &mut dyn FnMut(&dyn Notification) -> Result<WireJson, EncodeFault>,
     sink: &mut dyn NotificationSink,
 ) -> DeliveryTally {
     let mut tally: DeliveryTally = DeliveryTally::none();
     for notification in notifications {
-        let outcome: Delivery = match encode(notification) {
-            Ok(json) => {
-                if sink.deliver(&json).is_ok() {
-                    Delivery::Delivered
-                } else {
-                    Delivery::Dropped
-                }
-            }
-            Err(_) => Delivery::Dropped,
-        };
-        match outcome {
-            Delivery::Delivered => tally.delivered = tally.delivered.increment(),
-            Delivery::Dropped => tally.dropped = tally.dropped.increment(),
-        }
+        let outcome: Delivery = encode(notification.as_ref())
+            .ok()
+            .and_then(|json| sink.deliver(&json).ok())
+            .map_or(Delivery::Dropped, |()| Delivery::Delivered);
+        let counters: [&mut Count; 2] = [&mut tally.delivered, &mut tally.dropped];
+        let counter: &mut Count = &mut *counters[outcome as usize];
+        *counter = counter.increment();
     }
     tally
 }
 
 pub fn deliver_all(
-    notifications: &[Notification],
+    notifications: &[Box<dyn Notification>],
     sink: &mut dyn NotificationSink,
 ) -> DeliveryTally {
     deliver_with(
         notifications,
-        &mut |notification: &Notification| notification.to_json(),
+        &mut |notification: &dyn Notification| notification.to_json(),
         sink,
     )
 }
@@ -71,7 +64,7 @@ pub fn deliver_all(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::events::PingPhase;
+    use crate::bridge::events::{PingNotice, PingPhase};
     use crate::units::InjectedFault;
 
     struct Recording {
@@ -96,9 +89,9 @@ mod tests {
             seen: Vec::new(),
             fail_first: InjectedFault::Armed,
         };
-        let batch: Vec<Notification> = vec![
-            Notification::Ping(PingPhase::Sent),
-            Notification::Ping(PingPhase::Echo),
+        let batch: Vec<Box<dyn Notification>> = vec![
+            Box::new(PingNotice(PingPhase::Sent)),
+            Box::new(PingNotice(PingPhase::Echo)),
         ];
         let tally: DeliveryTally = deliver_all(&batch, &mut sink);
         assert_eq!(

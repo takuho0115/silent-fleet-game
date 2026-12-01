@@ -16,7 +16,7 @@ use crate::terrain::heightfield::Heightfield;
 use crate::terrain::{Seabed, seabed_collider};
 pub use crate::units::LayerStrength;
 pub use crate::units::LayerStrength as ThermoclineStrength;
-use crate::units::{AreaId, Containment, Depth, HorizontalPosition};
+use crate::units::{AreaId, Containment, Depth, Gate, HorizontalPosition};
 
 /// 準備が中止された理由（SE-11）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,15 +53,10 @@ impl OceanEnvironment {
     /// IF-03-04。氷盤が無い海域、またはポリニアの中（境界の上を含む）は「なし」。
     pub fn ice_underside(&self, position: HorizontalPosition) -> Option<Depth> {
         let underside: Depth = self.ice_underside?;
-        if self
-            .polynyas
+        self.polynyas
             .iter()
-            .any(|p| p.contains_inclusive(position) == Containment::Inside)
-        {
-            None
-        } else {
-            Some(underside)
-        }
+            .find_map(|p| inside_only(p.contains_inclusive(position)))
+            .map_or(Some(underside), |_| None)
     }
 
     /// IF-03-05。海域で一様。
@@ -79,10 +74,10 @@ impl OceanEnvironment {
 /// 定義が不変条件を満たさないときは、海洋環境を作らずに中止する（パニックしない）。
 pub fn prepare(world: &mut World, definition: &AreaDefinition) -> Result<(), PrepareFault> {
     teardown(world);
-    if let Err(fault) = definition.validate() {
+    definition.validate().map_err(|fault| {
         error!("ocean prepare aborted: {fault:?}");
-        return Err(PrepareFault::InvalidDefinition(fault));
-    }
+        PrepareFault::InvalidDefinition(fault)
+    })?;
     let grid: Heightfield = Heightfield::generate(&definition.terrain());
     world.spawn((
         Seabed,
@@ -99,6 +94,11 @@ pub fn prepare(world: &mut World, definition: &AreaDefinition) -> Result<(), Pre
         polynyas: definition.polynyas(),
     });
     Ok(())
+}
+
+/// 範囲の内側（境界の上を含む）なら `Some`。宣言順の添字で引く（`Inside` が 0）。
+fn inside_only(containment: Containment) -> Option<()> {
+    containment.gate()
 }
 
 /// IF-03-02 片付け。海洋環境が無くても何もしない。

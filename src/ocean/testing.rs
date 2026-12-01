@@ -125,15 +125,10 @@ impl OceanHarness {
     }
 
     pub fn seabed_entity_has_marker(&self) -> Presence {
-        let found = self
-            .world
+        self.world
             .iter_entities()
-            .any(|e| e.contains::<Seabed>() && e.contains::<Collider>());
-        if found {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
+            .find(|e| e.contains::<Seabed>() && e.contains::<Collider>())
+            .map_or(Presence::Absent, |_| Presence::Present)
     }
 
     /// 印の付いていない衝突形状（氷盤など）の数。氷盤に衝突形状は持たせない。

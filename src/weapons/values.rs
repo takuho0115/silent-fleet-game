@@ -1,4 +1,9 @@
 //! C-08 の値の型・列挙・出来事。出典: `docs/detailed-design/vessels-weapons.md` 2.2、3.2。
+//!
+//! 出来事は場合ごとの型と、読む側の受け手の trait で表す（BR-05）。受け手の trait に既定の実装は置かない。
+//! 値を持つ分岐（目標の有無・探知の有無・追う先の点の有無）は、Option と値の表で表す。
+
+use std::fmt::Debug;
 
 use crate::units::{
     Count, DecoyId, Finite, HorizontalPosition, Party, ReloadRemaining, ReloadState, Seconds,
@@ -61,37 +66,108 @@ pub(crate) fn next_decoy_id(id: DecoyId) -> DecoyId {
     DecoyId::new(id.get().saturating_add(1)).unwrap_or(id)
 }
 
-/// 魚雷の目標。敵の魚雷は自艦を狙い、探知した目標の ID を持たない。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TorpedoTarget {
-    Contact(TargetId),
-    OwnShip,
+/// 魚雷の目標の ID。`None` は敵の魚雷が自艦を狙うこと（探知した目標の ID を持たない）。
+pub type TorpedoTarget = Option<TargetId>;
+
+/// 魚雷が追う先の受け手。場合ごとにメソッドを 1 つ持つ。既定の実装は置かない。
+pub trait GuidanceReceiver {
+    fn decoy(&mut self, id: DecoyId);
+    fn contact(&mut self, id: TargetId);
+    fn own_ship(&mut self);
+    fn last_position(&mut self, position: HorizontalPosition);
+    fn straight(&mut self);
 }
 
-impl PartialEq<TargetId> for TorpedoTarget {
-    // primitive-ok: 外部の API の型（std の PartialEq::eq の戻り値）
-    fn eq(&self, other: &TargetId) -> bool {
-        matches!(self, TorpedoTarget::Contact(id) if id == other)
+/// 魚雷が追っている先。追う先の点（直進のときは無い）を持つ。
+pub trait GuidanceTarget: Debug + Send + Sync {
+    /// 追う先の点。直進のときは `None`。
+    fn point(&self) -> Option<HorizontalPosition>;
+    fn deliver(&self, receiver: &mut dyn GuidanceReceiver);
+}
+
+/// 探索範囲で雑音が最大かつ目標より大きいデコイを追う。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DecoyGuidance {
+    pub id: DecoyId,
+    pub position: HorizontalPosition,
+}
+
+/// 探索範囲の内の目標を追う。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactGuidance {
+    pub id: TargetId,
+    pub position: HorizontalPosition,
+}
+
+/// 敵の魚雷が自艦を追う。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OwnShipGuidance {
+    pub position: HorizontalPosition,
+}
+
+/// 探知を失い、最後に探知した位置へ向かう。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LastPositionGuidance {
+    pub position: HorizontalPosition,
+}
+
+/// 探索範囲に何も無く、直前の針路で直進する。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StraightGuidance;
+
+impl GuidanceTarget for DecoyGuidance {
+    fn point(&self) -> Option<HorizontalPosition> {
+        Some(self.position)
+    }
+
+    fn deliver(&self, receiver: &mut dyn GuidanceReceiver) {
+        receiver.decoy(self.id);
     }
 }
 
-/// 命中で当たった実体。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HitEntity {
-    Decoy(DecoyId),
-    Contact(TargetId),
-    OwnShip,
+impl GuidanceTarget for ContactGuidance {
+    fn point(&self) -> Option<HorizontalPosition> {
+        Some(self.position)
+    }
+
+    fn deliver(&self, receiver: &mut dyn GuidanceReceiver) {
+        receiver.contact(self.id);
+    }
 }
 
-/// 魚雷が追っている先。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum GuidanceTarget {
-    Decoy(DecoyId),
-    Contact(TargetId),
-    OwnShip,
-    LastPosition(HorizontalPosition),
-    /// 探索範囲に何も無く、直前の針路で直進する。
-    Straight,
+impl GuidanceTarget for OwnShipGuidance {
+    fn point(&self) -> Option<HorizontalPosition> {
+        Some(self.position)
+    }
+
+    fn deliver(&self, receiver: &mut dyn GuidanceReceiver) {
+        receiver.own_ship();
+    }
+}
+
+impl GuidanceTarget for LastPositionGuidance {
+    fn point(&self) -> Option<HorizontalPosition> {
+        Some(self.position)
+    }
+
+    fn deliver(&self, receiver: &mut dyn GuidanceReceiver) {
+        receiver.last_position(self.position);
+    }
+}
+
+impl GuidanceTarget for StraightGuidance {
+    fn point(&self) -> Option<HorizontalPosition> {
+        None
+    }
+
+    fn deliver(&self, receiver: &mut dyn GuidanceReceiver) {
+        receiver.straight();
+    }
+}
+
+/// 追う先を箱に入れる（`Box<dyn GuidanceTarget>` の作り方を 1 か所にする）。
+pub(crate) fn guide<G: GuidanceTarget + 'static>(target: G) -> Box<dyn GuidanceTarget> {
+    Box::new(target)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,39 +189,168 @@ pub enum DecoyRefusal {
     NoDecoyRemaining,
 }
 
-/// C-08 が出す出来事。`NoEvent` は「要求を捨てた」（準備の前・発射する実体が無い）ことを表す。
-#[derive(Debug, Clone, PartialEq)]
-pub enum WeaponsEvent {
-    NoEvent,
-    TargetDesignated {
-        target: TargetId,
-    },
-    TargetDesignationRefused {
-        reason: TargetDesignationRefusal,
-    },
-    TorpedoFired {
-        side: Party,
-        target: TorpedoTarget,
-        torpedo: TorpedoId,
-    },
-    TorpedoRefused {
-        reason: TorpedoRefusal,
-        side: Party,
-    },
-    Hit {
-        hit: HitEntity,
-        side: Party,
-        torpedo: TorpedoId,
-    },
-    TorpedoEndedWithoutHit {
-        side: Party,
-        torpedo: TorpedoId,
-    },
-    TargetLostHeadingToLastPosition {
-        torpedo: TorpedoId,
-    },
-    DecoyDeployed,
-    DecoyRefused {
-        reason: DecoyRefusal,
-    },
+/// C-08 の出来事を読む受け手。場合ごとにメソッドを 1 つ持つ。既定の実装は置かない。
+/// 使わない場合は空の実装を書く（場合を足すと、全部の受け手が実装するまでコンパイルが止まる）。
+pub trait WeaponsReceiver {
+    fn target_designated(&mut self, event: &TargetDesignated);
+    fn target_designation_refused(&mut self, event: &TargetDesignationRefused);
+    fn torpedo_fired(&mut self, event: &TorpedoFired);
+    fn torpedo_refused(&mut self, event: &TorpedoRefused);
+    fn hit_decoy(&mut self, event: &HitDecoy);
+    fn hit_contact(&mut self, event: &HitContact);
+    fn hit_own_ship(&mut self, event: &HitOwnShip);
+    fn torpedo_ended_without_hit(&mut self, event: &TorpedoEndedWithoutHit);
+    fn target_lost_heading_to_last_position(&mut self, event: &TargetLostHeadingToLastPosition);
+    fn decoy_deployed(&mut self, event: &DecoyDeployed);
+    fn decoy_refused(&mut self, event: &DecoyRefused);
+}
+
+/// C-08 の出来事の共通の型。出した順に 1 つの `Vec<Box<dyn WeaponsFact>>` に溜める。
+/// 「何も起きなかった」は出来事を出さない（空の並び）。
+pub trait WeaponsFact: Debug + Send + Sync {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver);
+}
+
+/// 目標を指定した（CMD-07）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetDesignated {
+    pub target: TargetId,
+}
+
+/// 目標を指定できない（CMD-07）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetDesignationRefused {
+    pub reason: TargetDesignationRefusal,
+}
+
+/// 魚雷を発射した（自艦・敵艦）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TorpedoFired {
+    pub side: Party,
+    pub target: TorpedoTarget,
+    pub torpedo: TorpedoId,
+}
+
+/// 発射できない（CMD-08・敵艦の発射）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TorpedoRefused {
+    pub reason: TorpedoRefusal,
+    pub side: Party,
+}
+
+/// 魚雷がデコイに命中した。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitDecoy {
+    pub side: Party,
+    pub torpedo: TorpedoId,
+    pub decoy: DecoyId,
+}
+
+/// 魚雷が探知中の目標に命中した。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitContact {
+    pub side: Party,
+    pub torpedo: TorpedoId,
+    pub target: TargetId,
+}
+
+/// 魚雷が自艦に命中した。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitOwnShip {
+    pub side: Party,
+    pub torpedo: TorpedoId,
+}
+
+/// 目標に届かずに航走を終えた。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TorpedoEndedWithoutHit {
+    pub side: Party,
+    pub torpedo: TorpedoId,
+}
+
+/// 目標の探知を失い、最後に探知した位置へ向かう（自艦の魚雷のみ）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetLostHeadingToLastPosition {
+    pub torpedo: TorpedoId,
+}
+
+/// デコイを放出した。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DecoyDeployed;
+
+/// 放出できない。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DecoyRefused {
+    pub reason: DecoyRefusal,
+}
+
+impl WeaponsFact for TargetDesignated {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.target_designated(self);
+    }
+}
+
+impl WeaponsFact for TargetDesignationRefused {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.target_designation_refused(self);
+    }
+}
+
+impl WeaponsFact for TorpedoFired {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.torpedo_fired(self);
+    }
+}
+
+impl WeaponsFact for TorpedoRefused {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.torpedo_refused(self);
+    }
+}
+
+impl WeaponsFact for HitDecoy {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.hit_decoy(self);
+    }
+}
+
+impl WeaponsFact for HitContact {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.hit_contact(self);
+    }
+}
+
+impl WeaponsFact for HitOwnShip {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.hit_own_ship(self);
+    }
+}
+
+impl WeaponsFact for TorpedoEndedWithoutHit {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.torpedo_ended_without_hit(self);
+    }
+}
+
+impl WeaponsFact for TargetLostHeadingToLastPosition {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.target_lost_heading_to_last_position(self);
+    }
+}
+
+impl WeaponsFact for DecoyDeployed {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.decoy_deployed(self);
+    }
+}
+
+impl WeaponsFact for DecoyRefused {
+    fn deliver(&self, receiver: &mut dyn WeaponsReceiver) {
+        receiver.decoy_refused(self);
+    }
+}
+
+/// 出来事を箱に入れる（`Box<dyn WeaponsFact>` の作り方を 1 か所にする）。
+pub(crate) fn boxed<F: WeaponsFact + 'static>(fact: F) -> Box<dyn WeaponsFact> {
+    Box::new(fact)
 }

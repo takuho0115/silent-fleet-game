@@ -7,18 +7,21 @@ use super::bodies::VesselBody;
 use crate::camera::{MainCamera, fog_visibility};
 use crate::effects::vessel_look::VesselLook;
 use crate::units::{Containment, FogVisibility};
-use crate::vessels::{VesselKind, VesselMark};
+use crate::vessels::VesselMark;
+
+/// 印の宣言順の添字で引く外観。自艦は専用の外観を持つので `None`。
+const LOOK_TABLE: [Option<VesselLook>; 6] = [
+    Some(VesselLook::EnemySurfaceShip),
+    Some(VesselLook::EnemyHelicopter),
+    Some(VesselLook::EnemySubmarine),
+    Some(VesselLook::MerchantTanker),
+    Some(VesselLook::Iceberg),
+    None,
+];
 
 /// C-06 の印から外観を決める。自艦は専用の外観を持つので対象にしない。
 pub fn look_of(mark: VesselMark) -> Option<VesselLook> {
-    match mark {
-        VesselMark::Enemy(VesselKind::SurfaceShip) => Some(VesselLook::EnemySurfaceShip),
-        VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter) => Some(VesselLook::EnemyHelicopter),
-        VesselMark::Enemy(VesselKind::EnemySubmarine) => Some(VesselLook::EnemySubmarine),
-        VesselMark::MerchantShip => Some(VesselLook::MerchantTanker),
-        VesselMark::Iceberg => Some(VesselLook::Iceberg),
-        VesselMark::OwnShip => None,
-    }
+    LOOK_TABLE[mark as usize]
 }
 
 /// 見通しの距離の内側か。ちょうどの距離は描く。
@@ -36,21 +39,18 @@ pub fn hide_beyond_fog(
     camera: Query<&Transform, (With<MainCamera>, Without<VesselBody>)>,
     mut bodies: Query<(&Transform, &mut Visibility), With<VesselBody>>,
 ) {
-    let Ok(viewer) = camera.single() else {
-        return;
-    };
-    let range: FogVisibility = fog_visibility();
-    for (transform, mut visibility) in &mut bodies {
-        let wanted: Visibility = match within_fog(viewer.translation, transform.translation, range)
-        {
-            Containment::Inside => Visibility::Inherited,
-            Containment::Outside => Visibility::Hidden,
-        };
-        if *visibility != wanted {
-            *visibility = wanted;
+    // カメラが無ければ切り替えない（SE-11）。
+    camera.single().ok().into_iter().for_each(|viewer| {
+        let range: FogVisibility = fog_visibility();
+        for (transform, mut visibility) in &mut bodies {
+            let wanted: Containment = within_fog(viewer.translation, transform.translation, range);
+            visibility.set_if_neq(CONTAINMENT_VISIBILITY[wanted as usize]);
         }
-    }
+    });
 }
+
+/// 霧の内外ごとの見せ方（宣言順の添字で引く。内側は見せる）。
+const CONTAINMENT_VISIBILITY: [Visibility; 2] = [Visibility::Inherited, Visibility::Hidden];
 
 #[cfg(test)]
 mod tests {
@@ -61,18 +61,42 @@ mod tests {
         FogVisibility::from_raw_clamped(800.0)
     }
 
+    // AC-branching-01 BR-01: 外観の表は、印の宣言順の添字と同じ長さ。値ごとの期待する行は網羅の match で書く
+    #[test]
+    fn look_table_has_one_row_per_mark_in_declaration_order() {
+        assert_eq!(VesselMark::ALL.len(), LOOK_TABLE.len());
+        for (index, mark) in VesselMark::ALL.into_iter().enumerate() {
+            assert_eq!(mark as usize, index);
+        }
+    }
+
+    #[test]
+    fn look_table_row_matches_each_mark() {
+        for mark in VesselMark::ALL {
+            let expected: Option<VesselLook> = match mark {
+                VesselMark::EnemySurfaceShip => Some(VesselLook::EnemySurfaceShip),
+                VesselMark::EnemyHelicopter => Some(VesselLook::EnemyHelicopter),
+                VesselMark::EnemySubmarine => Some(VesselLook::EnemySubmarine),
+                VesselMark::MerchantShip => Some(VesselLook::MerchantTanker),
+                VesselMark::Iceberg => Some(VesselLook::Iceberg),
+                VesselMark::OwnShip => None,
+            };
+            assert_eq!(look_of(mark), expected, "{mark:?}");
+        }
+    }
+
     #[test]
     fn every_vessel_mark_but_own_ship_has_a_look() {
         assert_eq!(
-            look_of(VesselMark::Enemy(VesselKind::SurfaceShip)),
+            look_of(VesselMark::EnemySurfaceShip),
             Some(VesselLook::EnemySurfaceShip)
         );
         assert_eq!(
-            look_of(VesselMark::Enemy(VesselKind::AntiSubmarineHelicopter)),
+            look_of(VesselMark::EnemyHelicopter),
             Some(VesselLook::EnemyHelicopter)
         );
         assert_eq!(
-            look_of(VesselMark::Enemy(VesselKind::EnemySubmarine)),
+            look_of(VesselMark::EnemySubmarine),
             Some(VesselLook::EnemySubmarine)
         );
         assert_eq!(
@@ -81,6 +105,21 @@ mod tests {
         );
         assert_eq!(look_of(VesselMark::Iceberg), Some(VesselLook::Iceberg));
         assert_eq!(look_of(VesselMark::OwnShip), None);
+    }
+
+    // 霧の内外と見せ方の表（内側は見せ、外側は隠す）。
+    #[test]
+    fn fog_containment_maps_to_the_expected_visibility() {
+        for containment in [Containment::Inside, Containment::Outside] {
+            let expected: Visibility = match containment {
+                Containment::Inside => Visibility::Inherited,
+                Containment::Outside => Visibility::Hidden,
+            };
+            assert_eq!(
+                CONTAINMENT_VISIBILITY[containment as usize], expected,
+                "{containment:?}"
+            );
+        }
     }
 
     #[test]

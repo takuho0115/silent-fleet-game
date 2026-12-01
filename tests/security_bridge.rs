@@ -11,43 +11,18 @@
 use proptest::prelude::*;
 
 use silent_fleet::bridge::Harness;
-use silent_fleet::bridge::commands::{CommandRejectReason, HudItem};
+use silent_fleet::bridge::commands::{HudItem, RejectKind, Rejection};
 use silent_fleet::bridge::crew::ReportKind;
-use silent_fleet::mission::MissionState;
-use silent_fleet::submarine::control::TargetValue;
+use silent_fleet::mission::PhaseKind;
 use silent_fleet::units::{
     Count, DecoyStock, Finite, HorizontalPosition, Seconds, TargetId, TorpedoStock, WireJson,
 };
 
 const PENDING_LIMIT: usize = 64;
 
-/// JSON の値として直接埋め込む、不正・極端な数値の候補（文字列としてそのまま入れる）。
-const HOSTILE_VALUES: &[&str] = &[
-    "1e308",
-    "-1e308",
-    "1e400",
-    "-1e400",
-    "1e-400",
-    "3.4028235e38",
-    "3.5e38",
-    "-3.5e38",
-    "9007199254740993",
-    "18446744073709551616",
-    "-9223372036854775809",
-    "0.0000001",
-    "-0",
-    "1E5",
-    "0x10",
-    "Infinity",
-    "-Infinity",
-    "NaN",
-    "\"NaN\"",
-    "\"1e999\"",
-    "[1]",
-    "{}",
-    "true",
-    "null",
-];
+// 不正な入力の一覧（HOSTILE_VALUES・HOSTILE_TARGET_IDS）は tests/support/hostile_inputs.rs に置く（branching の S-1）。
+mod support;
+use support::hostile_inputs::{HOSTILE_TARGET_IDS, HOSTILE_VALUES};
 
 const NUMERIC_KINDS: &[&str] = &["heading", "depth", "speed"];
 
@@ -87,10 +62,10 @@ fn target_f64(h: &mut Harness, item: &str) -> f64 {
         "depth" => HudItem::Depth,
         _ => HudItem::Speed,
     };
-    match h.target_of(item).expect("進行中は自艦がいる") {
-        TargetValue::Heading(v) => f64::from(v.get()),
-        TargetValue::Depth(v) => f64::from(v.get()),
-        TargetValue::Speed(v) => f64::from(v.get()),
+    match item {
+        HudItem::Heading => f64::from(h.target_heading().expect("進行中は自艦がいる").get()),
+        HudItem::Depth => f64::from(h.target_depth().expect("進行中は自艦がいる").get()),
+        _ => f64::from(h.target_speed().expect("進行中は自艦がいる").get()),
     }
 }
 
@@ -172,7 +147,7 @@ fn sr016_non_numeric_values_are_rejected_without_changing_targets() {
             h.send_command(wj(&format!(r#"{{"kind": "{kind}", "value": {literal}}}"#)));
             assert_eq!(
                 h.rejections(),
-                vec![CommandRejectReason::NotFinite],
+                vec![Rejection::new(RejectKind::NotFinite)],
                 "{kind}={literal}"
             );
             assert_eq!(target_f64(&mut h, kind), before, "{kind}={literal}");
@@ -182,7 +157,7 @@ fn sr016_non_numeric_values_are_rejected_without_changing_targets() {
         h.send_command(wj(&format!(r#"{{"kind": "{kind}"}}"#)));
         assert_eq!(
             h.rejections(),
-            vec![CommandRejectReason::NotFinite],
+            vec![Rejection::new(RejectKind::NotFinite)],
             "{kind} 欠落"
         );
         assert_eq!(target_f64(&mut h, kind), before);
@@ -213,20 +188,6 @@ fn sr016_repeated_adjust_does_not_accumulate_past_limits() {
 // ---------------------------------------------------------------------------
 
 /// 探知中の目標が 1 件も無い状態で、指定の下令に入れる不正な ID の候補。
-const HOSTILE_TARGET_IDS: &[&str] = &[
-    "0",
-    "-1",
-    "1.5",
-    "4294967295",
-    "4294967296",
-    "18446744073709551615",
-    "1e10",
-    "\"1\"",
-    "null",
-    "[1]",
-    "true",
-];
-
 // SR-017: 存在しない・探知していない目標の ID で指定・発射の下令を送っても、指定も発射も成立しない
 #[test]
 fn sr017_unknown_target_ids_never_designate_or_fire() {
@@ -319,6 +280,9 @@ const IN_PROGRESS_ONLY: &[&str] = &[
     r#"{"kind": "fire_torpedo"}"#,
     r#"{"kind": "deploy_decoy"}"#,
     r#"{"kind": "start_broadcast"}"#,
+    // branching S-6: 2 種類を足す（今ある 9 種類は変えない）。CMD-07 と CMD-16 は進行中だけ受け付ける（bridge.md 2.5）
+    r#"{"kind": "designate_target", "targetId": 1}"#,
+    r#"{"kind": "input_fault", "fault": "all_blank", "items": []}"#,
 ];
 
 // SR-018: 任務の終了後・一時停止中に、進行中だけの下令を送っても、拒否される（MissionStateMismatch）
@@ -330,7 +294,7 @@ fn sr018_commands_after_end_or_while_paused_are_rejected() {
         assert!(
             ended
                 .rejections()
-                .contains(&CommandRejectReason::MissionStateMismatch),
+                .contains(&Rejection::new(RejectKind::MissionStateMismatch)),
             "終了後に通った: {raw}"
         );
 
@@ -339,7 +303,7 @@ fn sr018_commands_after_end_or_while_paused_are_rejected() {
         assert!(
             paused
                 .rejections()
-                .contains(&CommandRejectReason::MissionStateMismatch),
+                .contains(&Rejection::new(RejectKind::MissionStateMismatch)),
             "一時停止中に通った: {raw}"
         );
     }
@@ -377,7 +341,10 @@ fn sr018_duplicate_sorties_leave_one_consistent_mission() {
     }
     h.drain();
     assert!(
-        matches!(h.mission_state(), Some(MissionState::Running { .. }) | None),
+        matches!(
+            h.mission_state().map(|phase| phase.kind()),
+            Some(PhaseKind::Running) | None
+        ),
         "{:?}",
         h.mission_state()
     );
@@ -547,7 +514,10 @@ fn sr020_oversized_command_is_refused_before_queueing() {
         "a".repeat(5_000_000)
     )));
     assert_eq!(h.queued_len(), Count::ZERO);
-    assert_eq!(h.rejections(), vec![CommandRejectReason::UnknownKind]);
+    assert_eq!(
+        h.rejections(),
+        vec![Rejection::new(RejectKind::UnknownKind)]
+    );
 }
 
 // SR-020: 報告（無線ログの元）は、下令を大量に送った後も、1 回の処理で有限の件数にとどまる
@@ -562,6 +532,118 @@ fn sr020_report_count_is_bounded_after_flood() {
         reports <= PENDING_LIMIT * 4,
         "報告が {reports} 件に膨らんだ"
     );
+}
+
+// ---------------------------------------------------------------------------
+// branching: 書き換えの前に足すテスト（S-3・S-4・S-5）。変更の前のコードで通ることを確かめてから書き換える
+// ---------------------------------------------------------------------------
+
+// AC-branching-03 AC-branching-04 SR-016・SR-018（S-3）: 真偽の項目（CMD-05 の enabled）が無い指示は、今と同じ理由で拒否される
+#[test]
+fn branching_silent_without_enabled_field_is_refused_as_not_finite() {
+    let mut h: Harness = Harness::running();
+    h.send_command(wj(r#"{"kind": "silent"}"#));
+    assert!(
+        h.rejections()
+            .contains(&Rejection::new(RejectKind::NotFinite)),
+        "enabled が無いのに拒否されていない: {:?}",
+        h.rejections()
+    );
+}
+
+// AC-branching-03 AC-branching-04 SR-016・SR-018（S-3）: 真偽でない enabled（文字列の "true"）は、偽に倒さず拒否される
+#[test]
+fn branching_silent_with_non_boolean_enabled_is_refused_not_turned_off() {
+    let mut h: Harness = Harness::running();
+    h.send_command(wj(r#"{"kind": "silent", "enabled": "true"}"#));
+    assert!(
+        h.rejections()
+            .contains(&Rejection::new(RejectKind::NotFinite)),
+        "型が違うのに拒否されていない: {:?}",
+        h.rejections()
+    );
+}
+
+// AC-branching-03 AC-branching-04 SR-016・SR-018（S-3）: CMD-17 の available が無い指示も、今と同じ理由で拒否される
+#[test]
+fn branching_broadcast_asset_without_available_field_is_refused() {
+    let mut h: Harness = Harness::running();
+    h.send_command(wj(r#"{"kind": "broadcast_asset"}"#));
+    assert!(
+        h.rejections()
+            .contains(&Rejection::new(RejectKind::NotFinite)),
+        "available が無いのに拒否されていない: {:?}",
+        h.rejections()
+    );
+}
+
+// AC-branching-02 SR-017（S-4）: u32 を超えて折り返すと 1 になる ID（4294967297）は指定にならない
+// 探知済みの ID 1 の相手は、Harness の set_estimate（探知中の ID 1 を置く既存の口）で置く。指定の下令は積まない。
+#[test]
+fn branching_wrapping_target_id_does_not_designate_id_one() {
+    let mut h: Harness = Harness::running();
+    h.set_estimate(pos(300.0, 300.0));
+    h.send_command(wj(
+        r#"{"kind": "designate_target", "targetId": 4294967297}"#,
+    ));
+    assert_ne!(
+        h.last_crew_kind(),
+        Some(ReportKind::AckTargetDesignated),
+        "折り返した ID で指定が成立した"
+    );
+    assert!(
+        h.rejections()
+            .contains(&Rejection::new(RejectKind::NotFinite)),
+        "範囲外の ID が拒否されていない: {:?}",
+        h.rejections()
+    );
+    // 指定が成立していなければ、続けて発射しても目標が無いという理由で拒否される
+    h.send_command(wj(r#"{"kind": "fire_torpedo"}"#));
+    assert_eq!(
+        h.last_crew_kind(),
+        Some(ReportKind::TorpedoNoTarget),
+        "折り返した ID が ID 1 の指定として成立している"
+    );
+}
+
+// AC-branching-02 SR-017（S-4 の対照）: 同じ状況で、ID 1 をそのまま送れば指定が成立する（上のテストが「探知済みの相手がいる」ことの証拠）
+#[test]
+fn branching_plain_target_id_one_is_designated_when_detected() {
+    let mut h: Harness = Harness::running();
+    h.set_estimate(pos(300.0, 300.0));
+    h.send_command(wj(r#"{"kind": "designate_target", "targetId": 1}"#));
+    assert_eq!(h.last_crew_kind(), Some(ReportKind::AckTargetDesignated));
+}
+
+// AC-branching-02 SR-020（S-5）: 1024 バイトを超える指示を 65 件以上続けても、1 回の処理の拒否は 64 件以下
+#[test]
+fn branching_oversized_flood_yields_at_most_pending_limit_rejections() {
+    let mut h: Harness = Harness::running();
+    let big: String = format!(r#"{{"kind": "ping", "pad": "{}"}}"#, "a".repeat(1_100));
+    for _ in 0..200 {
+        h.send_command(wj(&big));
+    }
+    h.drain();
+    assert!(
+        h.rejections().len() <= PENDING_LIMIT,
+        "拒否が {} 件出た",
+        h.rejections().len()
+    );
+    assert_eq!(h.queued_len(), Count::ZERO);
+}
+
+// AC-branching-02 SR-020（S-5）: 件数の上限を大きさの上限より先に検査する。64 件溜まったあとの大きすぎる指示は、キューを増やさない
+#[test]
+fn branching_count_limit_is_checked_before_size_limit() {
+    let mut h: Harness = Harness::running();
+    for _ in 0..PENDING_LIMIT {
+        h.send_command(wj(r#"{"kind": "ping"}"#));
+    }
+    h.send_command(wj(&format!(
+        r#"{{"kind": "ping", "pad": "{}"}}"#,
+        "a".repeat(1_100)
+    )));
+    assert_eq!(h.queued_len(), count(PENDING_LIMIT));
 }
 
 // ---------------------------------------------------------------------------

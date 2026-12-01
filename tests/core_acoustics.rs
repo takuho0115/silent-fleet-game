@@ -11,8 +11,8 @@
 //       Thermocline::new(Depth, LayerStrength), Masker::new(Position, NoiseLevel),
 //       DetectionState::{Detected, NotDetected}, DetectionVerdict, NotDetectedReason, LayerRelation, BaffleRelation,
 //       ListenerPreset, SourceKind, DetectionBreakdown{verdict, signal, required, layer, baffle, masking},
-//       DetectionEvent::{SourceDetected{listener, source, bearing}, SourceLost{..}, SourceEnteredBaffle{..}, SourceLeftBaffle{..},
-//                        SourceMasked{..}, SourceUnmasked{..}}, EchoCandidate{source, bearing, distance, kind}}
+//       RecordedDetection::{Detected{listener, source, bearing}, Lost{..}, EnteredBaffle{..}, LeftBaffle{..},
+//                           Masked{..}, Unmasked{..}}, EchoCandidate{source, bearing, distance, kind}}
 //   silent_fleet::units::LayerStrength（0〜1。`new(Finite) -> Result<_, _>`、`get()`）
 //   SignalLevel・DetectionThreshold は `get() -> f32` を持つ
 //   silent_fleet::testing::DetectionHarness（S-01 を 1 フレームずつ進める ECS のハーネス。実装が出す。呼ぶ関数は下の各テストの使用箇所）
@@ -20,13 +20,12 @@
 
 use proptest::prelude::*;
 use silent_fleet::acoustics::{
-    BaffleHalfAngle, BaffleRelation, DetectionBreakdown, DetectionEvent, DetectionState,
-    DetectionVerdict, Environment, LayerRelation, Listener, ListenerPreset, Masker,
-    NotDetectedReason, RearBaffle, SoundSource, SourceKind, Thermocline, evaluate_detection,
-    own_radiated_noise,
+    BaffleHalfAngle, BaffleRelation, DetectionBreakdown, DetectionState, DetectionVerdict,
+    Environment, LayerRelation, Listener, ListenerPreset, Masker, NotDetectedReason, RearBaffle,
+    SoundSource, SourceKind, Thermocline, evaluate_detection, own_radiated_noise,
 };
 use silent_fleet::submarine::control::NavigationMode;
-use silent_fleet::testing::DetectionHarness;
+use silent_fleet::testing::{DetectionHarness, RecordedDetection};
 use silent_fleet::units::{
     Depth, Distance, Finite, FrameDeltaSeconds, Heading, HorizontalPosition, LayerStrength,
     Masking, MissionClock, NoiseLevel, Position, Speed,
@@ -39,7 +38,7 @@ fn f(v: f32) -> Finite {
 }
 
 fn run(secs: f32) -> MissionClock {
-    MissionClock::Running(FrameDeltaSeconds::new(f(secs)).unwrap())
+    MissionClock::with_delta(FrameDeltaSeconds::new(f(secs)).unwrap())
 }
 
 fn speed(kt: f32) -> Speed {
@@ -850,11 +849,11 @@ fn echo_candidates_for_missing_listener_is_empty() {
 //   DetectionHarness::own_listens(source_at: Position, source_noise: NoiseLevel) -> Self   // 自艦の聞き手が 1 つの音源を聞く
 //   DetectionHarness::enemy_listens_to_own(own_at: Position, own_noise: NoiseLevel) -> Self // 敵潜の聞き手（死角つき）が自艦を聞く
 //   DetectionHarness::empty() / with_listener_missing_component()
-//   step(&mut self, MissionClock) -> Vec<DetectionEvent>
+//   step(&mut self, MissionClock) -> Vec<RecordedDetection>
 //   listener() -> Entity / source() -> Entity / set_source_position(Position) / add_masker(Position, NoiseLevel) / remove_masker()
 //   breakdown() -> Option<DetectionBreakdown>（Q-01）/ active_probe / echo_candidates
 
-fn count(ev: &[DetectionEvent], pred: impl Fn(&DetectionEvent) -> bool) -> usize {
+fn count(ev: &[RecordedDetection], pred: impl Fn(&RecordedDetection) -> bool) -> usize {
     ev.iter().filter(|e| pred(e)).count()
 }
 
@@ -865,11 +864,11 @@ fn source_detected_once_on_transition_only() {
     let ev1 = h.step(run(0.1));
     let ev2 = h.step(run(0.1));
     assert_eq!(
-        count(&ev1, |e| matches!(e, DetectionEvent::SourceDetected { .. })),
+        count(&ev1, |e| matches!(e, RecordedDetection::Detected { .. })),
         1
     );
     assert_eq!(
-        count(&ev2, |e| matches!(e, DetectionEvent::SourceDetected { .. })),
+        count(&ev2, |e| matches!(e, RecordedDetection::Detected { .. })),
         0
     );
 }
@@ -881,7 +880,7 @@ fn source_detected_carries_entities_and_bearing() {
     let mut h = DetectionHarness::own_listens(pos(1000.0, 0.0, 100.0), noise(1.0));
     let ev = h.step(run(0.1));
     let found = ev.iter().any(|e| match e {
-        DetectionEvent::SourceDetected {
+        RecordedDetection::Detected {
             listener,
             source,
             bearing,
@@ -903,11 +902,11 @@ fn source_lost_when_leaving_range() {
     h.set_source_position(pos(0.0, 10_500.0, 100.0));
     let ev = h.step(run(0.1));
     assert_eq!(
-        count(&ev, |e| matches!(e, DetectionEvent::SourceLost { .. })),
+        count(&ev, |e| matches!(e, RecordedDetection::Lost { .. })),
         1
     );
     assert_eq!(
-        count(&ev, |e| matches!(e, DetectionEvent::SourceDetected { .. })),
+        count(&ev, |e| matches!(e, RecordedDetection::Detected { .. })),
         0
     );
 }
@@ -919,7 +918,7 @@ fn npc_hearing_own_ship_emits_source_detected_for_npc_listener() {
     let ev = h.step(run(0.1));
     assert!(ev.iter().any(|e| matches!(
         e,
-        DetectionEvent::SourceDetected { listener, source, .. } if *listener == h.listener() && *source == h.source()
+        RecordedDetection::Detected { listener, source, .. } if *listener == h.listener() && *source == h.source()
     )));
 }
 
@@ -937,7 +936,7 @@ fn baffle_enter_and_leave_use_hysteresis_margin() {
     assert_eq!(
         count(&ev, |e| matches!(
             e,
-            DetectionEvent::SourceEnteredBaffle { .. }
+            RecordedDetection::EnteredBaffle { .. }
         )),
         1
     );
@@ -947,7 +946,7 @@ fn baffle_enter_and_leave_use_hysteresis_margin() {
     assert_eq!(
         count(&h.step(run(0.1)), |e| matches!(
             e,
-            DetectionEvent::SourceLeftBaffle { .. }
+            RecordedDetection::LeftBaffle { .. }
         )),
         0
     );
@@ -957,7 +956,7 @@ fn baffle_enter_and_leave_use_hysteresis_margin() {
     assert_eq!(
         count(&h.step(run(0.1)), |e| matches!(
             e,
-            DetectionEvent::SourceLeftBaffle { .. }
+            RecordedDetection::LeftBaffle { .. }
         )),
         1
     );
@@ -972,7 +971,7 @@ fn masked_and_unmasked_events() {
     assert_eq!(
         count(&h.step(run(0.1)), |e| matches!(
             e,
-            DetectionEvent::SourceMasked { .. }
+            RecordedDetection::Masked { .. }
         )),
         1
     );
@@ -980,7 +979,7 @@ fn masked_and_unmasked_events() {
     assert_eq!(
         count(&h.step(run(0.1)), |e| matches!(
             e,
-            DetectionEvent::SourceUnmasked { .. }
+            RecordedDetection::Unmasked { .. }
         )),
         1
     );
@@ -992,13 +991,13 @@ fn paused_frames_do_not_judge_or_emit() {
     let mut h = DetectionHarness::own_listens(pos(0.0, 1000.0, 100.0), noise(1.0));
     let before = h.breakdown();
     for _ in 0..100 {
-        assert!(h.step(MissionClock::Stopped).is_empty());
+        assert!(h.step(MissionClock::stopped()).is_empty());
     }
     assert_eq!(h.breakdown(), before);
     // 再開した最初のフレームで判定が進む
     let ev = h.step(run(0.1));
     assert_eq!(
-        count(&ev, |e| matches!(e, DetectionEvent::SourceDetected { .. })),
+        count(&ev, |e| matches!(e, RecordedDetection::Detected { .. })),
         1
     );
 }
@@ -1010,7 +1009,7 @@ fn entity_missing_component_is_skipped_without_panic() {
     let ev = h.step(run(0.1));
     assert!(
         !ev.iter()
-            .any(|e| matches!(e, DetectionEvent::SourceDetected { .. }))
+            .any(|e| matches!(e, RecordedDetection::Detected { .. }))
     );
 }
 

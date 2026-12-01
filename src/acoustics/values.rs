@@ -22,28 +22,43 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    /// 音響カモフラージュの陰になれる音源（AC-049）。
+    /// 宣言順の全部の値（表の添字と長さの確認に使う）。
+    pub const ALL: [SourceKind; 7] = [
+        SourceKind::Submarine,
+        SourceKind::SurfaceShip,
+        SourceKind::Helicopter,
+        SourceKind::MerchantShip,
+        SourceKind::Iceberg,
+        SourceKind::Torpedo,
+        SourceKind::Decoy,
+    ];
+
+    /// 音響カモフラージュの陰になれる音源（AC-049）。宣言順の添字で引く。
     pub fn masker_role(self) -> MaskerRole {
-        if matches!(self, SourceKind::MerchantShip | SourceKind::Iceberg) {
-            MaskerRole::Masker
-        } else {
-            MaskerRole::NonMasker
-        }
+        const ROLES: [MaskerRole; 7] = [
+            MaskerRole::NonMasker,
+            MaskerRole::NonMasker,
+            MaskerRole::NonMasker,
+            MaskerRole::Masker,
+            MaskerRole::Masker,
+            MaskerRole::NonMasker,
+            MaskerRole::NonMasker,
+        ];
+        ROLES[self as usize]
     }
 
-    /// アクティブソナーの反響を返す種別（AC-043）。
+    /// アクティブソナーの反響を返す種別（AC-043）。宣言順の添字で引く。
     pub fn returns_echo(self) -> EchoReturn {
-        if matches!(
-            self,
-            SourceKind::Submarine
-                | SourceKind::SurfaceShip
-                | SourceKind::MerchantShip
-                | SourceKind::Iceberg
-        ) {
-            EchoReturn::Returns
-        } else {
-            EchoReturn::Silent
-        }
+        const ECHOES: [EchoReturn; 7] = [
+            EchoReturn::Returns,
+            EchoReturn::Returns,
+            EchoReturn::Silent,
+            EchoReturn::Returns,
+            EchoReturn::Returns,
+            EchoReturn::Silent,
+            EchoReturn::Silent,
+        ];
+        ECHOES[self as usize]
     }
 }
 
@@ -55,7 +70,17 @@ pub enum ListenerPreset {
     EnemyHelicopter,
 }
 
-/// 直前の判定が探知中だったか。
+impl ListenerPreset {
+    /// 宣言順の全部の値（表の添字と長さの確認に使う）。
+    pub const ALL: [ListenerPreset; 4] = [
+        ListenerPreset::OwnSonar,
+        ListenerPreset::EnemySubmarine,
+        ListenerPreset::EnemySurfaceShip,
+        ListenerPreset::EnemyHelicopter,
+    ];
+}
+
+/// 直前の判定が探知中だったか。`Detected` を先頭（添字 0）に置く。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DetectionState {
     Detected,
@@ -87,6 +112,13 @@ pub enum BaffleRelation {
     NoBaffle,
     Outside,
     Inside,
+}
+
+impl BaffleRelation {
+    /// 死角の中のときだけ `Some(())`。宣言順の添字で引く。
+    pub(crate) fn inside(self) -> Option<()> {
+        [None, None, Some(())][self as usize]
+    }
 }
 
 /// 判定の内訳（F-02 の出力）。
@@ -250,32 +282,151 @@ pub struct EchoCandidate {
     pub kind: SourceKind,
 }
 
-/// S-01 が出す出来事。距離は載せない（RL-03）。
-#[derive(Message, Debug, Clone, Copy, PartialEq)]
-pub enum DetectionEvent {
-    SourceDetected {
-        listener: Entity,
-        source: Entity,
-        bearing: Bearing,
-    },
-    SourceLost {
-        listener: Entity,
-        source: Entity,
-    },
-    SourceEnteredBaffle {
-        listener: Entity,
-        source: Entity,
-    },
-    SourceLeftBaffle {
-        listener: Entity,
-        source: Entity,
-    },
-    SourceMasked {
-        listener: Entity,
-        source: Entity,
-    },
-    SourceUnmasked {
-        listener: Entity,
-        source: Entity,
-    },
+/// S-01 が出す出来事を読む受け手。場合ごとにメソッドを 1 つ持つ。既定の実装は置かない。
+/// 使わない場合は空の実装を書く（場合を足すと、全部の受け手が実装するまでコンパイルが止まる）。
+pub trait DetectionReceiver {
+    fn source_detected(&mut self, event: &SourceDetected);
+    fn source_lost(&mut self, event: &SourceLost);
+    fn source_entered_baffle(&mut self, event: &SourceEnteredBaffle);
+    fn source_left_baffle(&mut self, event: &SourceLeftBaffle);
+    fn source_masked(&mut self, event: &SourceMasked);
+    fn source_unmasked(&mut self, event: &SourceUnmasked);
+}
+
+/// S-01 が出す出来事の共通の型。出した順に 1 つの `Vec<Box<dyn DetectionFact>>` に溜める。
+/// 距離は載せない（RL-03）。
+pub trait DetectionFact: std::fmt::Debug + Send + Sync {
+    fn deliver(&self, receiver: &mut dyn DetectionReceiver);
+}
+
+/// 聞き手が音源を探知した（組が探知中になった）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SourceDetected {
+    pub listener: Entity,
+    pub source: Entity,
+    pub bearing: Bearing,
+}
+
+/// 聞き手が音源を見失った（組が探知中でなくなった）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SourceLost {
+    pub listener: Entity,
+    pub source: Entity,
+}
+
+/// 音源が聞き手の死角に入った。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SourceEnteredBaffle {
+    pub listener: Entity,
+    pub source: Entity,
+}
+
+/// 音源が聞き手の死角から出た。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SourceLeftBaffle {
+    pub listener: Entity,
+    pub source: Entity,
+}
+
+/// 音源が雑音源の陰に入った。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SourceMasked {
+    pub listener: Entity,
+    pub source: Entity,
+}
+
+/// 音源が雑音源の陰から出た。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SourceUnmasked {
+    pub listener: Entity,
+    pub source: Entity,
+}
+
+impl DetectionFact for SourceDetected {
+    fn deliver(&self, receiver: &mut dyn DetectionReceiver) {
+        receiver.source_detected(self);
+    }
+}
+
+impl DetectionFact for SourceLost {
+    fn deliver(&self, receiver: &mut dyn DetectionReceiver) {
+        receiver.source_lost(self);
+    }
+}
+
+impl DetectionFact for SourceEnteredBaffle {
+    fn deliver(&self, receiver: &mut dyn DetectionReceiver) {
+        receiver.source_entered_baffle(self);
+    }
+}
+
+impl DetectionFact for SourceLeftBaffle {
+    fn deliver(&self, receiver: &mut dyn DetectionReceiver) {
+        receiver.source_left_baffle(self);
+    }
+}
+
+impl DetectionFact for SourceMasked {
+    fn deliver(&self, receiver: &mut dyn DetectionReceiver) {
+        receiver.source_masked(self);
+    }
+}
+
+impl DetectionFact for SourceUnmasked {
+    fn deliver(&self, receiver: &mut dyn DetectionReceiver) {
+        receiver.source_unmasked(self);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::units::Baffle;
+
+    #[test]
+    fn source_kind_tables_match_the_design_rows() {
+        for (index, kind) in SourceKind::ALL.iter().enumerate() {
+            assert_eq!(*kind as usize, index);
+            let expected_masker = match kind {
+                SourceKind::MerchantShip | SourceKind::Iceberg => MaskerRole::Masker,
+                SourceKind::Submarine
+                | SourceKind::SurfaceShip
+                | SourceKind::Helicopter
+                | SourceKind::Torpedo
+                | SourceKind::Decoy => MaskerRole::NonMasker,
+            };
+            assert_eq!(kind.masker_role(), expected_masker, "{kind:?}");
+            let expected_echo = match kind {
+                SourceKind::Submarine
+                | SourceKind::SurfaceShip
+                | SourceKind::MerchantShip
+                | SourceKind::Iceberg => EchoReturn::Returns,
+                SourceKind::Helicopter | SourceKind::Torpedo | SourceKind::Decoy => {
+                    EchoReturn::Silent
+                }
+            };
+            assert_eq!(kind.returns_echo(), expected_echo, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn listener_preset_all_follows_declaration_order() {
+        for (index, preset) in ListenerPreset::ALL.iter().enumerate() {
+            assert_eq!(*preset as usize, index);
+        }
+    }
+
+    #[test]
+    fn only_inside_baffle_yields_a_unit_value() {
+        assert_eq!(BaffleRelation::NoBaffle.inside(), None);
+        assert_eq!(BaffleRelation::Outside.inside(), None);
+        assert_eq!(BaffleRelation::Inside.inside(), Some(()));
+    }
+
+    #[test]
+    fn on_states_come_first_in_declaration_order() {
+        assert_eq!(DetectionState::Detected as usize, 0);
+        assert_eq!(Baffle::InBaffle as usize, 0);
+        assert_eq!(Masking::Masked as usize, 0);
+    }
 }

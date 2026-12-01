@@ -14,7 +14,7 @@ use bevy_rapier3d::prelude::{NoUserData, RapierPhysicsPlugin};
 use silent_fleet::app::{Backend, build_headless_app};
 use silent_fleet::bridge::commands;
 use silent_fleet::bridge::own_ship_state;
-use silent_fleet::mission::{CoreParts, FailureCause, Mission, MissionOutcome, MissionState};
+use silent_fleet::mission::{CoreParts, Mission, MissionOutcome};
 use silent_fleet::ocean::OceanEnvironment;
 use silent_fleet::submarine::OwnShipPlugin;
 use silent_fleet::units::{Depth, Finite, Speed, WireJson};
@@ -50,10 +50,7 @@ fn physics_app(area: &str, settle_frames: usize) -> App {
 }
 
 fn outcome(app: &App) -> Option<MissionOutcome> {
-    match app.world().resource::<Mission>().state() {
-        Some(MissionState::Ended { outcome, .. }) => Some(*outcome),
-        _ => None,
-    }
+    app.world().resource::<Mission>().outcome()
 }
 
 /// UQC 放送で、届く範囲（1500 m）の対戦相手の NPC の戦意を失わせる。戦意を失った NPC は追跡も魚雷の発射もしない
@@ -66,7 +63,12 @@ fn demoralize_enemies(app: &mut App) {
     let enemies: Vec<_> = vessels
         .vessel_ids()
         .into_iter()
-        .filter(|id| matches!(vessels.mark_of(*id), Some(VesselMark::Enemy(_))))
+        .filter(|id| {
+            vessels
+                .mark_of(*id)
+                .and_then(VesselMark::enemy_kind)
+                .is_some()
+        })
         .collect();
     let lost: usize = enemies
         .iter()
@@ -91,7 +93,12 @@ fn nearest_enemy(app: &App) -> Option<(f32, f32, f32)> {
     vessels
         .vessel_ids()
         .into_iter()
-        .filter(|id| matches!(vessels.mark_of(*id), Some(VesselMark::Enemy(_))))
+        .filter(|id| {
+            vessels
+                .mark_of(*id)
+                .and_then(VesselMark::enemy_kind)
+                .is_some()
+        })
         .map(|id| {
             let p = vessels.position_of(id);
             (p.east().get(), p.north().get(), vessels.depth_of(id).get())
@@ -127,9 +134,7 @@ fn own_ship_touching_the_seabed_fails_the_mission_with_seabed_collision() {
         if let Some(result) = outcome(&app) {
             assert_eq!(
                 result,
-                MissionOutcome::Failure {
-                    cause: FailureCause::SeabedCollision
-                },
+                MissionOutcome::SeabedCollision,
                 "{frame} フレーム目に海底以外の原因で終わった"
             );
             return;
@@ -179,9 +184,7 @@ fn own_ship_touching_an_opposing_npc_fails_the_mission_with_enemy_collision() {
             eprintln!("flying at end: {sides:?}");
             assert_eq!(
                 result,
-                MissionOutcome::Failure {
-                    cause: FailureCause::EnemyCollision
-                },
+                MissionOutcome::EnemyCollision,
                 "{frame} フレーム目に敵艦との接触以外の原因で終わった"
             );
             return;

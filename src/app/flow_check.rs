@@ -1,5 +1,7 @@
 //! 結合の確認。描画も物理もない F1〜F6 だけのアプリで、出撃から探知・追跡までを通す。
 //! 海域に出撃すると、自艦のソナーが対戦相手の NPC や民間船を探知し、対戦相手の NPC が自艦を探知すると追跡へ切り替わる。
+// 親の mod 宣言と同じ条件を重ねて書く。検査はファイル単位で読み、親の宣言の cfg までは辿らないため。
+#![cfg(all(test, feature = "test-support"))]
 
 use std::time::Duration;
 
@@ -90,10 +92,12 @@ fn own_sonar_detects_an_opposing_npc_after_sortie() {
             .any(|(listener, source)| {
                 world.get::<OwnShip>(*listener).is_some()
                     && world.get::<VesselBody>(*source).is_some_and(|body| {
-                        matches!(
-                            world.resource::<CoreParts>().vessels.mark_of(body.id),
-                            Some(VesselMark::Enemy(_))
-                        )
+                        world
+                            .resource::<CoreParts>()
+                            .vessels
+                            .mark_of(body.id)
+                            .and_then(VesselMark::enemy_kind)
+                            .is_some()
                     })
             })
         {

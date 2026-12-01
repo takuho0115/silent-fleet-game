@@ -13,9 +13,9 @@
 use proptest::prelude::*;
 use silent_fleet::acoustics::own_radiated_noise;
 use silent_fleet::submarine::control::{
-    CrossingDirection, NavigationMode, OrderRanges, TargetItem, TargetValue, TurnRate,
+    CrossingDirection, NavigationMode, OrderRanges, TargetItem, TurnRate,
 };
-use silent_fleet::testing::OwnShipHarness;
+use silent_fleet::testing::{OwnShipHarness, RecordedOwnShip};
 use silent_fleet::units::{
     Count, Depth, Distance, Finite, FrameDeltaSeconds, Heading, HeadingDelta, MissionClock,
     Presence, SignedMetres, Speed, VerticalDirection,
@@ -26,7 +26,7 @@ fn f(v: f32) -> Finite {
 }
 
 fn run(secs: f32) -> MissionClock {
-    MissionClock::Running(FrameDeltaSeconds::new(f(secs)).unwrap())
+    MissionClock::with_delta(FrameDeltaSeconds::new(f(secs)).unwrap())
 }
 
 fn speed_order(kt: f32) -> silent_fleet::submarine::control::SpeedOrder {
@@ -132,8 +132,8 @@ fn speed_arrival_reports_value_after_silent_cap() {
     let mut h = OwnShipHarness::silent_with_ordered_speed(speed_order(12.0));
     h.run_until_settled(run(0.1));
     let ev = h.last_arrived(TargetItem::Speed).expect("到達の報告が出る");
-    match ev.value() {
-        TargetValue::Speed(s) => assert!((s.get() - 5.0).abs() < 1e-6),
+    match ev {
+        RecordedOwnShip::SpeedArrived(s) => assert!((s.get() - 5.0).abs() < 1e-6),
         other => panic!("速力の到達のはず: {other:?}"),
     }
 }
@@ -162,7 +162,7 @@ fn overridden_order_never_reports_arrival() {
     h.run_until_settled(run(0.1));
     assert_eq!(
         h.arrived_values(TargetItem::Heading),
-        vec![TargetValue::Heading(hdg(180.0))]
+        vec![RecordedOwnShip::HeadingArrived(hdg(180.0))]
     );
 }
 
@@ -184,8 +184,8 @@ fn mode_switch_alone_does_not_report_arrival() {
 fn arrival_is_not_judged_while_clock_stopped() {
     // 偏差が到達範囲に入っていても、Stopped のフレームでは Arrived を出さない。再開後に出す
     let mut h = OwnShipHarness::with_heading_deviation(hdl(0.5), turn_rate(0.0));
-    h.step(MissionClock::Stopped);
-    h.step(MissionClock::Stopped);
+    h.step(MissionClock::stopped());
+    h.step(MissionClock::stopped());
     assert_eq!(h.arrived_count(TargetItem::Heading).get(), 0);
     h.step(run(0.1));
     assert_eq!(h.arrived_count(TargetItem::Heading).get(), 1);
@@ -216,7 +216,7 @@ fn arrival_item_deviation_clock_table() {
             h.step(if running {
                 run(0.1)
             } else {
-                MissionClock::Stopped
+                MissionClock::stopped()
             });
             let want: usize = usize::from(inside && running);
             assert_eq!(
@@ -324,7 +324,7 @@ fn stopped_clock_freezes_position_speed_trim_and_detection() {
     let mut h = OwnShipHarness::cruising(speed(10.0), hdg(0.0));
     let snap = h.snapshot();
     for _ in 0..50 {
-        h.step(MissionClock::Stopped);
+        h.step(MissionClock::stopped());
     }
     assert_eq!(h.snapshot(), snap);
 }
@@ -333,7 +333,7 @@ fn stopped_clock_freezes_position_speed_trim_and_detection() {
 #[test]
 fn stopped_clock_keeps_speed_without_inertia_drift() {
     let mut h = OwnShipHarness::cruising(speed(10.0), hdg(0.0));
-    h.step(MissionClock::Stopped);
+    h.step(MissionClock::stopped());
     assert_eq!(h.speed_kt().get(), 10.0);
     assert_eq!(h.position_after_stop_frames(n(10)), h.position());
 }
@@ -344,7 +344,7 @@ fn resume_does_not_advance_for_time_spent_stopped() {
     // 停止の間に溜まった実時間は進めない。dt は 1 フレームの実時間の差で、上限 1 秒
     let mut h = OwnShipHarness::cruising(speed(10.0), hdg(0.0));
     for _ in 0..30 {
-        h.step(MissionClock::Stopped);
+        h.step(MissionClock::stopped());
     }
     let p0 = h.position();
     h.step(run(0.1));
@@ -357,7 +357,7 @@ fn resume_does_not_advance_for_time_spent_stopped() {
 fn contact_event_not_emitted_while_clock_stopped() {
     // 判断委ね: 一時停止中に接触が起きた状態を作る手段（物理の位置の準備）は implement 後に合わせる
     let mut h = OwnShipHarness::touching_seabed_pending();
-    h.step(MissionClock::Stopped);
+    h.step(MissionClock::stopped());
     assert!(h.contacted_events().is_empty());
     h.step(run(0.1));
     assert_eq!(h.contacted_events().len(), 1);
