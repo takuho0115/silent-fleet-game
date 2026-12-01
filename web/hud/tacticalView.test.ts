@@ -7,13 +7,13 @@
 //   web/hud/tacticalView.ts:
 //     chooseScaleStage(input: { farthestM: DistanceM | null; nearestGoalM: DistanceM | null; current: ScaleStage }): ScaleStage
 //       ScaleStage は 1〜5（半径 2・5・10・20・50 km）。「なし」の入力は 0 でなく null（RL-05）
-//     hitTestContact(marks: readonly { id: TargetId; x: number; y: number }[], press: { x: number; y: number }): { id: TargetId } | null
-//     classificationMark(classification: string): string        図形の名前。表に無い種別は "diamond"
+//     hitTestContact(marks: readonly { id: TargetId; x: PixelCoord; y: PixelCoord }[], press: { x: PixelCoord; y: PixelCoord }): { id: TargetId } | null
+//     classificationMark(classification: TargetClassification): MarkShape   図形の名前。表に無い種別は "diamond"
 //     createTacticalView(subscriber, sender, canvas: HTMLCanvasElement): TacticalView
 //       TacticalView = {
-//         marks(): readonly { id: TargetId; x: number; y: number; designated: boolean; estimated: boolean }[]   描いた目標の記号の位置（canvas の座標）
+//         marks(): readonly { id: TargetId; x: PixelCoord; y: PixelCoord; designated: Designation; estimated: Presence }[]   描いた目標の記号の位置（canvas の座標）
 //         scaleStage(): ScaleStage
-//         goalDrawn(): boolean                                                                                    達成条件の場所を描いているか
+//         goalDrawn(): Presence                                                                                   達成条件の場所を描いているか
 //       }
 //     図の目標の押下は canvas の click で受ける。一覧の要素 #tactical-targets の各目標はボタン。
 //     描き直しは NTF-06・NTF-02 を受けたとき requestAnimationFrame で 1 回にまとめる。通知の出どころ（海域の達成条件）は ready の購読で得る。
@@ -21,6 +21,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fc from "fast-check";
 import { chooseScaleStage, classificationMark, createTacticalView, hitTestContact } from "./tacticalView";
+import { createOrderInput } from "./orderInput";
 import {
   AREA_A,
   AREA_B,
@@ -38,8 +39,11 @@ import {
   targetId,
 } from "../testing/bridge";
 import type { Harness } from "../testing/bridge";
-import { toAreaId, toDistanceM } from "../logic/values";
-import type { DistanceM } from "../logic/values";
+import { toAreaId, toDistanceM, toPixelCoord } from "../logic/values";
+import type { DistanceM, PixelCoord } from "../logic/values";
+import type { TargetClassification } from "../logic/events";
+
+const px = (n: number): PixelCoord => must(toPixelCoord(n));
 
 type Stage = 1 | 2 | 3 | 4 | 5;
 const RADIUS_M: Record<Stage, number> = { 1: 2000, 2: 5000, 3: 10000, 4: 20000, 5: 50000 };
@@ -185,26 +189,26 @@ describe("hitTestContact（当たりの範囲。3.5）", () => {
     [12.01, false],
     [40, false],
   ])("中心から %p px の押下は当たり=%p", (d, hit) => {
-    const res = hitTestContact([{ id: targetId(1), x: 0, y: 0 }], { x: d, y: 0 });
+    const res = hitTestContact([{ id: targetId(1), x: px(0), y: px(0) }], { x: px(d), y: px(0) });
     expect(res !== null).toBe(hit);
   });
 
   it("縦・斜めも距離で判定する（3-4-5 の斜めで 5 px、12.5 px の斜めは外れ）", () => {
-    expect(hitTestContact([{ id: targetId(1), x: 0, y: 0 }], { x: 3, y: 4 })).not.toBeNull();
-    expect(hitTestContact([{ id: targetId(1), x: 0, y: 0 }], { x: 9, y: 9 })).toBeNull(); // 12.73 px
+    expect(hitTestContact([{ id: targetId(1), x: px(0), y: px(0) }], { x: px(3), y: px(4) })).not.toBeNull();
+    expect(hitTestContact([{ id: targetId(1), x: px(0), y: px(0) }], { x: px(9), y: px(9) })).toBeNull(); // 12.73 px
   });
 
   it("重なったときは中心に近い方の目標を選ぶ", () => {
     const marks = [
-      { id: targetId(1), x: 0, y: 0 },
-      { id: targetId(2), x: 8, y: 0 },
+      { id: targetId(1), x: px(0), y: px(0) },
+      { id: targetId(2), x: px(8), y: px(0) },
     ];
-    expect(hitTestContact(marks, { x: 6, y: 0 })).toEqual({ id: targetId(2) });
-    expect(hitTestContact(marks, { x: 3, y: 0 })).toEqual({ id: targetId(1) });
+    expect(hitTestContact(marks, { x: px(6), y: px(0) })).toEqual({ id: targetId(2) });
+    expect(hitTestContact(marks, { x: px(3), y: px(0) })).toEqual({ id: targetId(1) });
   });
 
   it("目標が 0 件のとき、何も当たらない（例外を投げない）", () => {
-    expect(hitTestContact([], { x: 0, y: 0 })).toBeNull();
+    expect(hitTestContact([], { x: px(0), y: px(0) })).toBeNull();
   });
 
   // 出典: 3.5。値域: 座標 −100〜100、目標 1〜6 件。結果は、当たりの範囲内で最も近いもの
@@ -212,10 +216,10 @@ describe("hitTestContact（当たりの範囲。3.5）", () => {
     const pt = fc.record({ x: fc.integer({ min: -100, max: 100 }), y: fc.integer({ min: -100, max: 100 }) });
     fc.assert(
       fc.property(fc.array(pt, { minLength: 1, maxLength: 6 }), pt, (pts, p) => {
-        const marks = pts.map((q, i) => ({ id: targetId(i + 1), ...q }));
+        const marks = pts.map((q, i) => ({ id: targetId(i + 1), x: px(q.x), y: px(q.y) }));
         const d = (m: { x: number; y: number }): number => Math.hypot(m.x - p.x, m.y - p.y);
         const within = marks.filter((m) => d(m) <= 12);
-        const res = hitTestContact(marks, p);
+        const res = hitTestContact(marks, { x: px(p.x), y: px(p.y) });
         if (within.length === 0) {
           expect(res).toBeNull();
         } else {
@@ -230,14 +234,14 @@ describe("hitTestContact（当たりの範囲。3.5）", () => {
 
 describe("種別の記号（classificationMark。3.5、W-02）", () => {
   it("表に無い種別は汎用の記号（菱形）を返し、例外を投げない", () => {
-    expect(classificationMark("something_new")).toBe("diamond");
+    expect(classificationMark("something_new" as never)).toBe("diamond"); // 検証を通らない値を直接渡す
   });
 
   it("特定できていない種別（unidentified）は汎用の記号（菱形）", () => {
     expect(classificationMark("unidentified")).toBe("diamond");
   });
 
-  it.each(["submarine", "surface_ship", "merchant_ship", "iceberg"])("種別 %s は空でない図形の名前を返す（色だけで区別しない）", (kind) => {
+  it.each<TargetClassification>(["submarine", "surface_ship", "merchant_ship", "iceberg"])("種別 %s は空でない図形の名前を返す（色だけで区別しない）", (kind) => {
     expect(classificationMark(kind)).not.toBe("");
   });
 });
@@ -317,10 +321,10 @@ describe("目標の選択（All-Pairs。3.5、AC-091）", () => {
     const m = view.marks()[0];
     press(canvas, m?.x ?? 0, m?.y ?? 0);
     await frame();
-    expect(view.marks()[0]?.designated).toBe(false);
+    expect(view.marks()[0]?.designated).toBe("not_designated");
     h.emit(ntfTactical([contact(7, { estimate: estimate({ east: 500, north: 0 }), designated: true })]));
     await frame();
-    expect(view.marks()[0]?.designated).toBe(true);
+    expect(view.marks()[0]?.designated).toBe("designated");
   });
 
   // 出典: INV-34（TargetId は不透明で、加工しない）。値域: 1 以上 1,000,000 以下の整数
@@ -373,6 +377,74 @@ describe("目標の一覧と図（3.5、INV-35）", () => {
     expect(view.marks()).toHaveLength(1);
   });
 
+  // UX-V14: 目標の更新のたびにボタンを作り直すと、フォーカスが BODY に落ち、Tab で下令欄へ届かない（WCAG 2.1.1・2.4.3）
+  it("UX-V14 目標の更新のあとも、フォーカスしていたボタンは同じ要素のまま残り、フォーカスを保つ", () => {
+    const { h } = setup();
+    h.emit(ntfTactical([contact(1), contact(2)]));
+    const second = listButtons()[1];
+    second?.focus();
+    expect(document.activeElement).toBe(second);
+    h.emit(ntfTactical([contact(1, { bearing: 40 }), contact(2, { bearing: 50, designated: true })]));
+    h.emit(ntfTactical([contact(1), contact(2), contact(3)]));
+    expect(listButtons()[1]).toBe(second);
+    expect(document.activeElement).toBe(second);
+  });
+
+  it("UX-V14 フォーカスしていない目標のボタンも、更新で別の要素に置き換えない", () => {
+    const { h } = setup();
+    h.emit(ntfTactical([contact(1), contact(2)]));
+    const before = listButtons();
+    h.emit(ntfTactical([contact(1, { bearing: 100 }), contact(2, { bearing: 200 })]));
+    expect(listButtons()).toEqual(before);
+    listButtons().forEach((b, i) => expect(b).toBe(before[i]));
+  });
+
+  it("UX-V14 フォーカスした目標が消えたとき、同じ位置の次のボタンへフォーカスが移り、BODY にならない", () => {
+    const { h } = setup();
+    h.emit(ntfTactical([contact(1), contact(2), contact(3)]));
+    listButtons()[1]?.focus();
+    h.emit(ntfTactical([contact(1), contact(3)]));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(listButtons()[1]);
+  });
+
+  it("UX-V14 最後の目標が消えたときは、手前のボタンへ移る", () => {
+    const { h } = setup();
+    h.emit(ntfTactical([contact(1), contact(2)]));
+    listButtons()[1]?.focus();
+    h.emit(ntfTactical([contact(1)]));
+    expect(document.activeElement).toBe(listButtons()[0]);
+  });
+
+  it("UX-V14 すべての目標が消えたときは、一覧の入れ物へ移り、BODY にならない", () => {
+    const { h } = setup();
+    h.emit(ntfTactical([contact(1)]));
+    listButtons()[0]?.focus();
+    h.emit(ntfTactical([]));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(document.getElementById("tactical-targets"));
+  });
+
+  it("UX-V14 目標のボタンは本物の button で、Enter・Space で押せる（ボタン本来の動作。下令のキーが奪わない）", () => {
+    const { h } = setup();
+    document.body.insertAdjacentHTML("beforeend", `<form id="orders"><button id="btn-ping" type="button">ピン</button></form>`);
+    createOrderInput(h.client, h.client);
+    h.emit(ntfTactical([contact(7)]));
+    const b = listButtons()[0];
+    expect(b?.tagName).toBe("BUTTON");
+    expect(b?.disabled).toBe(false);
+    expect(b?.tabIndex).toBeGreaterThanOrEqual(0);
+    b?.focus();
+    for (const code of ["Enter", "Space"]) {
+      const down = new KeyboardEvent("keydown", { code, key: code === "Space" ? " " : "Enter", bubbles: true, cancelable: true });
+      b?.dispatchEvent(down);
+      expect(down.defaultPrevented, code).toBe(false); // ブラウザが click を起こせる
+    }
+    expect(h.sent).toEqual([]); // Space を ping として横取りしない
+    b?.click(); // ブラウザが Enter・Space から起こす click と同じ
+    expect(h.sent).toEqual([{ kind: "designate_target", targetId: 7 }]);
+  });
+
   it("探知中の目標が 0 件でも、図と一覧は例外を投げずに空になる", async () => {
     const { h, view } = setup();
     h.emit(ntfTactical([]));
@@ -397,7 +469,7 @@ describe("目標の一覧と図（3.5、INV-35）", () => {
     h.emit(ntfTactical([contact(4, { bearing: 90, estimate: estimate(null) })]));
     await frame();
     const m = view.marks()[0];
-    expect(m?.estimated).toBe(false);
+    expect(m?.estimated).toBe("absent");
     expect(m?.x).toBeGreaterThan(CENTER + CENTER / 2); // 東（90°）の縁
     expect(Math.abs((m?.y ?? 0) - CENTER)).toBeLessThan(1);
   });
@@ -406,7 +478,7 @@ describe("目標の一覧と図（3.5、INV-35）", () => {
     const { h, view } = setup();
     h.emit(ntfTactical([contact(4, { estimate: estimate({ east: 100, north: 100 }) })]));
     await frame();
-    expect(view.marks()[0]?.estimated).toBe(true);
+    expect(view.marks()[0]?.estimated).toBe("present");
   });
 
   it("縮尺: 推定の「あり」のいちばん遠い目標で段階が決まり、「なし」の目標は縮尺を決めない", async () => {
@@ -488,7 +560,7 @@ describe("任務の状態で図と一覧を空にする（3.5。W-17）", () => 
     await frame();
     expect(listButtons()).toHaveLength(0);
     expect(view.marks()).toEqual([]);
-    expect(view.goalDrawn()).toBe(false);
+    expect(view.goalDrawn()).toBe("absent");
     expect(stockText()).toBe("");
   });
 
@@ -512,20 +584,20 @@ describe("達成条件の場所（3.5。U-10）", () => {
     const { h, view } = setup();
     h.emit(ntfTelemetry({ position: pos(100, 200) }));
     await frame();
-    expect(view.goalDrawn()).toBe(true);
+    expect(view.goalDrawn()).toBe("present");
   });
 
   it("自艦の位置（NTF-02 の position）がまだ無いときは描かない", async () => {
     const { view } = setup();
     await frame();
-    expect(view.goalDrawn()).toBe(false);
+    expect(view.goalDrawn()).toBe("absent");
   });
 
   it("goal（NTF-01）がまだ無いときは描かない（コア未起動）", async () => {
     const { h, view } = setup({ ready: false });
     h.emit(ntfTelemetry());
     await frame();
-    expect(view.goalDrawn()).toBe(false);
+    expect(view.goalDrawn()).toBe("absent");
   });
 
   it("任務の海域の ID が NTF-01 の一覧に無いときは描かない（例外も投げない）", async () => {
@@ -533,7 +605,7 @@ describe("達成条件の場所（3.5。U-10）", () => {
     h.emit(ntfMissionState("in_progress", "sortie", 0, must(toAreaId("area-zzz"))));
     h.emit(ntfTelemetry());
     await frame();
-    expect(view.goalDrawn()).toBe(false);
+    expect(view.goalDrawn()).toBe("absent");
   });
 
   it("探知の有無によらず描く（目標が 0 件でも描く）", async () => {
@@ -541,7 +613,7 @@ describe("達成条件の場所（3.5。U-10）", () => {
     h.emit(ntfTactical([]));
     h.emit(ntfTelemetry());
     await frame();
-    expect(view.goalDrawn()).toBe(true);
+    expect(view.goalDrawn()).toBe("present");
   });
 });
 

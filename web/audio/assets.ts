@@ -3,7 +3,9 @@
 // どこで落ちても usable: false を返し、例外を投げない。
 
 import { toAssetName, toAssetOrigin, toContentHash, toMagicBytes } from "../logic/types";
-import type { AssetKind, AssetName, AssetResult, ContentHash, MagicBytes } from "../logic/types";
+import type { AssetEntry, AssetKind, AssetManifest, AssetName, AssetOrigin, AssetResult, ContentHash, MagicBytes, RawPayload } from "../logic/types";
+import { toElapsedSeconds, toTimeoutMs } from "../logic/values";
+import type { ElapsedSeconds, TimeoutMs, WebOrigin } from "../logic/values";
 
 // 測る前の仮の値（U-WM-01・U-WM-11）。値が変わったらここだけ直す
 const KIND_BYTE_LIMIT = {
@@ -12,25 +14,35 @@ const KIND_BYTE_LIMIT = {
   playlist: 64 * 1024,
   sfx: 4 * 1024 * 1024,
   voice: 4 * 1024 * 1024,
-  broadcast: 32 * 1024 * 1024,
+  broadcast: 64 * 1024 * 1024,
 };
 const SOUNDFONT_SAMPLE_LIMIT = 4096;
 const SHDR_ITEM_BYTES = 46;
 const MIDI_TRACK_LIMIT = 64;
 const MIDI_EVENT_LIMIT = 500000;
 const PLAYLIST_NAME_LIMIT = 32;
+const WAV_CHUNK_LIMIT = 16;
 
 function requireValue<T>(value: T | null): T {
   if (value === null) throw new Error("定数の検査に通らなかった");
   return value;
 }
 const RIFF = requireValue(toMagicBytes("RIFF"));
+const WAVE = requireValue(toMagicBytes("WAVE"));
+const FMT = requireValue(toMagicBytes("fmt "));
+const DATA = requireValue(toMagicBytes("data"));
 const SFBK = requireValue(toMagicBytes("sfbk"));
 const LIST = requireValue(toMagicBytes("LIST"));
 const PDTA = requireValue(toMagicBytes("pdta"));
 const SHDR = requireValue(toMagicBytes("shdr"));
 const MTHD = requireValue(toMagicBytes("MThd"));
 const MTRK = requireValue(toMagicBytes("MTrk"));
+
+// WAV の長さの上限（3.2。sfx・voice は 30 秒、broadcast は 300 秒）
+const SHORT_CUE_SECONDS: ElapsedSeconds = requireValue(toElapsedSeconds(30));
+const BROADCAST_SECONDS: ElapsedSeconds = requireValue(toElapsedSeconds(300));
+// 放送曲の読み込みの期限（3.2。仮の値）。呼ぶ側が渡さないときに使う
+const DEFAULT_BROADCAST_TIMEOUT: TimeoutMs = requireValue(toTimeoutMs(60000));
 
 class MalformedAsset extends Error {}
 
@@ -42,10 +54,8 @@ function bytesStartWith(data: Uint8Array, magic: MagicBytes) {
   return true;
 }
 
-// primitive-ok: 既存の呼び出し（プロトタイプのテスト）が文字列のまま渡す
-export function startsWithAscii(buf: ArrayBuffer, magic: string) {
-  const checked = toMagicBytes(magic);
-  return checked !== null && bytesStartWith(new Uint8Array(buf), checked);
+export function startsWithAscii(buf: ArrayBuffer, magic: MagicBytes) {
+  return bytesStartWith(new Uint8Array(buf), magic);
 }
 
 type ChunkLayout = "riff" | "midi";
@@ -83,72 +93,86 @@ function soundfontWithinLimits(buf: ArrayBuffer) {
   return false;
 }
 
-/** トラックのイベント数を数える。running status と可変長の長さをたどり、壊れていれば MalformedAsset。 */
-function countTrackEvents(track: Uint8Array) {
-  let pos = 0;
-  let events = 0;
-  let running = 0;
-  const readVlq = () => {
-    let value = 0;
-    for (let i = 0; i < 4; i++) {
-      const b = track[pos];
-      if (b === undefined) throw new MalformedAsset();
-      pos += 1;
-      value = (value << 7) | (b & 0x7f);
-      if ((b & 0x80) === 0) return value;
-    }
-    throw new MalformedAsset();
-  };
-  while (pos < track.byteLength) {
-    readVlq();
-    let status = track[pos];
-    if (status === undefined) throw new MalformedAsset();
-    if (status >= 0x80) {
-      pos += 1;
-    } else {
-      if (running === 0) throw new MalformedAsset();
-      status = running;
-    }
-    if (status === 0xff) {
-      pos += 1;
-      const metaLength = readVlq();
-      pos += metaLength;
-      running = 0;
-    } else if (status === 0xf0 || status === 0xf7) {
-      const sysexLength = readVlq();
-      pos += sysexLength;
-      running = 0;
-    } else {
-      running = status;
-      const kind = status & 0xf0;
-      pos += kind === 0xc0 || kind === 0xd0 ? 1 : 2;
-    }
-    if (pos > track.byteLength) throw new MalformedAsset();
-    events += 1;
-  }
-  return events;
-}
-
+/**
+ * MIDI の構造（3.2「MIDI のイベント数の数え方」）。MThd から MTrk を 1 回だけ走査し、イベントの合計を数える。
+ * 数が上限を超えた時点で止める。壊れていれば false（例外は投げない）。
+ */
 function midiWithinLimits(buf: ArrayBuffer) {
   const data = new Uint8Array(buf);
-  let headerSeen = false;
-  for (const header of chunkBodies(data, MTHD, "midi")) {
-    if (header.byteLength < 6) return false;
-    const declared = new DataView(header.buffer, header.byteOffset, header.byteLength).getUint16(2, false);
-    if (declared > MIDI_TRACK_LIMIT) return false;
-    headerSeen = true;
-    break;
-  }
-  if (!headerSeen) return false;
+  const view = new DataView(buf);
+  if (data.byteLength < 14 || !bytesStartWith(data, MTHD)) return false;
+  const headLen = view.getUint32(4, false);
+  if (headLen < 6 || 8 + headLen > data.byteLength) return false;
+  const declared = view.getUint16(10, false);
+  if (declared < 1 || declared > MIDI_TRACK_LIMIT) return false;
+
   let tracks = 0;
   let events = 0;
-  for (const track of chunkBodies(data, MTRK, "midi")) {
-    tracks += 1;
-    if (tracks > MIDI_TRACK_LIMIT) return false;
-    events += countTrackEvents(track);
-    if (events > MIDI_EVENT_LIMIT) return false;
+  let pos = 8 + headLen;
+  while (pos < data.byteLength) {
+    if (data.byteLength - pos < 8) return false;
+    const size = view.getUint32(pos + 4, false);
+    const start = pos + 8;
+    if (start + size > data.byteLength) return false;
+    if (bytesStartWith(data.subarray(pos, pos + 4), MTRK)) {
+      tracks += 1;
+      if (tracks > declared) return false;
+      const end = start + size;
+      let p = start;
+      let running = -1; // 直前のチャンネルメッセージの状態。-1 は無い
+      let endOfTrack = false;
+      // 可変長の値。4 バイトを超える、または範囲を超えるときは -1
+      const vlq = () => {
+        let value = 0;
+        for (let i = 0; i < 4; i++) {
+          if (p >= end) return -1;
+          const b = data[p] ?? 0;
+          p += 1;
+          value = value * 128 + (b & 0x7f);
+          if ((b & 0x80) === 0) return value;
+        }
+        return -1;
+      };
+      while (p < end) {
+        if (vlq() < 0) return false;
+        if (p >= end) return false;
+        let status = data[p] ?? 0;
+        if (status >= 0x80) {
+          p += 1;
+        } else {
+          if (running < 0) return false; // 直前の状態が無いランニングステータス
+          status = running;
+        }
+        events += 1;
+        if (events > MIDI_EVENT_LIMIT) return false;
+        if (status === 0xff) {
+          if (p >= end) return false;
+          const type = data[p] ?? 0;
+          p += 1;
+          const len = vlq();
+          if (len < 0 || p + len > end) return false;
+          p += len;
+          running = -1;
+          if (type === 0x2f) endOfTrack = true;
+        } else if (status === 0xf0 || status === 0xf7) {
+          const len = vlq();
+          if (len < 0 || p + len > end) return false;
+          p += len;
+          running = -1;
+        } else if (status >= 0x80 && status < 0xf0) {
+          const n = (status & 0xf0) === 0xc0 || (status & 0xf0) === 0xd0 ? 1 : 2;
+          if (p + n > end) return false;
+          p += n;
+          running = status;
+        } else {
+          return false; // 未定義の状態バイト
+        }
+      }
+      if (!endOfTrack) return false;
+    }
+    pos = start + size;
   }
-  return true;
+  return tracks === declared;
 }
 
 function playlistWithinLimits(buf: ArrayBuffer) {
@@ -157,7 +181,59 @@ function playlistWithinLimits(buf: ArrayBuffer) {
   return parsed.every((entry) => typeof entry === "string" && toAssetName(entry) !== null);
 }
 
-/** 素材の種類ごとの構造の上限。sfx・voice・broadcast は素材の形の確定待ち（U-01・U-02）で、大きさの上限だけを見る。 */
+/**
+ * WAV の形と長さ（3.2「音声素材（WAV）の形と長さ」）。デコードはせず、ヘッダーと本文の大きさから長さを求める。
+ * 宣言が実際より大きい・形が合わない・上限（秒数）を 1 サンプルフレームでも超える場合は false。
+ */
+function wavWithinLength(buf: ArrayBuffer, maxSeconds: ElapsedSeconds) {
+  const data = new Uint8Array(buf);
+  const view = new DataView(buf);
+  if (data.byteLength < 12 || !bytesStartWith(data, RIFF) || !bytesStartWith(data.subarray(8), WAVE)) return false;
+  const riffEnd = 8 + view.getUint32(4, true);
+  if (riffEnd > data.byteLength) return false;
+
+  let pos = 12;
+  let chunks = 0;
+  let fmtSeen = false;
+  let dataSeen = false;
+  let rate = 0;
+  let align = 0;
+  let dataLen = 0;
+  while (pos + 8 <= riffEnd) {
+    chunks += 1;
+    if (chunks > WAV_CHUNK_LIMIT) return false;
+    const size = view.getUint32(pos + 4, true);
+    const body = pos + 8;
+    if (body + size > riffEnd) return false;
+    if (bytesStartWith(data.subarray(pos, pos + 4), FMT)) {
+      if (fmtSeen || dataSeen || size < 16) return false;
+      const tag = view.getUint16(body, true);
+      const channels = view.getUint16(body + 2, true);
+      const sampleRate = view.getUint32(body + 4, true);
+      const byteRate = view.getUint32(body + 8, true);
+      const blockAlign = view.getUint16(body + 12, true);
+      const bits = view.getUint16(body + 14, true);
+      if (tag !== 1 || bits !== 16) return false;
+      if (channels !== 1 && channels !== 2) return false;
+      if (sampleRate !== 44100 && sampleRate !== 48000) return false;
+      if (blockAlign !== channels * 2 || byteRate !== sampleRate * blockAlign) return false;
+      fmtSeen = true;
+      rate = sampleRate;
+      align = blockAlign;
+    } else if (bytesStartWith(data.subarray(pos, pos + 4), DATA)) {
+      if (!fmtSeen || dataSeen) return false;
+      // 宣言が実際より小さければ宣言の範囲だけを使う。宣言の範囲は上で riffEnd の内側と確かめている
+      if (size === 0 || size % align !== 0) return false;
+      dataSeen = true;
+      dataLen = size;
+    }
+    pos = body + size + (size & 1);
+  }
+  if (!fmtSeen || !dataSeen) return false;
+  return dataLen <= maxSeconds * rate * align;
+}
+
+/** 素材の種類ごとの構造の上限。sfx・voice・broadcast は WAV の形と長さ、midi は MIDI のイベント数。 */
 function structureWithinLimits(kind: AssetKind, buf: ArrayBuffer) {
   try {
     switch (kind) {
@@ -167,36 +243,35 @@ function structureWithinLimits(kind: AssetKind, buf: ArrayBuffer) {
         return midiWithinLimits(buf);
       case "playlist":
         return playlistWithinLimits(buf);
+      case "sfx":
+      case "voice":
+        return wavWithinLength(buf, SHORT_CUE_SECONDS);
+      case "broadcast":
+        return wavWithinLength(buf, BROADCAST_SECONDS);
       default:
-        return true;
+        return false;
     }
   } catch {
     return false;
   }
 }
 
-interface ManifestEntry {
-  readonly hash: ContentHash;
-  // primitive-ok: 型定義に 素材の大きさ（ByteLimit）の型が無い
-  readonly bytes: number;
-}
-
 export interface AssetConfig {
-  // primitive-ok: 型定義に 未検証の取得先（/config.json の値）の型が無い
-  readonly assetOrigin: string;
+  /** 検査を通った取得先（main.ts が toAssetOriginFor で作る）。 */
+  readonly assetOrigin: AssetOrigin;
 }
 
 export interface AssetLoaderDeps {
   /** 素材の一覧。ビルドが作る。これだけが正で、素材の取得先には置かない。 */
-  readonly manifest: Readonly<Record<AssetName, ManifestEntry>>;
-  // primitive-ok: 型定義に ページのオリジンの型が無い
-  readonly pageOrigin: string;
+  readonly manifest: AssetManifest;
+  readonly pageOrigin: WebOrigin;
   /** `/config.json` の中身。読めなければ null。 */
   readonly config: AssetConfig | null;
   readonly fetch: typeof fetch;
   readonly digest: (bytes: ArrayBuffer) => Promise<ContentHash>;
-  // primitive-ok: 型定義に LoadTimeoutMs の型が無い
-  readonly loadTimeoutMs: number;
+  readonly loadTimeoutMs: TimeoutMs;
+  /** 放送曲（broadcast）だけの読み込みの期限。省略時は 60000 ms（3.2 の仮の値）。 */
+  readonly broadcastLoadTimeoutMs?: TimeoutMs;
 }
 
 export interface AssetLoader {
@@ -219,8 +294,9 @@ export async function digestSha256(bytes: ArrayBuffer): Promise<ContentHash> {
 export function createAssetLoader(deps: AssetLoaderDeps): AssetLoader {
   /** 取得先を 1 回だけ決める。使えなければ null（SE-13）。 */
   const resolveTarget = (): AssetTarget | null => {
-    const raw = deps.config?.assetOrigin;
-    if (typeof raw !== "string") return null;
+    const configured: RawPayload = deps.config?.assetOrigin;
+    if (typeof configured !== "string") return null;
+    const raw = configured;
     let origin: URL;
     try {
       origin = new URL(raw);
@@ -232,7 +308,7 @@ export function createAssetLoader(deps: AssetLoaderDeps): AssetLoader {
     if (!plain) return null;
 
     // ページと同じオリジンは照合を通さない。ローカルの開発サーバーに限り http でもよい
-    if (raw === deps.pageOrigin) {
+    if (raw === String(deps.pageOrigin)) {
       return origin.protocol === "http:" || toAssetOrigin(raw) !== null ? { origin, credentials: undefined } : null;
     }
     if (toAssetOrigin(raw) === null) return null;
@@ -253,7 +329,7 @@ export function createAssetLoader(deps: AssetLoaderDeps): AssetLoader {
     kind: AssetKind,
     name: AssetName,
     magic: MagicBytes,
-    entry: ManifestEntry,
+    entry: AssetEntry,
     found: AssetTarget,
     signal: AbortSignal,
   ): Promise<AssetResult> => {
@@ -314,11 +390,12 @@ export function createAssetLoader(deps: AssetLoaderDeps): AssetLoader {
 
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const limitMs = kind === "broadcast" ? (deps.broadcastLoadTimeoutMs ?? DEFAULT_BROADCAST_TIMEOUT) : deps.loadTimeoutMs;
     const timeout = new Promise<AssetResult>((resolve) => {
       timer = setTimeout(() => {
         controller.abort();
         resolve(fail);
-      }, deps.loadTimeoutMs);
+      }, limitMs);
     });
     try {
       return await Promise.race([load(kind, checked, magic, entry, target, controller.signal).catch(() => fail), timeout]);

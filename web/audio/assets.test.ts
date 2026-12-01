@@ -37,16 +37,16 @@ function bytes(s: string): ArrayBuffer {
 
 describe("startsWithAscii（プロトタイプから引き継ぎ。先頭バイトの確認）", () => {
   it("先頭バイトが一致すれば true", () => {
-    expect(startsWithAscii(bytes("RIFF....sfbk"), "RIFF")).toBe(true);
+    expect(startsWithAscii(bytes("RIFF....sfbk"), must(toMagicBytes("RIFF")))).toBe(true);
   });
   it("index.html が返ってきた場合は false", () => {
-    expect(startsWithAscii(bytes("<!doctype html>"), "RIFF")).toBe(false);
+    expect(startsWithAscii(bytes("<!doctype html>"), must(toMagicBytes("RIFF")))).toBe(false);
   });
   it("短すぎるデータは false", () => {
-    expect(startsWithAscii(bytes("RI"), "RIFF")).toBe(false);
+    expect(startsWithAscii(bytes("RI"), must(toMagicBytes("RIFF")))).toBe(false);
   });
   it("ちょうど同じ長さで一致すれば true（境界値）", () => {
-    expect(startsWithAscii(bytes("RIFF"), "RIFF")).toBe(true);
+    expect(startsWithAscii(bytes("RIFF"), must(toMagicBytes("RIFF")))).toBe(true);
   });
 });
 
@@ -158,6 +158,7 @@ interface Opts {
   pageOrigin?: string;
   config?: { assetOrigin: string } | null;
   loadTimeoutMs?: number;
+  broadcastLoadTimeoutMs?: number; // 放送曲（broadcast）だけの期限。仮の値 60000（3.2）
 }
 
 function makeLoader(o: Opts = {}) {
@@ -171,6 +172,7 @@ function makeLoader(o: Opts = {}) {
     digest,
     now: () => 0,
     loadTimeoutMs: o.loadTimeoutMs ?? 20000,
+    broadcastLoadTimeoutMs: o.broadcastLoadTimeoutMs ?? 60000,
   } as never);
   return { loader, fetch, digest };
 }
@@ -384,10 +386,362 @@ describe("fetchAsset 種類ごとの構造の上限（3.2 の表。値は仮。U
     expect((await loadPlaylist(playlist(LIMITS.playlistNames + 1))).usable).toBe(false);
   });
 
-  // 設計が決めていない（曖昧さとして返却に挙げる）: イベント数の数え方（ヘッダーとトラックの長さの読み取りだけでは数えられない）、
-  // sfx・voice・broadcast の構造の上限（web-audio-cues の素材の形の確定待ち。U-01・U-02）。
-  it.todo("midi: イベント数の合計が 500000 を超える MIDI は usable: false（数え方が設計に無い。設計の曖昧さ）");
-  it.todo("sfx・voice・broadcast: 音声の長さ 30 秒以下（素材の形の確定待ち）");
+  // MIDI のイベント数・WAV の形と長さは、下の「T-WM-13〜16」の describe で確かめる。
+});
+
+// ---- T-WM-13〜16（3.2「MIDI のイベント数の数え方」「音声素材（WAV）の形と長さ」「種類ごとの上限」）----
+// 大きな本文は 1 回の確保（new Uint8Array(n)）で作り、ハッシュは digest のダミー（常に一覧と同じ値）で返す。
+
+type Part = ArrayLike<number> | number; // number は 0 で埋めた長さ
+function cat(...parts: readonly Part[]): Uint8Array {
+  const len = parts.reduce<number>((n, p) => n + (typeof p === "number" ? p : p.length), 0);
+  const out = new Uint8Array(len);
+  let at = 0;
+  for (const p of parts) {
+    if (typeof p === "number") at += p;
+    else {
+      out.set(p, at);
+      at += p.length;
+    }
+  }
+  return out;
+}
+const asc = (s: string): number[] => [...s].map((c) => c.charCodeAt(0));
+const le32 = (n: number): number[] => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+const be32 = (n: number): number[] => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+const le16 = (n: number): number[] => [n & 255, (n >>> 8) & 255];
+const exact = (u: Uint8Array): ArrayBuffer => u.buffer as ArrayBuffer; // cat は必ず新しい配列を返す（offset 0・ちょうどの大きさ）
+
+async function loadBuf(kind: AssetKind, name: string, magic: string, buf: ArrayBuffer, o: Opts = {}) {
+  const arrayBuffer = vi.fn(async () => buf);
+  const res: FakeResponse = { ok: true, status: 200, headers: { get: () => String(buf.byteLength) }, body: null, arrayBuffer };
+  const { loader } = makeLoader({ fetch: vi.fn(async () => res) as unknown as FetchLike, manifest: manifestFor([[name, buf.byteLength]]), ...o });
+  const result = await loader.fetchAsset(kind, must(toAssetName(name)), must(toMagicBytes(magic)));
+  return { result, arrayBuffer };
+}
+
+describe("T-WM-13 MIDI のイベント数（3.2。FR・AC-081、SR-026）", () => {
+  const noteOn = [0x00, 0x90, 0x40, 0x40];
+  const running = [0x00, 0x40, 0x40];
+  const sysex = [0x00, 0xf0, 0x02, 0x01, 0xf7];
+  const sysexEscape = [0x00, 0xf7, 0x02, 0x01, 0x02];
+  const meta = [0x00, 0xff, 0x01, 0x02, 0x61, 0x62];
+  const eot = [0x00, 0xff, 0x2f, 0x00];
+  const repeat = (unit: readonly number[], n: number): Uint8Array => {
+    const out = new Uint8Array(unit.length * n);
+    for (let i = 0; i < n; i++) out.set(unit, i * unit.length);
+    return out;
+  };
+  const trk = (...body: Part[]): Uint8Array => {
+    const b = cat(...body);
+    return cat(asc("MTrk"), be32(b.length), b);
+  };
+  const smf = (declared: number, ...chunks: Part[]): ArrayBuffer =>
+    exact(cat(asc("MThd"), be32(6), [0, 1, (declared >> 8) & 255, declared & 255, 0x01, 0xe0], ...chunks));
+  const ok = async (buf: ArrayBuffer): Promise<boolean> => (await loadBuf("midi", "track1.mid", "MThd", buf)).result.usable;
+
+  it("対照: 最小の MIDI（ノートオンとトラック終端）は通る", async () => {
+    expect(await ok(smf(1, trk(noteOn, eot)))).toBe(true);
+  });
+
+  it("AC-081 イベントが 500000 件ちょうど（ランニングステータス・トラック終端を含む）なら通る", async () => {
+    expect(await ok(smf(1, trk(noteOn, repeat(running, 499998), eot)))).toBe(true);
+  });
+
+  it("AC-081 イベントが 500001 件なら usable: false", async () => {
+    expect(await ok(smf(1, trk(noteOn, repeat(running, 499999), eot)))).toBe(false);
+  });
+
+  it("SysEx・メタイベントも 1 件と数える（500000 ちょうどは通り、500001 は止める）", async () => {
+    // noteOn + running×k + sysex + sysex(F7) + meta + eot = k + 5
+    expect(await ok(smf(1, trk(noteOn, repeat(running, 499995), sysex, sysexEscape, meta, eot)))).toBe(true);
+    expect(await ok(smf(1, trk(noteOn, repeat(running, 499996), sysex, sysexEscape, meta, eot)))).toBe(false);
+  });
+
+  it("イベント数は複数のトラックの合計で数える（250000 + 250000 は通り、250000 + 250001 は止める）", async () => {
+    const half = (n: number): Uint8Array => trk(noteOn, repeat(running, n - 2), eot);
+    expect(await ok(smf(2, half(250000), half(250000)))).toBe(true);
+    expect(await ok(smf(2, half(250000), half(250001)))).toBe(false);
+  });
+
+  it("MTrk 以外のチャンクは読み飛ばし、イベントとして数えない", async () => {
+    const alien = cat(asc("XXXX"), be32(6), [0x00, 0x90, 0x40, 0x40, 0x00, 0x90]);
+    expect(await ok(smf(1, alien, trk(noteOn, repeat(running, 499998), eot)))).toBe(true);
+  });
+
+  it("ランニングステータスは直前のチャンネルメッセージの状態を使う 1 件として通る", async () => {
+    expect(await ok(smf(1, trk(noteOn, running, running, eot)))).toBe(true);
+  });
+});
+
+describe("T-WM-14 壊れた MIDI（すべて usable: false。例外を投げない）", () => {
+  const noteOn = [0x00, 0x90, 0x40, 0x40];
+  const eot = [0x00, 0xff, 0x2f, 0x00];
+  const trk = (...body: Part[]): Uint8Array => {
+    const b = cat(...body);
+    return cat(asc("MTrk"), be32(b.length), b);
+  };
+  const head = (declared: number): Uint8Array => cat(asc("MThd"), be32(6), [0, 1, (declared >> 8) & 255, declared & 255, 0x01, 0xe0]);
+  const smf = (declared: number, ...chunks: Part[]): ArrayBuffer => exact(cat(head(declared), ...chunks));
+  const bad = async (buf: ArrayBuffer): Promise<void> => {
+    const { result } = await loadBuf("midi", "track1.mid", "MThd", buf);
+    expect(result).toMatchObject({ usable: false, kind: "midi" });
+  };
+
+  it("ヘッダーの長さが 6 未満", async () => {
+    await bad(exact(cat(asc("MThd"), be32(4), [0, 1, 0, 1], trk(noteOn, eot))));
+  });
+  it("チャンクの長さが残りのバイト数を超える", async () => {
+    await bad(exact(cat(head(1), asc("MTrk"), be32(100), noteOn, eot)));
+  });
+  it("イベントの途中で終わる（ノートオンのデータが足りない）", async () => {
+    await bad(smf(1, trk([0x00, 0x90, 0x40])));
+  });
+  it("メタイベントの長さが残りを超える", async () => {
+    await bad(smf(1, trk([0x00, 0xff, 0x01, 0x10, 0x61])));
+  });
+  it("直前の状態が無いランニングステータス", async () => {
+    await bad(smf(1, trk([0x00, 0x40, 0x40], eot)));
+  });
+  it("メタイベントのあとのランニングステータス（メタは状態を解除する）", async () => {
+    await bad(smf(1, trk(noteOn, [0x00, 0xff, 0x01, 0x00], [0x00, 0x40, 0x40], eot)));
+  });
+  it("SysEx のあとのランニングステータス（SysEx は状態を解除する）", async () => {
+    await bad(smf(1, trk(noteOn, [0x00, 0xf0, 0x01, 0xf7], [0x00, 0x40, 0x40], eot)));
+  });
+  it("可変長の値が 4 バイトを超える", async () => {
+    await bad(smf(1, trk([0x81, 0x81, 0x81, 0x81, 0x01, 0x90, 0x40, 0x40], eot)));
+  });
+  it.each([0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf8, 0xfa, 0xfe])("未定義の状態バイト 0x%s", async (status) => {
+    await bad(smf(1, trk([0x00, status], eot)));
+  });
+  it("トラックの終端（FF 2F 00）が無い", async () => {
+    await bad(smf(1, trk(noteOn)));
+  });
+  it("MTrk が 0 個（宣言も 0 個）", async () => {
+    await bad(smf(0));
+  });
+  it("MTrk が 0 個（宣言は 1 個）", async () => {
+    await bad(smf(1));
+  });
+  it("最後のチャンクの後に 8 バイト未満の余りがある", async () => {
+    await bad(smf(1, trk(noteOn, eot), [0, 0, 0]));
+  });
+  it("ヘッダーが無い（先頭が MThd でない）", async () => {
+    await bad(exact(cat(trk(noteOn, eot))));
+  });
+  it("トラック数の宣言が実際より多い（2 と 1）", async () => {
+    await bad(smf(2, trk(noteOn, eot)));
+  });
+  it("トラック数の宣言が実際より少ない（1 と 2）", async () => {
+    await bad(smf(1, trk(noteOn, eot), trk(noteOn, eot)));
+  });
+  it("宣言が 65 なら（実際が 64 でも）止める", async () => {
+    await bad(smf(65, ...Array.from({ length: 64 }, () => trk(eot))));
+  });
+  it("トラック数 64（宣言も実数も 64）は通る", async () => {
+    const { result } = await loadBuf("midi", "track1.mid", "MThd", smf(64, ...Array.from({ length: 64 }, () => trk(eot))));
+    expect(result.usable).toBe(true);
+  });
+});
+
+// ---- WAV ----
+
+interface WavSpec {
+  readonly rate?: number;
+  readonly channels?: number;
+  readonly bits?: number;
+  readonly tag?: number;
+  readonly blockAlign?: number;
+  readonly byteRate?: number;
+  readonly dataBytes: number; // 実際に置く data の本文の長さ
+  readonly dataDeclared?: number;
+  readonly riffDeclared?: number;
+  readonly form?: string;
+  readonly fmt?: "none" | "after-data";
+  readonly before?: readonly Part[]; // fmt の前に置くチャンク（整形済み）
+  readonly secondData?: boolean;
+  readonly tail?: number; // data の後ろの余りのバイト数
+}
+
+const chunkLE = (id: string, body: ArrayLike<number>): number[] => [...asc(id), ...le32(body.length), ...Array.from(body), ...(body.length & 1 ? [0] : [])];
+
+function wav(s: WavSpec): ArrayBuffer {
+  const rate = s.rate ?? 44100;
+  const channels = s.channels ?? 1;
+  const align = s.blockAlign ?? channels * 2;
+  const fmtBody = [...le16(s.tag ?? 1), ...le16(channels), ...le32(rate), ...le32(s.byteRate ?? rate * align), ...le16(align), ...le16(s.bits ?? 16)];
+  const fmt = chunkLE("fmt ", fmtBody);
+  const dataParts: Part[] = [asc("data"), le32(s.dataDeclared ?? s.dataBytes), s.dataBytes];
+  const second: Part[] = s.secondData ? [chunkLE("data", [0, 0])] : [];
+  const before = s.before ?? [];
+  const body: Part[] =
+    s.fmt === "none"
+      ? [...before, ...dataParts, ...second]
+      : s.fmt === "after-data"
+        ? [...before, ...dataParts, fmt, ...second]
+        : [...before, fmt, ...dataParts, ...second];
+  const bodyLen = body.reduce<number>((n, p) => n + (typeof p === "number" ? p : p.length), 0);
+  return exact(cat(asc("RIFF"), le32(s.riffDeclared ?? 4 + bodyLen + (s.tail ?? 0)), asc(s.form ?? "WAVE"), ...body, s.tail ?? 0));
+}
+
+describe("T-WM-15 WAV の長さの上限（3.2。sfx・voice は 30 秒、broadcast は 300 秒。AC-081、SR-026）", () => {
+  const kindsShort: readonly AssetKind[] = ["sfx", "voice"];
+  const wavOk = async (kind: AssetKind, s: WavSpec): Promise<boolean> => (await loadBuf(kind, "se.wav", "RIFF", wav(s))).result.usable;
+
+  it.each(kindsShort.flatMap((k) => [[k, 44100, 2646000] as const, [k, 48000, 2880000] as const]))(
+    "%s 30 秒ちょうど（%i Hz モノラル、data %i バイト）は通り、1 フレーム（blockAlign）超えると usable: false",
+    async (kind, rate, bytes) => {
+      expect(await wavOk(kind, { rate, dataBytes: bytes })).toBe(true);
+      expect(await wavOk(kind, { rate, dataBytes: bytes + 2 })).toBe(false);
+    },
+  );
+
+  it.each(kindsShort.flatMap((k) => [[k, 44100, 5292000] as const, [k, 48000, 5760000] as const]))(
+    "%s のステレオ 30 秒ちょうど（%i Hz、data %i バイト）は 4 MiB の上限が先に効き、本文を読まずに止める",
+    async (kind, rate, bytes) => {
+      const { result, arrayBuffer } = await loadBuf(kind, "se.wav", "RIFF", wav({ rate, channels: 2, dataBytes: bytes }));
+      expect(result.usable).toBe(false);
+      expect(arrayBuffer).not.toHaveBeenCalled();
+    },
+  );
+
+  it("大きさの上限 4 MiB（4194304）ちょうどの素材は、長さが 30 秒未満なら通る。1 フレーム（4 バイト）増えると大きさで止まる", async () => {
+    const header = 44;
+    expect(await wavOk("sfx", { rate: 44100, channels: 2, dataBytes: 4194304 - header })).toBe(true);
+    const over = await loadBuf("sfx", "se.wav", "RIFF", wav({ rate: 44100, channels: 2, dataBytes: 4194304 - header + 4 }));
+    expect(over.result.usable).toBe(false);
+    expect(over.arrayBuffer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [48000, 2, 57600000],
+    [44100, 2, 52920000],
+    [48000, 1, 28800000],
+    [44100, 1, 26460000],
+  ] as const)("broadcast 300 秒ちょうど（%i Hz、%i ch、data %i バイト）は通り、1 フレーム超えると usable: false", async (rate, channels, bytes) => {
+    const r = await loadBuf("broadcast", "radio.wav", "RIFF", wav({ rate, channels, dataBytes: bytes }));
+    expect(r.result.usable).toBe(true);
+    expect(r.result.usable && r.result.bytes.byteLength).toBe(bytes + 44);
+    const over = await loadBuf("broadcast", "radio.wav", "RIFF", wav({ rate, channels, dataBytes: bytes + channels * 2 }));
+    expect(over.result.usable).toBe(false);
+  });
+
+  it("同じ 40 秒の素材（48000 Hz モノラル）は broadcast なら通り、voice・sfx は長さで止まる", async () => {
+    const s: WavSpec = { rate: 48000, dataBytes: 40 * 96000 };
+    expect(await wavOk("broadcast", s)).toBe(true);
+    expect(await wavOk("voice", s)).toBe(false);
+    expect(await wavOk("sfx", s)).toBe(false);
+  });
+
+  it("broadcast の大きさの上限は 64 MiB（67108864）。一覧がそれを超えて宣言していても、宣言が 64 MiB を超える応答は本文を読まない", async () => {
+    const limit = 64 * 1024 * 1024;
+    const arrayBuffer = vi.fn(async () => new ArrayBuffer(0));
+    const res: FakeResponse = { ok: true, status: 200, headers: { get: () => String(limit + 1) }, body: null, arrayBuffer };
+    const { loader } = makeLoader({ fetch: vi.fn(async () => res) as unknown as FetchLike, manifest: manifestFor([["radio.wav", limit + 1]]) });
+    expect((await loader.fetchAsset("broadcast", must(toAssetName("radio.wav")), RIFF)).usable).toBe(false);
+    expect(arrayBuffer).not.toHaveBeenCalled();
+  });
+
+  it("長さは data の宣言の範囲だけで決める（宣言が実際より小さければ、後ろの余りは無視して通る）", async () => {
+    expect(await wavOk("sfx", { dataBytes: 2646000, tail: 6 })).toBe(true);
+    expect(await wavOk("sfx", { dataBytes: 2646002, dataDeclared: 2646000 })).toBe(true);
+  });
+
+  it("正常な形は 44100・48000 Hz のモノラル・ステレオすべて通り、本文をそのまま返す", async () => {
+    for (const rate of [44100, 48000]) {
+      for (const channels of [1, 2]) {
+        const buf = wav({ rate, channels, dataBytes: channels * 2 * 100 });
+        const { result } = await loadBuf("sfx", "se.wav", "RIFF", buf);
+        expect(result).toMatchObject({ usable: true, kind: "sfx" });
+        expect(result.usable && result.bytes).toBe(buf);
+      }
+    }
+  });
+
+  it("fmt の前の LIST チャンクと、奇数長のチャンクの詰めを読み飛ばして通る", async () => {
+    expect(await wavOk("sfx", { dataBytes: 200, before: [chunkLE("LIST", [1, 2, 3])] })).toBe(true);
+  });
+
+  it("チャンクの数は 16 個まで（fmt・data を含めて 16 個は通り、17 個は止める）", async () => {
+    const extra = (n: number): Part[] => Array.from({ length: n }, () => chunkLE("junk", [1, 2]));
+    expect(await wavOk("sfx", { dataBytes: 200, before: extra(14) })).toBe(true);
+    expect(await wavOk("sfx", { dataBytes: 200, before: extra(15) })).toBe(false);
+  });
+});
+
+describe("T-WM-16 WAV の形が合わない・ヘッダーが嘘をつく素材（usable: false。例外を投げない）", () => {
+  const rejected: ReadonlyArray<readonly [string, WavSpec]> = [
+    ["サンプルレート 22050", { rate: 22050, dataBytes: 2000 }],
+    ["サンプルレート 96000", { rate: 96000, dataBytes: 2000 }],
+    ["byteRate が合わない", { byteRate: 88201, dataBytes: 2000 }],
+    ["blockAlign が合わない（モノラルで 4）", { blockAlign: 4, dataBytes: 2000 }],
+    ["PCM でない（形式タグ 3）", { tag: 3, dataBytes: 2000 }],
+    ["8 bit", { bits: 8, dataBytes: 2000 }],
+    ["24 bit", { bits: 24, dataBytes: 2000 }],
+    ["チャンネル数 3", { channels: 3, dataBytes: 2000 }],
+    ["チャンネル数 0", { channels: 0, blockAlign: 0, byteRate: 0, dataBytes: 2000 }],
+    ["data が 0 バイト", { dataBytes: 0 }],
+    ["data が blockAlign の倍数でない（ステレオで 1002）", { channels: 2, dataBytes: 1002 }],
+    ["fmt が無い", { fmt: "none", dataBytes: 2000 }],
+    ["fmt が data より後ろ", { fmt: "after-data", dataBytes: 2000 }],
+    ["data が 2 つ", { secondData: true, dataBytes: 2000 }],
+    ["data の宣言が実際より大きい（切れた WAV）", { dataBytes: 2000, dataDeclared: 5000 }],
+    ["data の宣言を大きく偽る（4294967295）", { dataBytes: 2000, dataDeclared: 0xffffffff }],
+    ["RIFF の大きさ + 8 が実際より大きい", { dataBytes: 2000, riffDeclared: 4 + 8 + 16 + 8 + 2000 + 100 }],
+    ["8〜12 バイト目が WAVE でない", { form: "AVI ", dataBytes: 2000 }],
+  ];
+
+  it.each(rejected)("%s", async (_label, spec) => {
+    const { result } = await loadBuf("sfx", "se.wav", "RIFF", wav(spec));
+    expect(result).toMatchObject({ usable: false, kind: "sfx" });
+  });
+
+  it("ヘッダーの途中で終わる（12 バイト）", async () => {
+    const { result } = await loadBuf("sfx", "se.wav", "RIFF", exact(cat(asc("RIFF"), le32(4), asc("WAVE"))));
+    expect(result.usable).toBe(false);
+  });
+
+  it("broadcast でも同じ形の検査が当たる（22050 Hz は止まる）", async () => {
+    const { result } = await loadBuf("broadcast", "radio.wav", "RIFF", wav({ rate: 22050, dataBytes: 2000 }));
+    expect(result.usable).toBe(false);
+  });
+});
+
+describe("放送曲の読み込みの期限（3.2「読み込みの時間切れ」。broadcast は別の期限 broadcastLoadTimeoutMs、仮に 60000）", () => {
+  const radio = must(toAssetName("radio.wav"));
+  const small = wav({ dataBytes: 200 });
+
+  it("broadcast は loadTimeoutMs（20000）では切らず、broadcastLoadTimeoutMs（60000）で切る（境界値）", async () => {
+    vi.useFakeTimers();
+    const fetch = vi.fn(() => new Promise<never>(() => {})) as unknown as FetchLike;
+    const { loader } = makeLoader({ fetch, manifest: manifestFor([["radio.wav", small.byteLength]]), loadTimeoutMs: 20000, broadcastLoadTimeoutMs: 60000 });
+    const pending = loader.fetchAsset("broadcast", radio, RIFF);
+    let settled = false;
+    void pending.then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(39999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(pending).resolves.toMatchObject({ usable: false, kind: "broadcast" });
+  });
+
+  it("30000 ミリ秒で届く応答は、broadcast なら使え、sfx（20000）なら時間切れで使えない", async () => {
+    vi.useFakeTimers();
+    const slow = (): Promise<FakeResponse> =>
+      new Promise((resolve) => setTimeout(() => resolve({ ok: true, status: 200, headers: { get: () => String(small.byteLength) }, body: null, arrayBuffer: async () => small }), 30000));
+    const m = manifestFor([["radio.wav", small.byteLength]]);
+    const b = makeLoader({ fetch: vi.fn(slow) as unknown as FetchLike, manifest: m, loadTimeoutMs: 20000, broadcastLoadTimeoutMs: 60000 }).loader;
+    const s = makeLoader({ fetch: vi.fn(slow) as unknown as FetchLike, manifest: m, loadTimeoutMs: 20000, broadcastLoadTimeoutMs: 60000 }).loader;
+    const pb = b.fetchAsset("broadcast", radio, RIFF);
+    const ps = s.fetchAsset("sfx", radio, RIFF);
+    await vi.advanceTimersByTimeAsync(30000);
+    await expect(pb).resolves.toMatchObject({ usable: true, kind: "broadcast" });
+    await expect(ps).resolves.toMatchObject({ usable: false, kind: "sfx" });
+  });
 });
 
 describe("取得先の決め方（/config.json。SE-13、3.2）", () => {

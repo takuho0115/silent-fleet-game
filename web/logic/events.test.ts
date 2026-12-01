@@ -553,6 +553,83 @@ describe("C-20 契約の例（tests/fixtures/bridge/。U-B6）", () => {
   });
 });
 
+// 出典: bridge.md 3.4「調整報告の種類の一覧」。範囲外で受け付けた下令は、ack_* の代わりに *_adjusted を出す（AC-017）。
+// ReportKind の型にはまだ 3 種が無い（型定義は tests では変えない）ので、JSON の文字列で直接渡す。
+describe("C-20 調整報告 heading_adjusted・depth_adjusted・speed_adjusted（bridge.md 3.4。AC-017）", () => {
+  const ADJUSTED: ReadonlyArray<readonly [string, string]> = [
+    ["heading_adjusted", "ntf-04-crew-heading-adjusted.json"],
+    ["depth_adjusted", "ntf-04-crew-depth-adjusted.json"],
+    ["speed_adjusted", "ntf-04-crew-speed-adjusted.json"],
+  ];
+  const crewJson = (kind: string, role = "helm", text = "範囲外のため調整しました"): string =>
+    JSON.stringify({ type: "crew", role, kind, text, elapsedSeconds: 10 });
+
+  it.each(ADJUSTED)("AC-017 %s は NTF-04 として受かり、kind と本文をそのまま購読者へ配る", (kind) => {
+    const client = createBridgeClient();
+    const got: Notification[] = [];
+    client.subscribe("crew", (n) => got.push(n));
+    client.receive(crewJson(kind, "helm", "本文そのまま"));
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ type: "crew", role: "helm", kind, text: "本文そのまま" });
+    expect(client.droppedCount("invalid_field")).toBe(0);
+  });
+
+  it.each(ADJUSTED)("AC-017 契約の例 %s（%s）が receive で受かる", (kind, file) => {
+    const client = createBridgeClient();
+    const got: Notification[] = [];
+    client.subscribe("crew", (n) => got.push(n));
+    client.receive(readFileSync(join(FIXTURES, "notifications", file), "utf8"));
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ kind, role: "helm" });
+  });
+
+  it.each(["depth_limited", "speed_capped"])("AC-017 既存の調整報告 %s も受かる（5 種は同じ経路で届く）", (kind) => {
+    const client = createBridgeClient();
+    const listener = vi.fn();
+    client.subscribe("crew", listener);
+    client.receive(crewJson(kind, kind === "speed_capped" ? "xo" : "helm"));
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  // 境界: 綴りの近い値・大文字・前後の空白は表の外として捨てる
+  it.each(["heading_adjust", "Heading_Adjusted", "heading_adjusted ", "depth_adjusted2", "speed-adjusted", "adjusted"])(
+    "SE-09 報告の種類 %j は表の外として捨てる（理由: 項目の不正）",
+    (kind) => {
+      const client = createBridgeClient();
+      const listener = vi.fn();
+      client.subscribe("crew", listener);
+      client.receive(crewJson(kind));
+      expect(listener).not.toHaveBeenCalled();
+      expect(client.droppedCount("invalid_field")).toBe(1);
+    },
+  );
+
+  it("SE-09 3 種でも、本文が空・役職が表の外・時刻が負なら捨てる", () => {
+    const client = createBridgeClient();
+    const listener = vi.fn();
+    client.subscribe("crew", listener);
+    client.receive(crewJson("heading_adjusted", "helm", ""));
+    client.receive(crewJson("depth_adjusted", "captain"));
+    client.receive(JSON.stringify({ type: "crew", role: "helm", kind: "speed_adjusted", text: "x", elapsedSeconds: -1 }));
+    expect(listener).not.toHaveBeenCalled();
+    expect(client.droppedCount("invalid_field")).toBe(3);
+  });
+
+  // 出典: bridge.md 3.4（本文は 1〜120 文字）。値域: 1〜120 文字の任意の文字列、3 種
+  it("プロパティ[RL-05]: 任意の本文でも kind は本文から引かれず、受け取った kind のまま配られる", () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...ADJUSTED.map(([k]) => k)), fc.string({ minLength: 1, maxLength: 120 }), (kind, body) => {
+        const client = createBridgeClient();
+        const got: Array<{ kind: string }> = [];
+        client.subscribe("crew", (n) => got.push(n));
+        client.receive(crewJson(kind, "helm", body));
+        if (got.length === 1) expect(got[0]?.kind).toBe(kind);
+      }),
+      { numRuns: 40 },
+    );
+  });
+});
+
 // プロパティテスト（fast-check）。出典は各テストの先頭に書く。
 describe("C-20 性質（プロパティテスト）", () => {
   // 出典: web-shell 2.2.6「一度止まったら戻さない」。値域: 受け口の成否の列（0〜30 件）

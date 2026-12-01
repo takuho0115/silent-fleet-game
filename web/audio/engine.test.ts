@@ -58,7 +58,7 @@ describe("C-26 start（プレイヤーの操作で 1 回だけ呼ぶ）", () => 
     expect(d.createBgm).not.toHaveBeenCalled();
     expect(engine.output).toBeNull();
     expect(engine.context).toBeNull();
-    expect(engine.started).toBe(false);
+    expect(engine.started).toBe("not_started");
   });
 
   it("AC-005 start で AudioContext を再開し、BGM を開始して、結果 orchestra を返す", async () => {
@@ -68,7 +68,7 @@ describe("C-26 start（プレイヤーの操作で 1 回だけ呼ぶ）", () => 
     expect(outcome).toBe("orchestra");
     expect(d.context.resume).toHaveBeenCalled();
     expect(d.bgmStart).toHaveBeenCalledTimes(1);
-    expect(engine.started).toBe(true);
+    expect(engine.started).toBe("started");
     expect(engine.context).not.toBeNull();
     expect(engine.output).not.toBeNull();
   });

@@ -7,7 +7,7 @@
 // 実装が足す公開物（このテストが仕様）:
 //   web/hud/sonarView.ts:
 //     brightnessFromNoise(noise: NoiseLevel): number    雑音が大きいほど明るい（単調非減少）。ばらつきは含まない
-//     createSonarView(subscriber, canvas: HTMLCanvasElement): { advance(elapsedMs: number): void }
+//     createSonarView(subscriber, canvas: HTMLCanvasElement): { advance(elapsed: Milliseconds): void }
 //       advance は、経過した時間ぶんの行を足す（80 ミリ秒に 1 行。1 回に足す行は最大 20 行）。
 //       生成のとき 80 ミリ秒ごとの繰り返しを始め、その各回が advance(80) に当たる（タイマー経由の経路は別のテストで確かめる）。
 
@@ -16,7 +16,10 @@ import fc from "fast-check";
 import { brightnessFromNoise, createSonarView } from "./sonarView";
 import { makeHarness, must, ntfMissionState, ntfPing, ntfTelemetry } from "../testing/bridge";
 import type { Harness } from "../testing/bridge";
-import { toNoiseLevel } from "../logic/values";
+import { toMilliseconds, toNoiseLevel } from "../logic/values";
+import type { Milliseconds } from "../logic/values";
+
+const ms = (n: number): Milliseconds => must(toMilliseconds(n));
 
 const WIDTH = 300;
 
@@ -116,7 +119,7 @@ describe("流れ・発信の線・一時停止（AC-038・AC-039・AC-102）: Al
     if (mission === "none") h.emit(ntfMissionState(null, "return_to_selection"));
     if (ping !== "none") h.emit(ntfPing(ping));
     const before = fake.rows.length;
-    view.advance(gapMs[gap]);
+    view.advance(ms(gapMs[gap]));
     const added = fake.rows.slice(before);
 
     if (mission !== "in_progress") {
@@ -135,35 +138,35 @@ describe("流れ・発信の線・一時停止（AC-038・AC-039・AC-102）: Al
 describe("流れの規則（3.4）", () => {
   it("AC-038 行を足すたびに、既存の内容を 1 行ぶん下へ送る", () => {
     const { view, fake } = setup();
-    view.advance(80 * 3);
+    view.advance(ms(80 * 3));
     expect(fake.shifts()).toBe(3);
     expect(fake.rows).toHaveLength(3);
   });
 
   it("経過が 80 ミリ秒に満たないときは行を足さず、端数は次に持ち越す", () => {
     const { view, fake } = setup();
-    view.advance(50);
+    view.advance(ms(50));
     expect(fake.rows).toHaveLength(0);
-    view.advance(50);
+    view.advance(ms(50));
     expect(fake.rows).toHaveLength(1);
   });
 
   it("1 回に足す行は最大 20 行で止める（境界値 20・21 行ぶん）", () => {
     const a = setup();
-    a.view.advance(80 * 20);
+    a.view.advance(ms(80 * 20));
     expect(a.fake.rows).toHaveLength(20);
     const b = setup();
-    b.view.advance(80 * 21);
+    b.view.advance(ms(80 * 21));
     expect(b.fake.rows).toHaveLength(20);
   });
 
   it("AC-102 再開したら続ける（一時停止の間に足した行は 0、再開後は足す）", () => {
     const { h, view, fake } = setup();
     h.emit(ntfMissionState("paused", "pause_requested", 5));
-    view.advance(800);
+    view.advance(ms(800));
     expect(fake.rows).toHaveLength(0);
     h.emit(ntfMissionState("in_progress", "resume", 5));
-    view.advance(80);
+    view.advance(ms(80));
     expect(fake.rows).toHaveLength(1);
   });
 
@@ -180,17 +183,17 @@ describe("背景の明るさと発信の線（AC-038・AC-039）", () => {
   it("AC-038 放射雑音が大きいほど、足す行は明るい", () => {
     const quiet = setup();
     quiet.h.emit(ntfTelemetry({ noise: 0 }));
-    quiet.view.advance(80 * 20);
+    quiet.view.advance(ms(80 * 20));
     const loud = setup();
     loud.h.emit(ntfTelemetry({ noise: 1 }));
-    loud.view.advance(80 * 20);
+    loud.view.advance(ms(80 * 20));
     expect(mean(loud.fake.rows.map(rowMean))).toBeGreaterThan(mean(quiet.fake.rows.map(rowMean)));
   });
 
   it("AC-038 同じ雑音でも行ごとにばらつく（流れて見えるように）", () => {
     const { h, view, fake } = setup();
     h.emit(ntfTelemetry({ noise: 0.5 }));
-    view.advance(80 * 20);
+    view.advance(ms(80 * 20));
     const means = new Set(fake.rows.map((r) => Math.round(rowMean(r))));
     expect(means.size).toBeGreaterThan(1);
   });
@@ -198,11 +201,11 @@ describe("背景の明るさと発信の線（AC-038・AC-039）", () => {
   it("AC-039 発信の線は、最も雑音の大きい背景の行より明るく、全幅にわたる", () => {
     const { h, view, fake } = setup();
     h.emit(ntfTelemetry({ noise: 1 }));
-    view.advance(80 * 20);
+    view.advance(ms(80 * 20));
     const backgroundMax = Math.max(...fake.rows.flat());
     h.emit(ntfPing("sent"));
     fake.rows.length = 0;
-    view.advance(80 * 3);
+    view.advance(ms(80 * 3));
     const [first, second, third] = fake.rows;
     expect(first?.length).toBe(WIDTH);
     expect(rowMin(first ?? [])).toBeGreaterThan(backgroundMax);
@@ -214,14 +217,14 @@ describe("背景の明るさと発信の線（AC-038・AC-039）", () => {
     const { h, view, fake } = setup();
     h.emit(ntfPing("sent"));
     h.emit(ntfPing("sent"));
-    view.advance(80 * 5);
+    view.advance(ms(80 * 5));
     expect(fake.rows.filter(isLine)).toHaveLength(2);
   });
 
   it("AC-039 反響では線を出さない", () => {
     const { h, view, fake } = setup();
     h.emit(ntfPing("echo"));
-    view.advance(80 * 5);
+    view.advance(ms(80 * 5));
     expect(fake.rows.filter(isLine)).toHaveLength(0);
   });
 
@@ -229,10 +232,10 @@ describe("背景の明るさと発信の線（AC-038・AC-039）", () => {
     const { h, view, fake } = setup();
     h.emit(ntfMissionState("paused", "pause_requested", 3));
     h.emit(ntfPing("sent"));
-    view.advance(800);
+    view.advance(ms(800));
     expect(fake.rows).toHaveLength(0);
     h.emit(ntfMissionState("in_progress", "resume", 3));
-    view.advance(160);
+    view.advance(ms(160));
     expect(fake.rows.filter(isLine)).toHaveLength(2);
   });
 });
@@ -246,7 +249,7 @@ describe("描画面の異常（WH-07）", () => {
       h.emit(ntfMissionState("in_progress", "sortie"));
       h.emit(ntfTelemetry({ noise: 0.5 }));
       h.emit(ntfPing("sent"));
-      view.advance(80);
+      view.advance(ms(80));
     }).not.toThrow();
   });
 });

@@ -7,7 +7,7 @@
 // 確認ダイアログの Esc は document の keydown（key・code = "Escape"）で与える。
 // 実装が足す公開物（このテストが仕様。名前は設計に無く、設計の曖昧さとして返却に挙げる）:
 //   web/screens/missionScreen.ts:
-//     decideScreen(input: { introClosed: boolean; mission: MissionMirror; selectedArea: AreaId | null; core: CoreStatus }): Screen   決定表（2.2.1）
+//     decideScreen(input: { introClosed: OpenState; mission: MissionMirror; selectedArea: AreaId | null; core: CoreStatus }): Screen   決定表（2.2.1）
 //     createMissionScreen(deps: { client: C-20 のクライアント; root: HTMLElement（画面の入れ物）; reload(): void; shortcuts(): readonly { code: string; label: string; kind: string }[] }): MissionScreen
 //     MissionScreen = {
 //       // 操作（画面の押下）
@@ -21,9 +21,9 @@
 //       dismiss(): void                 確認の「続ける」。Esc も同じ
 //       confirmAbandon(): void          確認の「放棄する」
 //       // 読み取り
-//       readonly currentScreen: Screen; readonly introClosed: boolean; readonly selectedArea: AreaId | null
-//       readonly confirmOpen: boolean; readonly confirmFocus: "continue" | "abandon" | null
-//       readonly areaChoices: readonly { id: AreaId; name: string; selectable: boolean }[]; readonly areaListMessage: string | null
+//       readonly currentScreen: Screen; readonly introClosed: OpenState; readonly selectedArea: AreaId | null
+//       readonly confirmOpen: OpenState; readonly confirmFocus: "continue" | "abandon" | null
+//       readonly areaChoices: readonly { id: AreaId; name: string; selectable: Selectability }[]; readonly areaListMessage: string | null
 //       readonly resultView: { outcome: "success" | "failure" | null }
 //       readonly visibleActions: readonly string[]       core_stopped のとき ["back_to_select"]
 //     }
@@ -33,7 +33,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fc from "fast-check";
 import { createMissionScreen, decideScreen } from "./missionScreen";
-import type { CoreStatus, MissionMirror, Screen } from "../logic/types";
+import { createOrderInput } from "../hud/orderInput";
+import type { CoreStatus, MissionMirror, OpenState, Presence, Screen } from "../logic/types";
 import { formatDuration } from "../logic/format";
 import { AREA_A, AREA_B, AREA_C, area, makeHarness, must, ntfMissionResult, ntfMissionState, ntfReady, secs } from "../testing/bridge";
 import type { Harness } from "../testing/bridge";
@@ -42,16 +43,16 @@ import { toAreaId } from "../logic/values";
 import type { AreaId } from "../logic/values";
 
 // ---- 決定表（2.2.1）----
-type Input = { introClosed: boolean; mission: MissionMirror; selectedArea: AreaId | null; core: CoreStatus };
-const input = (over: Partial<Input> = {}): Input => ({ introClosed: true, mission: "none", selectedArea: null, core: "running", ...over });
+type Input = { introClosed: OpenState; mission: MissionMirror; selectedArea: AreaId | null; core: CoreStatus };
+const input = (over: Partial<Input> = {}): Input => ({ introClosed: "closed", mission: "none", selectedArea: null, core: "running", ...over });
 
 describe("決定表（2.2.1）: 上から順に当てはめる", () => {
   it("行 1: 導入画面を閉じていなければ SCR-001 導入画面", () => {
-    expect(decideScreen(input({ introClosed: false }))).toBe<Screen>("SCR-001");
+    expect(decideScreen(input({ introClosed: "open" }))).toBe<Screen>("SCR-001");
   });
 
   it("行 1 が行 1a より先: 導入画面を閉じていなければ、コアが止まっていても導入画面", () => {
-    expect(decideScreen(input({ introClosed: false, core: "stopped" }))).toBe<Screen>("SCR-001");
+    expect(decideScreen(input({ introClosed: "open", core: "stopped" }))).toBe<Screen>("SCR-001");
   });
 
   it.each(["none", "running", "paused", "ended", "unreceived"] as const)("行 1a: コアが止まったら、任務の状態 %s に関係なく続けられない表示", (mission) => {
@@ -89,7 +90,7 @@ describe("決定表（2.2.1）: 上から順に当てはめる", () => {
   });
 
   const inputArb = fc.record({
-    introClosed: fc.boolean(),
+    introClosed: fc.constantFrom<OpenState>("open", "closed"),
     mission: fc.constantFrom<MissionMirror>("none", "running", "paused", "ended", "unreceived"),
     selectedArea: fc.option(fc.constantFrom(AREA_A, AREA_B, AREA_C), { nil: null }),
     core: fc.constantFrom<CoreStatus>("running", "stopped"),
@@ -120,15 +121,20 @@ interface Setup {
   readonly reload: ReturnType<typeof vi.fn>;
 }
 
-function setup(opts: { areas?: ReturnType<typeof area>[] | null; attachCore?: boolean } = {}): Setup {
-  document.body.innerHTML = `<div id="screens"></div>`;
+// C-22 の shortcutList() の行（web-hud 3.2）。操作の名前・キーの表示・ボタンの表示名（無ければ「なし」）・下令の種類を持つ。
+// kind は内部の識別子で、画面に出してはならない（2.2.4）。名前・文字は、画面の文言と取り違えないよう、わざと作り物にしてある。
+const SHORTCUT_LINES = [
+  { code: "KeyA", name: "NAME-ALPHA", label: "KEY-ALPHA", kind: "internal_kind_adjust", buttonLabel: "なし" },
+  { code: "KeyT", name: "NAME-BRAVO", label: "KEY-BRAVO", kind: "internal_kind_torpedo", buttonLabel: "BTN-BRAVO" },
+] as const;
+
+// web-shell 2.3.6: hud-root（HUD 全体の入れ物。tabindex="-1"）と画面の入れ物。2.2.7 のフォーカスの移し先
+function setup(opts: { areas?: ReturnType<typeof area>[] | null; attachCore?: Presence } = {}): Setup {
+  document.body.innerHTML = `<div id="hud-root" tabindex="-1"></div><div id="screens"></div>`;
   const root = document.getElementById("screens") as HTMLElement;
   const h = makeHarness({ attachCore: opts.attachCore });
   const reload = vi.fn();
-  const shortcuts = () => [
-    { code: "KeyA", label: "KEY-ALPHA", kind: "adjust" },
-    { code: "KeyT", label: "KEY-BRAVO", kind: "fire_torpedo" },
-  ];
+  const shortcuts = () => SHORTCUT_LINES;
   const screen = createMissionScreen({ client: h.client, root, reload, shortcuts } as never);
   if (opts.areas !== null) h.emit(ntfReady(opts.areas ?? [area(AREA_A), area(AREA_B), area(AREA_C)]));
   return { h, screen, root, reload };
@@ -152,7 +158,7 @@ afterEach(() => {
 describe("導入画面（SCR-001。AC-004・AC-005）", () => {
   it("最初は導入画面（IntroClosed は偽）", () => {
     const { screen } = setup();
-    expect(screen.introClosed).toBe(false);
+    expect(screen.introClosed).toBe("open");
     expect(screen.currentScreen).toBe<Screen>("SCR-001");
   });
 
@@ -162,7 +168,7 @@ describe("導入画面（SCR-001。AC-004・AC-005）", () => {
     screen.onEnter(onEnter);
     screen.enter();
     expect(onEnter).toHaveBeenCalledTimes(1); // enter() が戻る前（await や setTimeout をはさまない）
-    expect(screen.introClosed).toBe(true);
+    expect(screen.introClosed).toBe("closed");
     expect(screen.currentScreen).toBe<Screen>("SCR-002");
   });
 
@@ -174,7 +180,7 @@ describe("導入画面（SCR-001。AC-004・AC-005）", () => {
     screen.enter();
     mission(h, null);
     expect(onEnter).toHaveBeenCalledTimes(1);
-    expect(screen.introClosed).toBe(true);
+    expect(screen.introClosed).toBe("closed");
     expect(screen.currentScreen).not.toBe<Screen>("SCR-001");
   });
 
@@ -184,7 +190,7 @@ describe("導入画面（SCR-001。AC-004・AC-005）", () => {
       throw new Error("audio");
     });
     expect(() => screen.enter()).not.toThrow();
-    expect(screen.introClosed).toBe(true);
+    expect(screen.introClosed).toBe("closed");
   });
 });
 
@@ -192,7 +198,7 @@ describe("海域の選択（SCR-002。AC-009・AC-082・AC-083）", () => {
   it("AC-009 海域の選択肢は NTF-01 の一覧の順に、3 つとも最初から選べる", () => {
     const { screen } = setup();
     expect(screen.areaChoices.map((c) => c.id)).toEqual([AREA_A, AREA_B, AREA_C]);
-    expect(screen.areaChoices.every((c) => c.selectable)).toBe(true);
+    expect(screen.areaChoices.every((c) => c.selectable === "selectable")).toBe(true);
   });
 
   it("選択肢の数を決め打ちしない（2 件の一覧なら 2 件、1 件なら 1 件）", () => {
@@ -230,12 +236,22 @@ describe("海域の選択（SCR-002。AC-009・AC-082・AC-083）", () => {
     expect(screen.currentScreen).toBe<Screen>("SCR-002");
   });
 
-  it("AC-083 海域の選択肢の画面に、C-22 の割り当ての一覧から作った操作の説明（キー）を出す", () => {
+  it("AC-083 海域の選択肢の画面に、C-22 の割り当ての一覧から作った操作の説明（操作・キー・ボタン）を出す", () => {
     const { screen, root } = setup();
     screen.enter();
     expect(screen.currentScreen).toBe<Screen>("SCR-002");
+    expect(root.textContent).toContain("NAME-ALPHA");
     expect(root.textContent).toContain("KEY-ALPHA");
     expect(root.textContent).toContain("KEY-BRAVO");
+    expect(root.textContent).toContain("BTN-BRAVO");
+  });
+
+  it("2.2.1 SCR-002 の見出しは tabindex=-1 で、スクリプトからだけフォーカスできる（2.2.7 の移し先）", () => {
+    const { screen, root } = setup();
+    screen.enter();
+    const heading = root.querySelector("h1[tabindex], h2[tabindex], h3[tabindex]");
+    expect(heading?.getAttribute("tabindex")).toBe("-1");
+    expect(heading?.textContent).toContain("海域の選択");
   });
 
   it("2.2.4 海域の名称と任務の目的は、HTML として解釈させずテキストで出す（textContent）", () => {
@@ -349,7 +365,7 @@ describe("出撃・戻る・一時停止・再挑戦（2.2.2）", () => {
     screen.enter();
     mission(h, "ended", "achieved");
     screen.backToSelect();
-    expect(screen.confirmOpen).toBe(false);
+    expect(screen.confirmOpen).toBe("closed");
     expect(h.sent).toEqual([{ kind: "return_to_selection" }]);
   });
 
@@ -384,7 +400,7 @@ describe("任務中の「海域の選択へ戻る」の確認（UX-001。2.2.2�
   it.each(["in_progress", "paused"] as const)("%s のとき、確認を出し、初期のフォーカスは「続ける」で、何も送らない", (state) => {
     const { screen, h } = inMission(state);
     screen.backToSelect();
-    expect(screen.confirmOpen).toBe(true);
+    expect(screen.confirmOpen).toBe("open");
     expect(screen.confirmFocus).toBe("continue");
     expect(h.sent).toEqual([]);
   });
@@ -393,7 +409,7 @@ describe("任務中の「海域の選択へ戻る」の確認（UX-001。2.2.2�
     const { screen, h } = inMission("in_progress");
     screen.backToSelect();
     screen.dismiss();
-    expect(screen.confirmOpen).toBe(false);
+    expect(screen.confirmOpen).toBe("closed");
     expect(h.sent).toEqual([]);
   });
 
@@ -401,7 +417,7 @@ describe("任務中の「海域の選択へ戻る」の確認（UX-001。2.2.2�
     const { screen, h } = inMission("in_progress");
     screen.backToSelect();
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
-    expect(screen.confirmOpen).toBe(false);
+    expect(screen.confirmOpen).toBe("closed");
     expect(h.sent).toEqual([]);
   });
 
@@ -422,7 +438,7 @@ describe("任務中の「海域の選択へ戻る」の確認（UX-001。2.2.2�
     const { screen, h } = inMission("in_progress");
     screen.backToSelect();
     mission(h, state, state === null ? "return_to_selection" : "ship_lost");
-    expect(screen.confirmOpen).toBe(false);
+    expect(screen.confirmOpen).toBe("closed");
   });
 
   it("U-WS-13 確認の表示中も任務は止めない（現案。CMD-14 を自動では送らない）", () => {
@@ -582,7 +598,7 @@ describe("結果の表示（2.2.4。AC-098）", () => {
 
 describe("コアが止まったとき（2.2.6、U-11、AC-106）", () => {
   function stopped(): Setup {
-    const s = setup({ attachCore: false });
+    const s = setup({ attachCore: "absent" });
     s.h.client.attachCore(() => {
       throw new Error("core down");
     });
@@ -600,7 +616,7 @@ describe("コアが止まったとき（2.2.6、U-11、AC-106）", () => {
   });
 
   it("コアが無い（attachCore の前の送信失敗）は、起動の失敗であり、続けられない表示にしない", () => {
-    const s = setup({ attachCore: false });
+    const s = setup({ attachCore: "absent" });
     s.screen.enter();
     s.h.client.send({ kind: "ping" });
     expect(s.screen.currentScreen).not.toBe<Screen>("core_stopped");
@@ -613,7 +629,7 @@ describe("コアが止まったとき（2.2.6、U-11、AC-106）", () => {
     s.screen.backToSelect();
     expect(s.reload).toHaveBeenCalledTimes(1);
     expect(s.h.sent).toEqual([]);
-    expect(s.screen.confirmOpen).toBe(false);
+    expect(s.screen.confirmOpen).toBe("closed");
   });
 
   it("一度止まったら、その後の NTF-07 が来ても続けられない表示のまま（ページを開き直すまで戻さない）", () => {
@@ -628,6 +644,443 @@ describe("コアが止まったとき（2.2.6、U-11、AC-106）", () => {
     s.screen.enter();
     mission(s.h, "in_progress");
     expect(s.reload).not.toHaveBeenCalled();
+  });
+});
+
+// ---- 操作の説明の表（web-shell 2.2.4、web-hud 3.8.1。AC-083）----
+describe("操作の説明の表（SCR-002。2.2.4、web-hud 3.8.1。AC-083）", () => {
+  const cells = (root: HTMLElement): string[][] =>
+    [...root.querySelectorAll("table tbody tr")].map((tr) => [...tr.children].map((c) => (c.textContent ?? "").trim()));
+
+  function shown(): Setup {
+    const s = setup();
+    s.screen.enter();
+    return s;
+  }
+
+  it("AC-083 列見出し付きの表（table）で、列は「操作」「キー」「ボタン」の 3 つ", () => {
+    const { root } = shown();
+    expect(root.querySelectorAll("table")).toHaveLength(1);
+    expect([...root.querySelectorAll("table thead th")].map((th) => th.textContent?.trim())).toEqual(["操作", "キー", "ボタン"]);
+  });
+
+  it("AC-083 1 行が 1 つの操作で、行の順は shortcutList() のまま。キーとボタンが同じ行に並ぶ", () => {
+    const { root } = shown();
+    expect(cells(root)).toEqual([
+      ["NAME-ALPHA", "KEY-ALPHA", "なし（キーのみ）"],
+      ["NAME-BRAVO", "KEY-BRAVO", "BTN-BRAVO"],
+    ]);
+  });
+
+  it("AC-083 ボタンが無い操作は「なし（キーのみ）」と書き、空欄にしない。どのセルも空でない", () => {
+    const { root } = shown();
+    for (const row of cells(root)) for (const cell of row) expect(cell).not.toBe("");
+  });
+
+  it("2.2.4 内部の識別子（kind）や「ボタンあり」のような符丁は画面に出さない", () => {
+    const { root } = shown();
+    expect(root.textContent).not.toContain("internal_kind");
+    expect(root.textContent).not.toContain("ボタンあり");
+  });
+
+  it("2.2.4 値はすべて textContent で入れる（HTML を含む操作の名前・キーの表示も要素にしない）", () => {
+    document.body.innerHTML = `<div id="hud-root" tabindex="-1"></div><div id="screens"></div>`;
+    const root = document.getElementById("screens") as HTMLElement;
+    const h = makeHarness();
+    const shortcuts = () => [{ code: "KeyA", name: "<b>太字</b>", label: "<i>A</i>", kind: "x", buttonLabel: "<u>ボタン</u>" }];
+    const screen = createMissionScreen({ client: h.client, root, reload: vi.fn(), shortcuts } as never);
+    h.emit(ntfReady());
+    screen.enter();
+    expect(root.querySelector("table b, table i, table u")).toBeNull();
+    expect(root.textContent).toContain("<b>太字</b>");
+  });
+
+  it("操作の一覧が空でも、表を出して例外を投げない（行が 0 件）", () => {
+    document.body.innerHTML = `<div id="hud-root" tabindex="-1"></div><div id="screens"></div>`;
+    const root = document.getElementById("screens") as HTMLElement;
+    const h = makeHarness();
+    const screen = createMissionScreen({ client: h.client, root, reload: vi.fn(), shortcuts: () => [] } as never);
+    h.emit(ntfReady());
+    expect(() => screen.enter()).not.toThrow();
+    expect(cells(root)).toEqual([]);
+  });
+
+  it("AC-083 本物の C-22 の shortcutList() をそのまま渡すと、表の行は 11 操作で、行ごとに名前・キー・ボタンの表示名が並ぶ", () => {
+    document.body.innerHTML = `
+      <div id="hud-root" tabindex="-1">
+        <form id="orders">
+          <button id="btn-silent" type="button">静粛航行<span class="key-hint">C</span></button>
+          <button id="btn-ping" type="button">ピン<span class="key-hint">Space</span></button>
+          <button id="btn-torpedo" type="button">魚雷<span class="key-hint">T</span></button>
+          <button id="btn-decoy" type="button">デコイ<span class="key-hint">V</span></button>
+          <button id="btn-uqc" type="button">UQC 放送<span class="key-hint">U</span></button>
+        </form>
+      </div>
+      <div id="screens"></div>`;
+    const root = document.getElementById("screens") as HTMLElement;
+    const h = makeHarness();
+    const input = createOrderInput(h.client, h.client);
+    const screen = createMissionScreen({ client: h.client, root, reload: vi.fn(), shortcuts: () => input.shortcutList() } as never);
+    h.emit(ntfReady());
+    screen.enter();
+
+    // buttonLabel は C-22 が足す欄（型にはまだ無い）ので、unknown を経由して読む
+    const list = input.shortcutList() as unknown as ReadonlyArray<{ name: string; label: string; buttonLabel: string }>;
+    expect(cells(root)).toEqual(list.map((r) => [r.name, r.label, r.buttonLabel === "なし" ? "なし（キーのみ）" : r.buttonLabel]));
+    expect(cells(root)).toHaveLength(11);
+    expect(cells(root).find((r) => r[1] === "T")).toEqual(["魚雷の発射", "T", "魚雷"]);
+    expect(cells(root).find((r) => r[1] === "A")?.[2]).toBe("なし（キーのみ）");
+    expect(root.textContent).not.toMatch(/\b(adjust|fire_torpedo|deploy_decoy|start_broadcast|silent|ping)\b/);
+  });
+});
+
+// ---- フォーカスの戻り先（web-shell 2.2.7。WCAG 2.4.3・2.4.11）----
+// 進行中のフォーカスはボタンでも body でもなく hud-root（tabindex=-1）に置く。ボタンに置くと、下令のキー（Space など）が効かなくなるため。
+describe("フォーカスの戻り先（2.2.7）", () => {
+  const active = (): HTMLElement | null => document.activeElement as HTMLElement | null;
+  const activeText = (): string => (active()?.textContent ?? "").trim();
+  const click = (root: HTMLElement, label: string): void => {
+    const button = [...root.querySelectorAll("button")].find((b) => b.textContent === label);
+    if (button === undefined) throw new Error(`ボタン「${label}」が無い`);
+    button.focus();
+    button.click();
+  };
+  const running = (): Setup => {
+    const s = setup();
+    s.screen.enter();
+    mission(s.h, "in_progress", "sortie");
+    return s;
+  };
+  const paused = (): Setup => {
+    const s = running();
+    mission(s.h, "paused", "pause_requested");
+    return s;
+  };
+  const esc = (): void => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+  };
+
+  it.each(["pause_requested", "pause_tab_hidden"] as const)("一時停止にした（契機 %s）直後、フォーカスは一時停止中の表示の「再開」ボタンに移る", (trigger) => {
+    const { h } = running();
+    mission(h, "paused", trigger);
+    expect(activeText()).toBe("再開");
+  });
+
+  it("一時停止にしたとき確認ダイアログが開いていれば、フォーカスは動かさない（「続ける」のまま）", () => {
+    const { screen, h } = running();
+    screen.backToSelect();
+    mission(h, "paused", "pause_tab_hidden");
+    expect(activeText()).toBe("続ける");
+  });
+
+  it("再開した（「再開」ボタンを押し、NTF-07 で進行中になった）直後、フォーカスは hud-root に移る（「一時停止」ボタンではない）", () => {
+    const { root, h } = paused();
+    click(root, "再開");
+    expect(h.sent).toContainEqual({ kind: "resume" });
+    mission(h, "in_progress", "resume");
+    expect(active()?.id).toBe("hud-root");
+  });
+
+  it("再開したとき確認ダイアログが開いていれば、フォーカスは動かさない", () => {
+    const { screen, h } = paused();
+    screen.backToSelect();
+    mission(h, "in_progress", "resume");
+    expect(activeText()).toBe("続ける");
+  });
+
+  it("放棄の確認を開くと、フォーカスは「続ける」ボタン（取り消しが既定）。ダイアログは aria-modal で、背後の hud-root は操作不可（inert）", () => {
+    const { screen, root } = running();
+    screen.backToSelect();
+    expect(activeText()).toBe("続ける");
+    expect(root.querySelector("[role='alertdialog']")?.getAttribute("aria-modal")).toBe("true");
+    expect(document.getElementById("hud-root")?.hasAttribute("inert")).toBe(true);
+  });
+
+  // UX-V13・UX-V15: ダイアログの外へ Tab で出さない（WCAG 2.1.2・2.4.3）
+  const tab = (shift = false): KeyboardEvent => {
+    const ev = new KeyboardEvent("keydown", { key: "Tab", code: "Tab", shiftKey: shift, bubbles: true, cancelable: true });
+    (document.activeElement ?? document.body).dispatchEvent(ev);
+    return ev;
+  };
+  const dialogButtons = (root: HTMLElement): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[role='alertdialog'] button")];
+
+  it("UX-V13 放棄の確認の間、Tab はダイアログの中のボタンだけを循環し、外へ出ない", () => {
+    const { screen, root } = running();
+    screen.backToSelect();
+    const inside = dialogButtons(root);
+    expect(inside.length).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < inside.length * 3 + 1; i++) {
+      const ev = tab();
+      expect(ev.defaultPrevented).toBe(true);
+      expect(inside, `Tab ${i + 1} 回目`).toContain(active());
+      expect(document.activeElement).not.toBe(document.body);
+    }
+  });
+
+  it("UX-V13 放棄の確認の間、Shift+Tab もダイアログの中のボタンだけを循環し、外へ出ない", () => {
+    const { screen, root } = running();
+    screen.backToSelect();
+    const inside = dialogButtons(root);
+    for (let i = 0; i < inside.length * 3 + 1; i++) {
+      tab(true);
+      expect(inside, `Shift+Tab ${i + 1} 回目`).toContain(active());
+    }
+  });
+
+  it("UX-V13 最後のボタンから Tab で最初へ、最初のボタンから Shift+Tab で最後へ戻る", () => {
+    const { screen, root } = running();
+    screen.backToSelect();
+    const inside = dialogButtons(root);
+    inside[inside.length - 1]?.focus();
+    tab();
+    expect(active()).toBe(inside[0]);
+    tab(true);
+    expect(active()).toBe(inside[inside.length - 1]);
+  });
+
+  it("UX-V13 放棄の確認の間、背後の hud-root と帯（一時停止中の表示）は inert", () => {
+    const { screen, root } = paused();
+    screen.backToSelect();
+    expect(document.getElementById("hud-root")?.hasAttribute("inert")).toBe(true);
+    const band = root.firstElementChild;
+    expect(band?.getAttribute("role")).not.toBe("alertdialog");
+    expect(band?.hasAttribute("inert")).toBe(true);
+    for (let i = 0; i < 6; i++) {
+      tab();
+      expect(root.querySelector("[role='alertdialog']")?.contains(active())).toBe(true);
+    }
+  });
+
+  it("UX-V13 確認を閉じると、hud-root・帯の inert が外れる", () => {
+    const { screen, root } = paused();
+    screen.backToSelect();
+    screen.dismiss();
+    expect(document.getElementById("hud-root")?.hasAttribute("inert")).toBe(false);
+    expect(root.firstElementChild?.hasAttribute("inert")).toBe(false);
+  });
+
+  it("UX-V15 入場のダイアログ（導入画面）の間も、Tab は中のボタンだけを循環し、背後の hud-root は inert", () => {
+    const { root } = setup();
+    expect(document.getElementById("hud-root")?.hasAttribute("inert")).toBe(true);
+    const inside = [...root.querySelectorAll<HTMLElement>("button")];
+    expect(inside.length).toBeGreaterThanOrEqual(1);
+    for (let i = 0; i < inside.length * 3 + 1; i++) {
+      tab();
+      expect(inside).toContain(active());
+    }
+    tab(true);
+    expect(inside).toContain(active());
+  });
+
+  it("進行中の hud-root は inert にしない（フォーカスを受け、下令のキーを受けるため）", () => {
+    running();
+    expect(document.getElementById("hud-root")?.hasAttribute("inert")).toBe(false);
+  });
+
+  it.each<readonly [string, (s: Setup) => void]>([
+    ["「続ける」", (s) => s.screen.dismiss()],
+    ["Esc", () => esc()],
+  ])("進行中に放棄の確認を取り消す（%s）と、フォーカスは hud-root に戻る（Space が効く場所）", (_label, cancel) => {
+    const s = running();
+    click(s.root, "海域の選択へ戻る");
+    expect(s.screen.confirmOpen).toBe("open");
+    cancel(s);
+    expect(s.screen.confirmOpen).toBe("closed");
+    expect(active()?.id).toBe("hud-root");
+  });
+
+  it.each<readonly [string, (s: Setup) => void]>([
+    ["「続ける」", (s) => s.screen.dismiss()],
+    ["Esc", () => esc()],
+  ])("一時停止中に放棄の確認を取り消す（%s）と、フォーカスは押した元の「海域の選択へ戻る」ボタンに戻る", (_label, cancel) => {
+    const s = paused();
+    click(s.root, "海域の選択へ戻る");
+    cancel(s);
+    expect(s.screen.confirmOpen).toBe("closed");
+    expect(activeText()).toBe("海域の選択へ戻る");
+    expect(s.root.contains(active())).toBe(true);
+    expect(s.root.textContent).toContain("一時停止中");
+  });
+
+  it("放棄を確定し、NTF-07（任務なし）で海域の選択に戻ると、フォーカスは SCR-002 の見出し（tabindex=-1）に移る", () => {
+    const { screen, h } = running();
+    screen.backToSelect();
+    screen.confirmAbandon();
+    mission(h, null);
+    expect(active()?.getAttribute("tabindex")).toBe("-1");
+    expect(activeText()).toContain("海域の選択");
+    expect(screen.currentScreen).toBe<Screen>("SCR-002");
+  });
+
+  it("出撃し、NTF-07 で進行中になると、フォーカスは hud-root に移る（出撃ボタンが消える）", () => {
+    const { screen, h } = setup();
+    screen.enter();
+    screen.selectArea(AREA_A);
+    screen.launch();
+    mission(h, "in_progress", "sortie");
+    expect(active()?.id).toBe("hud-root");
+  });
+
+  it("再挑戦で進行中になると、フォーカスは hud-root に移る（再挑戦ボタンが消える）", () => {
+    const { screen, root, h } = setup();
+    screen.enter();
+    h.emit(ntfMissionResult("failure", 30));
+    mission(h, "ended", "ship_lost");
+    click(root, "再挑戦");
+    expect(h.sent).toContainEqual({ kind: "retry" });
+    mission(h, "in_progress", "retry");
+    expect(active()?.id).toBe("hud-root");
+  });
+
+  it("結果画面（SCR-004）から海域の選択へ戻ると、フォーカスは SCR-002 の見出しに移る", () => {
+    const { screen, root, h } = setup();
+    screen.enter();
+    h.emit(ntfMissionResult("success", 30));
+    mission(h, "ended", "achieved");
+    click(root, "海域の選択へ戻る");
+    expect(h.sent).toContainEqual({ kind: "return_to_selection" });
+    mission(h, null);
+    expect(active()?.getAttribute("tabindex")).toBe("-1");
+    expect(activeText()).toContain("海域の選択");
+  });
+
+  it("コアが止まった（決定表 1a）直後、フォーカスは 1a の「海域の選択へ戻る」ボタンに移る", () => {
+    const s = setup({ attachCore: "absent" });
+    s.h.client.attachCore(() => {
+      throw new Error("core down");
+    });
+    s.screen.enter();
+    mission(s.h, "in_progress", "sortie");
+    s.h.client.send({ kind: "ping" });
+    expect(s.screen.currentScreen).toBe<Screen>("core_stopped");
+    expect(activeText()).toBe("海域の選択へ戻る");
+    expect(s.root.textContent).toContain("任務を続けられません");
+  });
+
+  it("移し先の要素（hud-root）が無いときは、何もせず、例外も開発者向けの記録（コンソール）への出力も無い", () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => {}));
+    const { screen, h } = setup();
+    document.getElementById("hud-root")?.remove();
+    screen.enter();
+    screen.selectArea(AREA_A);
+    expect(() => mission(h, "in_progress", "sortie")).not.toThrow();
+    expect(() => mission(h, "paused", "pause_requested")).not.toThrow();
+    expect(() => mission(h, "in_progress", "resume")).not.toThrow();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("移し先が隠れている（hidden）ときも、何もせず、コンソールにも出さない", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { screen, h } = setup();
+    document.getElementById("hud-root")?.setAttribute("hidden", "");
+    screen.enter();
+    expect(() => mission(h, "in_progress", "sortie")).not.toThrow();
+    expect(active()?.id).not.toBe("hud-root");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("移動は、表示が変わった直後の 1 回だけ: 進行中のあと利用者が動かしたフォーカスを、同じ画面の再描画（NTF-01・同じ状態の NTF-07）で奪わない", () => {
+    const { h } = running();
+    expect(active()?.id).toBe("hud-root");
+    const probe = document.createElement("input");
+    probe.id = "probe";
+    document.getElementById("hud-root")?.append(probe);
+    probe.focus();
+    h.emit(ntfReady());
+    mission(h, "in_progress", "resume");
+    expect(active()?.id).toBe("probe");
+  });
+
+  it("2.2.7 hud-root は tabindex=-1（Tab の順に入らず、スクリプトからだけフォーカスできる）", () => {
+    running();
+    expect(document.getElementById("hud-root")?.getAttribute("tabindex")).toBe("-1");
+  });
+});
+
+// ---- 再開・出撃のあと、キーの下令が効く（C-21 のフォーカスの移動 + C-22 のキー）----
+describe("フォーカスの移動のあと、下令のキーが効く（2.2.7 の前提。web-hud 2.1.2）", () => {
+  const FORM = `
+    <form id="orders">
+      <input id="in-heading" type="text" /><input id="in-depth" type="text" /><input id="in-speed" type="text" />
+      <button id="btn-silent" type="button">静粛航行<span class="key-hint">C</span></button>
+      <button id="btn-ping" type="button">ピン<span class="key-hint">Space</span></button>
+      <button id="btn-torpedo" type="button">魚雷<span class="key-hint">T</span></button>
+      <button id="btn-decoy" type="button">デコイ<span class="key-hint">V</span></button>
+      <button id="btn-uqc" type="button">UQC 放送<span class="key-hint">U</span></button>
+    </form>`;
+
+  function full(): Setup {
+    document.body.innerHTML = `<div id="hud-root" tabindex="-1">${FORM}</div><div id="screens"></div>`;
+    const root = document.getElementById("screens") as HTMLElement;
+    const h = makeHarness();
+    const input = createOrderInput(h.client, h.client);
+    const reload = vi.fn();
+    const screen = createMissionScreen({ client: h.client, root, reload, shortcuts: () => input.shortcutList() } as never);
+    h.emit(ntfReady());
+    screen.enter();
+    return { h, screen, root, reload };
+  }
+
+  const press = (code: string): KeyboardEvent => {
+    const target = (document.activeElement ?? document.body) as HTMLElement;
+    const ev = new KeyboardEvent("keydown", { code, bubbles: true, cancelable: true });
+    target.dispatchEvent(ev);
+    return ev;
+  };
+
+  it("再開した直後に Space を押すと、CMD-06（アクティブソナーの発信）が送られる", () => {
+    const { h, screen } = full();
+    mission(h, "in_progress", "sortie");
+    mission(h, "paused", "pause_requested");
+    screen.resume();
+    mission(h, "in_progress", "resume");
+    expect(document.activeElement?.id).toBe("hud-root");
+    h.sent.length = 0;
+    const ev = press("Space");
+    expect(h.sent).toEqual([{ kind: "ping" }]);
+    expect(ev.defaultPrevented).toBe(true);
+  });
+
+  it("再開した直後に T・V・U・C のキーも効く（hud-root は入力欄でもボタンでもない）", () => {
+    const { h } = full();
+    mission(h, "in_progress", "sortie");
+    mission(h, "paused", "pause_requested");
+    mission(h, "in_progress", "resume");
+    expect(document.activeElement?.id).toBe("hud-root");
+    h.sent.length = 0;
+    for (const code of ["KeyT", "KeyV", "KeyU", "KeyC"]) press(code);
+    expect(h.sent.map((c) => c.kind)).toEqual(["fire_torpedo", "deploy_decoy", "start_broadcast", "silent"]);
+  });
+
+  it("出撃した直後（NTF-07 で進行中）に Space が効く", () => {
+    const { h, screen } = full();
+    screen.selectArea(AREA_A);
+    screen.launch();
+    mission(h, "in_progress", "sortie");
+    expect(document.activeElement?.id).toBe("hud-root");
+    h.sent.length = 0;
+    press("Space");
+    expect(h.sent).toEqual([{ kind: "ping" }]);
+  });
+
+  it("放棄の確認を取り消した直後（進行中）に Space が効く", () => {
+    const { h, screen } = full();
+    mission(h, "in_progress", "sortie");
+    screen.backToSelect();
+    screen.dismiss();
+    h.sent.length = 0;
+    press("Space");
+    expect(h.sent).toEqual([{ kind: "ping" }]);
+  });
+
+  it("対照: 一時停止の表示にフォーカスがある間（再開ボタン上）の Space は下令にならない（ボタン本来の動作に任せる）", () => {
+    const { h } = full();
+    mission(h, "in_progress", "sortie");
+    mission(h, "paused", "pause_requested");
+    expect(document.activeElement?.textContent).toBe("再開");
+    h.sent.length = 0;
+    press("Space");
+    expect(h.sent).toEqual([]);
   });
 });
 

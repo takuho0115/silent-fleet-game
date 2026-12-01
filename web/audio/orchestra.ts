@@ -7,6 +7,7 @@ import type { MixerTargets, SituationClass } from "../logic/mixer";
 import { toAssetName, toMagicBytes } from "../logic/types";
 import type { AssetKind, AssetName, AssetResult, BgmKind, MagicBytes } from "../logic/types";
 import type { NavigationMode } from "../logic/events";
+import type { TimeoutMs } from "../logic/values";
 
 export interface Synth {
   /** SoundFont を登録して準備完了を待つ。SoundFont でなければ reject。 */
@@ -21,8 +22,7 @@ export interface BgmDeps {
   fetchAsset(kind: AssetKind, name: AssetName, magic: MagicBytes): Promise<AssetResult>;
   /** input は低域通過の入力。合成器の出力をここへつなぐ。 */
   synthFactory(context: AudioContext, input: AudioNode): Synth;
-  // primitive-ok: 型定義に LoadTimeoutMs の型が無い
-  loadTimeoutMs: number;
+  loadTimeoutMs: TimeoutMs;
 }
 
 export interface Bgm {

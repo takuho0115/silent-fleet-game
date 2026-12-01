@@ -10,14 +10,8 @@ export type Subscriber = Pick<BridgeClient, "subscribe">;
 /** 下令の送り口。送信の失敗は C-20 が扱うので、戻り値を見ない（SE-12）。 */
 export type OrderSender = Pick<BridgeClient, "send">;
 
-/** 画面上の座標・長さ（ピクセル）。 */
-export type PixelCoord = number; // primitive-ok: 型定義に 画面上の座標（ピクセル）の型が無い
-
-/** 経過した時間（ミリ秒）。 */
-export type Milliseconds = number; // primitive-ok: 型定義に 画面の更新で使うミリ秒の型が無い
-
-/** 描画の明るさ（0〜255 の目安）。 */
-export type Brightness = number; // primitive-ok: 型定義に 描画の明るさの型が無い
+// 画面上の座標・時間・明るさの型は型定義（web/logic/values.ts）に置く。ここでは名前を保つために再公開する。
+export type { PixelCoord, Milliseconds, Brightness } from "../logic/values";
 
 /** HUD が結び付ける要素の ID（web-hud 3.6）。 */
 export type HudElementId =
@@ -25,6 +19,11 @@ export type HudElementId =
   | "in-heading"
   | "in-depth"
   | "in-speed"
+  | "range-heading"
+  | "range-depth"
+  | "range-speed"
+  | "order-error"
+  | "order-note"
   | "btn-silent"
   | "btn-ping"
   | "btn-torpedo"

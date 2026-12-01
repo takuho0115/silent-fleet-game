@@ -48,7 +48,7 @@ function makeDeps(over: Partial<Env> = {}) {
   const calls: string[] = [];
   const faults: FaultKind[] = [];
   const dev: Array<Record<string, unknown>> = [];
-  const harness = makeHarness({ attachCore: false });
+  const harness = makeHarness({ attachCore: "absent" });
   const sendCommand = vi.fn<(json: string) => void>();
 
   const bevyCanvas = document.createElement("canvas");
@@ -282,7 +282,7 @@ describe("購読の数の確認（2.3.2 の手順 4）", () => {
     crew: 2,
     ping: 2,
     tactical: 1,
-    mission_state: 6,
+    mission_state: 9, // web-shell 2.3.2: C-21・C-22・C-23・C-24・C-25・C-27・C-28・C-29・C-30
     mission_result: 1,
     situation: 1,
     weapon_event: 1,

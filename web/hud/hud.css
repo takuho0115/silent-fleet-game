@@ -3,9 +3,9 @@
   --panel: rgba(6, 18, 22, 0.78);
   --line: #1c4a4a;
   --amber: #ffb000;
-  --amber-dim: #8a6200;
+  --amber-dim: #b88400;
   --teal: #3ee6c4;
-  --teal-dim: #1d7d6c;
+  --teal-dim: #26a08a;
   --alert: #ff5a3c;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Noto Sans Mono CJK JP", "DejaVu Sans Mono", monospace;
 }
@@ -31,9 +31,12 @@ html, body {
   background: radial-gradient(ellipse at 50% 60%, #07202a 0%, #02070a 80%);
 }
 
-#hud {
+/* 任務中の操作の帯の幅（web-hud 3.8.3。帯は screens.css の .mission-bar で、この幅にそろえる）。 */
+#hud-root {
+  --band-w: 300px;
   position: fixed;
   inset: 0;
+  overflow-y: auto;
   pointer-events: none;
   display: grid;
   grid-template-columns: 260px 1fr 340px;
@@ -176,6 +179,11 @@ html, body {
   font: inherit;
 }
 .orders input:focus-visible, button:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+.order-error { color: var(--alert); min-height: 0; }
+.order-note { color: var(--teal); min-height: 0; }
+.order-note p { margin: 2px 0; }
+.order-range { display: block; color: var(--teal); font-size: 11px; }
+.orders input::placeholder { color: var(--teal-dim); }
 .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 
 button {
@@ -207,11 +215,19 @@ button:disabled:hover { background: #0b1c20; border-color: var(--amber-dim); }
 /* 残りが 0 のときは、色に加えて下線と取り消し線で見分けさせる。 */
 .weapon-stock .stock.depleted { color: var(--alert); text-decoration: line-through underline; }
 .tactical-targets { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; max-height: 56px; overflow-y: auto; }
-.tactical-targets button { padding: 3px 8px; font-size: 12px; }
+/* 目標の一覧のボタンは縦横とも 24 px 以上（WCAG 2.5.8）。 */
+.tactical-targets button { padding: 3px 8px; font-size: 12px; min-width: 24px; min-height: 24px; }
 /* 指定中は、色に加えて太い枠で見分けさせる。 */
 .tactical-targets button.designated { border: 3px double var(--alert); }
 
-.crew { grid-area: crew; width: 460px; max-width: 100%; align-self: end; justify-self: start; }
+/* 無線ログは 460 px まで。幅が狭いときは、画面下の中央の帯に重ならない幅まで縮める（3.8.3）。 */
+.crew {
+  grid-area: crew;
+  width: min(460px, calc(50vw - var(--band-w) / 2 - 24px));
+  max-width: 100%;
+  align-self: end;
+  justify-self: start;
+}
 .crew ol {
   list-style: none;
   margin: 6px 0 0;
@@ -237,13 +253,15 @@ button:disabled:hover { background: #0b1c20; border-color: var(--amber-dim); }
 /* 代替の BGM の通知は、障害ではなくゲームが続く通知なので、補足の大きさで出す（UX-006）。 */
 .status .minor { color: var(--teal-dim); font-size: 11px; }
 
+/* 幅 900 px 以下は 1 列。DOM の順（針路 → 計器 → ソナー → 戦術表示 → 下令 → 無線ログ）と同じ順に積む。 */
 @media (max-width: 900px) {
-  #hud {
+  #hud-root {
     grid-template-columns: 1fr;
     grid-template-rows: auto;
-    grid-template-areas: "compass" "gauges" "tactical" "sonar" "orders" "crew";
-    overflow-y: auto;
+    grid-template-areas: "compass" "gauges" "sonar" "tactical" "orders" "crew";
     pointer-events: auto;
+    /* 画面下の帯の高さ（約 44 px の余白と帯）の分、最後の要素が隠れないように空ける。 */
+    padding-bottom: 72px;
   }
   .crew { width: auto; }
 }

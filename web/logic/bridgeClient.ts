@@ -4,6 +4,8 @@
 import type { Notification, ReadyNotification } from "./events";
 import type { Command } from "./commands";
 import type { CoreStatus, Definitions, DropReason, SendResult } from "./types";
+import { toCount } from "./values";
+import type { Count } from "./values";
 import { isNotificationType, validateNotification } from "./notificationSchema";
 
 // 型の正は types.ts（テストと他の画面が types.ts から読む）。ここからも従来の名前で出す。
@@ -15,7 +17,7 @@ export interface BridgeClient {
   receive(json: string): void;
   subscribe<T extends Notification["type"]>(type: T, listener: NotificationListener<T>): () => void;
   subscribeAll(listener: (n: Notification) => void): () => void;
-  subscriberCount(type: Notification["type"]): number;
+  subscriberCount(type: Notification["type"]): Count;
   droppedCount(reason: DropReason): number;
   getDefinitions(): Definitions | null;
   send(command: Command): SendResult;
@@ -112,8 +114,10 @@ export function createBridgeClient(): BridgeClient {
         all.delete(listener);
       };
     },
-    subscriberCount(type: Notification["type"]): number {
-      return byType.get(type)?.size ?? 0;
+    subscriberCount(type: Notification["type"]): Count {
+      // Set の大きさは 0 以上の整数なので toCount は null を返さない。型を合わせるための既定値。
+      const count = toCount(byType.get(type)?.size ?? 0);
+      return count ?? (0 as Count);
     },
     droppedCount(reason: DropReason): number {
       return dropped[reason];

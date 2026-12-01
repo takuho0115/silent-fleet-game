@@ -3,10 +3,11 @@
 // 目標の ID は不透明な値として扱い、加工しない（INV-34）。「選んだつもり」を持たず、表示は NTF-06 に従う。
 
 import type { AreaInfo, GoalShape, TargetClassification, TargetContact } from "../logic/events";
-import { toBearing, toDecoyStock, toDistanceM, toFinite, toHeading, toTargetId, toTorpedoStock } from "../logic/values";
-import type { AreaId, DecoyStock, DistanceM, Finite, Heading, HorizontalPosition, TargetId, TorpedoStock } from "../logic/values";
+import type { Designation, Presence } from "../logic/types";
+import { toBearing, toDecoyStock, toDisplayText, toDistanceM, toFinite, toHeading, toPixelCoord, toTargetId, toTorpedoStock } from "../logic/values";
+import type { AreaId, DecoyStock, DisplayText, DistanceM, Finite, Heading, HorizontalPosition, PixelCoord, TargetId, TorpedoStock } from "../logic/values";
 import { ABSENT, findElement, toMissionPresence } from "./shared";
-import type { MissionPresence, OrderSender, PixelCoord, Subscriber } from "./shared";
+import type { MissionPresence, OrderSender, Subscriber } from "./shared";
 
 /** 図の縮尺（距離の輪の半径の段階）。1〜5 が 2・5・10・20・50 km。 */
 export type ScaleStage = 1 | 2 | 3 | 4 | 5;
@@ -17,9 +18,16 @@ const STAGE_RADII_M = [2000, 5000, 10000, 20000, 50000] as const;
 /** 段階を小さくするのは、1 つ小さい段階の半径のこの割合以下になったときだけ（境界で縮尺が行き来しないため）。 */
 const SHRINK_RATIO = 0.7;
 /** 図の目標の当たりの範囲（記号の中心からのピクセル）。 */
-const HIT_RADIUS_PX = 12;
+// 当たりの範囲は表示上の 12 px（CSS px）。描画の解像度に応じて、クリックのときに描画面の座標へ換算する。
+const HIT_RADIUS_CSS_PX: PixelCoord = toPixelCoord(12)!;
 /** 図の縁と描画面の端の間（ピクセル）。 */
 const EDGE_MARGIN_PX = 14;
+
+// 計算結果を描画面の座標にするとき、有限でない値は左上の角（ZERO_PX）に置く（WH-07。例外は投げない）。
+// 0 と 7 は有限なので null にならない。
+const ZERO_PX: PixelCoord = toPixelCoord(0)!;
+/** 種別の記号の半径（描画面の座標）。 */
+const MARK_RADIUS_PX: PixelCoord = toPixelCoord(7)!;
 
 export interface ScaleInput {
   /** 推定位置が「あり」の目標のうち、自艦からいちばん遠いもの。「なし」の目標は縮尺を決めない。 */
@@ -61,12 +69,16 @@ export interface MarkPoint extends PressPoint {
 }
 
 /** 押した位置が当たりの範囲に入る目標のうち、中心にいちばん近いもの。無ければ null。 */
-export function hitTestContact(marks: readonly MarkPoint[], press: PressPoint): { id: TargetId } | null {
+export function hitTestContact(
+  marks: readonly MarkPoint[],
+  press: PressPoint,
+  radiusPx: PixelCoord = HIT_RADIUS_CSS_PX,
+): { id: TargetId } | null {
   let best: { id: TargetId } | null = null;
   let bestDistance = Infinity;
   for (const m of marks) {
     const d = Math.hypot(m.x - press.x, m.y - press.y);
-    if (d <= HIT_RADIUS_PX && d < bestDistance) {
+    if (d <= radiusPx && d < bestDistance) {
       best = { id: m.id };
       bestDistance = d;
     }
@@ -77,11 +89,8 @@ export function hitTestContact(marks: readonly MarkPoint[], press: PressPoint): 
 /** 図形の名前。 */
 export type MarkShape = "circle" | "square" | "triangle" | "diamond" | "cross";
 
-/** 検証の前の種別の文字列（想定外の値も受ける）。 */
-export type RawClassification = string; // primitive-ok: 型定義に 検証前の目標の種別（想定外の値を含む）の型が無い
-
 /** 種別ごとの記号を決める表（1 か所）。表に無い種別・特定できない種別は汎用の記号（菱形）にする。 */
-export function classificationMark(classification: RawClassification): MarkShape {
+export function classificationMark(classification: TargetClassification): MarkShape {
   switch (classification) {
     case "submarine":
       return "triangle";
@@ -111,15 +120,15 @@ function classificationLabel(classification: TargetClassification) {
 
 /** 図に描いた目標の記号の位置（描画面の座標）。 */
 export interface ContactMark extends MarkPoint {
-  readonly designated: boolean; // primitive-ok: 型定義に 真偽（指定中か）の型が無い
-  readonly estimated: boolean; // primitive-ok: 型定義に 真偽（推定位置の有無）の型が無い
+  readonly designated: Designation;
+  readonly estimated: Presence;
 }
 
 export interface TacticalView {
   marks(): readonly ContactMark[];
   scaleStage(): ScaleStage;
   /** 達成条件の場所を描いているか。 */
-  goalDrawn(): boolean; // primitive-ok: 型定義に 真偽（描画の有無）の型が無い
+  goalDrawn(): Presence;
 }
 
 interface DrawnMark extends ContactMark {
@@ -221,22 +230,70 @@ export function createTacticalView(subscriber: Subscriber, sender: OrderSender, 
     sender.send({ kind: "designate_target", targetId: id });
   }
 
+  /** 目標の一覧のボタン。同じ ID のボタンは作り直さず、内容だけを更新する（フォーカスを保つため）。 */
+  const listButtons = new Map<TargetId, HTMLButtonElement>();
+
+  function contactLabel(c: TargetContact): DisplayText {
+    const kind = classificationLabel(c.classification);
+    const estimate = c.estimate.position === null ? "推定なし" : "推定あり";
+    return toDisplayText(`${kind} 方位 ${String(Math.round(c.bearing) % 360).padStart(3, "0")}° ${estimate}${c.designated ? " 指定中" : ""}`);
+  }
+
+  /**
+   * 一覧を目標の並びに合わせる。残す目標のボタンは同じ要素のまま、消えた目標のボタンだけ外す。
+   * ボタンを動かすとフォーカスが外れるので、フォーカスしていたボタンは動いたあと元に戻す。
+   * 消えた目標がフォーカスを持っていたときは、同じ位置の次のボタン（無ければ一覧）へ移す（BODY に落とさない）。
+   */
+  function syncList(shown: readonly TargetContact[]): void {
+    if (list === null) return;
+    const host: HTMLElement = list;
+    if (host.tabIndex < 0 && !host.hasAttribute("tabindex")) host.tabIndex = -1;
+    const focused = document.activeElement;
+    const focusedButton: HTMLButtonElement | null =
+      focused instanceof HTMLButtonElement && host.contains(focused) ? focused : null;
+    const focusedIndex = focusedButton === null ? -1 : Array.from(host.children).indexOf(focusedButton);
+
+    const next = new Map<TargetId, HTMLButtonElement>();
+    const ordered: HTMLButtonElement[] = [];
+    for (const c of shown) {
+      let b: HTMLButtonElement | undefined = listButtons.get(c.id);
+      if (b === undefined) {
+        const created: HTMLButtonElement = document.createElement("button");
+        created.type = "button";
+        created.addEventListener("click", () => designate(c.id));
+        b = created;
+      }
+      b.textContent = contactLabel(c);
+      b.setAttribute("aria-pressed", String(c.designated));
+      b.classList.toggle("designated", c.designated);
+      next.set(c.id, b);
+      ordered.push(b);
+    }
+
+    for (const [id, b] of listButtons) {
+      if (!next.has(id)) b.remove();
+    }
+    listButtons.clear();
+    for (const [id, b] of next) listButtons.set(id, b);
+
+    ordered.forEach((b, i) => {
+      if (host.children[i] !== b) host.insertBefore(b, host.children[i] ?? null);
+    });
+
+    if (focusedButton !== null) {
+      if (focusedButton.isConnected && host.contains(focusedButton)) {
+        if (document.activeElement !== focusedButton) focusedButton.focus({ preventScroll: true });
+      } else {
+        const replacement = ordered[Math.min(focusedIndex, ordered.length - 1)];
+        if (replacement !== undefined) replacement.focus({ preventScroll: true });
+        else host.focus({ preventScroll: true });
+      }
+    }
+  }
+
   function renderPanels(): void {
     if (list !== null) {
-      const shown: readonly TargetContact[] = active() ? contacts : [];
-      list.replaceChildren(
-        ...shown.map((c) => {
-          const b: HTMLButtonElement = document.createElement("button");
-          b.type = "button";
-          const kind = classificationLabel(c.classification);
-          const estimate = c.estimate.position === null ? "推定なし" : "推定あり";
-          b.textContent = `${kind} 方位 ${String(Math.round(c.bearing) % 360).padStart(3, "0")}° ${estimate}${c.designated ? " 指定中" : ""}`;
-          b.setAttribute("aria-pressed", String(c.designated));
-          b.classList.toggle("designated", c.designated);
-          b.addEventListener("click", () => designate(c.id));
-          return b;
-        }),
-      );
+      syncList(active() ? contacts : []);
     }
     if (stockElement !== null) {
       const s: Stock | null = active() ? stock : null;
@@ -293,15 +350,22 @@ export function createTacticalView(subscriber: Subscriber, sender: OrderSender, 
         const dy = -p.northM * pxPerM;
         const len = Math.hypot(dx, dy);
         const k = len > edge ? edge / len : 1;
-        x = cx + dx * k;
-        y = cy + dy * k;
+        x = toPixelCoord(cx + dx * k) ?? ZERO_PX;
+        y = toPixelCoord(cy + dy * k) ?? ZERO_PX;
       } else {
         // 距離が分からないので位置は描かず、方位の向きの図の縁に出す。
         const rad = (c.bearing * Math.PI) / 180;
-        x = cx + edge * Math.sin(rad);
-        y = cy - edge * Math.cos(rad);
+        x = toPixelCoord(cx + edge * Math.sin(rad)) ?? ZERO_PX;
+        y = toPixelCoord(cy - edge * Math.cos(rad)) ?? ZERO_PX;
       }
-      marks.push({ id: c.id, x, y, designated: c.designated, estimated: p !== null, classification: c.classification });
+      marks.push({
+        id: c.id,
+        x,
+        y,
+        designated: c.designated ? "designated" : "not_designated",
+        estimated: p !== null ? "present" : "absent",
+        classification: c.classification,
+      });
     }
     drawn = marks;
     goalOnScreen = goalVisible;
@@ -333,8 +397,8 @@ export function createTacticalView(subscriber: Subscriber, sender: OrderSender, 
       g.lineWidth = 2;
       g.setLineDash([8, 4]);
       const at = (e: Finite, n: Finite): readonly [PixelCoord, PixelCoord] => [
-        cx + (e - own.eastM) * pxPerM,
-        cy - (n - own.northM) * pxPerM,
+        toPixelCoord(cx + (e - own.eastM) * pxPerM) ?? ZERO_PX,
+        toPixelCoord(cy - (n - own.northM) * pxPerM) ?? ZERO_PX,
       ];
       if (goalShape.kind === "crossing_line") {
         const [x1, y1] = at(goalShape.from.eastM, goalShape.from.northM);
@@ -373,7 +437,7 @@ export function createTacticalView(subscriber: Subscriber, sender: OrderSender, 
     for (const c of visible) {
       const m = marks.find((candidate) => candidate.id === c.id);
       if (m === undefined) continue;
-      const color = m.designated ? COLORS.designated : COLORS.contact;
+      const color = m.designated === "designated" ? COLORS.designated : COLORS.contact;
       g.strokeStyle = color;
       g.fillStyle = color;
       g.globalAlpha = 0.35;
@@ -385,7 +449,7 @@ export function createTacticalView(subscriber: Subscriber, sender: OrderSender, 
       g.globalAlpha = 1;
       const course = c.estimate.course;
       const speed = c.estimate.speed;
-      if (m.estimated && course !== null && speed !== null) {
+      if (m.estimated === "present" && course !== null && speed !== null) {
         const rad = (course * Math.PI) / 180;
         const len = Math.min(60, speed * 3);
         g.beginPath();
@@ -393,13 +457,13 @@ export function createTacticalView(subscriber: Subscriber, sender: OrderSender, 
         g.lineTo(m.x + len * Math.sin(rad), m.y - len * Math.cos(rad));
         g.stroke();
       }
-      g.lineWidth = m.designated ? 3 : 1.5;
-      drawShape(g, classificationMark(c.classification), m.x, m.y, 7);
+      g.lineWidth = m.designated === "designated" ? 3 : 1.5;
+      drawShape(g, classificationMark(c.classification), m.x, m.y, MARK_RADIUS_PX);
       // 推定が「ある」ものは塗り、「ない」ものは中抜きにする。
-      if (m.estimated) g.fill();
+      if (m.estimated === "present") g.fill();
       else g.stroke();
-      if (m.estimated) g.stroke();
-      if (m.designated) {
+      if (m.estimated === "present") g.stroke();
+      if (m.designated === "designated") {
         // 指定中は二重の輪で見分けさせる（色だけで区別しない）。
         g.lineWidth = 2;
         g.beginPath();
@@ -426,7 +490,16 @@ export function createTacticalView(subscriber: Subscriber, sender: OrderSender, 
     const rect = canvas.getBoundingClientRect();
     const sx = rect.width > 0 ? canvas.width / rect.width : 1;
     const sy = rect.height > 0 ? canvas.height / rect.height : 1;
-    const hit = hitTestContact(drawn, { x: (ev.clientX - rect.left) * sx, y: (ev.clientY - rect.top) * sy });
+    // 12 CSS px の当たりを、描画面の単位（canvas の画素）に換算する。
+    const radius: PixelCoord = toPixelCoord(HIT_RADIUS_CSS_PX * sx) ?? HIT_RADIUS_CSS_PX;
+    const hit = hitTestContact(
+      drawn,
+      {
+        x: toPixelCoord((ev.clientX - rect.left) * sx) ?? ZERO_PX,
+        y: toPixelCoord((ev.clientY - rect.top) * sy) ?? ZERO_PX,
+      },
+      radius,
+    );
     if (hit !== null) designate(hit.id);
   });
 
@@ -477,6 +550,6 @@ export function createTacticalView(subscriber: Subscriber, sender: OrderSender, 
   return {
     marks: (): readonly ContactMark[] => drawn,
     scaleStage: (): ScaleStage => stage,
-    goalDrawn: () => goalOnScreen,
+    goalDrawn: (): Presence => (goalOnScreen ? "present" : "absent"),
   };
 }

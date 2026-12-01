@@ -1,25 +1,28 @@
 // C-24 ソナー表示。ウォーターフォールを Canvas 2D に描く（web-hud 3.4）。
 // 一定の間隔で上端に 1 行を足し、既存の内容を 1 行ぶん下へ送る。背景の明るさは放射雑音から決める（AC-038）。
 
-import type { NoiseLevel } from "../logic/values";
-import { toNoiseLevel } from "../logic/values";
+import type { Milliseconds, NoiseLevel } from "../logic/values";
+import { toBrightness, toMilliseconds, toNoiseLevel } from "../logic/values";
+import type { Brightness } from "../logic/values";
 import { ABSENT, isInProgress, toMissionPresence } from "./shared";
-import type { Brightness, Milliseconds, MissionPresence, Subscriber } from "./shared";
+import type { MissionPresence, Subscriber } from "./shared";
 
-/** 1 行を足す間隔。値は実機で調整する（W-12）。 */
-const ROW_INTERVAL_MS: Milliseconds = 80;
+/** 1 行を足す間隔。値は実機で調整する（W-12）。80 は有限なので null にならない。 */
+const ROW_INTERVAL_MS: Milliseconds = toMilliseconds(80)!;
 /** 1 回に足す行の上限。タブが隠れて止まったあとでも、まとめて足しすぎない。 */
 const MAX_ROWS_PER_ADVANCE = 20;
 /** 発信の線の行数（AC-039）。 */
 const PING_LINE_ROWS = 2;
 /** 雑音の通知が届く前の背景。 */
 const INITIAL_NOISE: NoiseLevel | null = toNoiseLevel(0.2);
-const DARKEST: Brightness = 12;
+const DARKEST: Brightness = toBrightness(12);
+/** 0 ミリ秒。0 は有限なので null にならない。 */
+const ZERO_MS: Milliseconds = toMilliseconds(0)!;
 
 /** 雑音が大きいほど背景が明るい（単調非減少）。ばらつきは含まない。範囲外・NaN は 0 として扱う（WH-07）。 */
 export function brightnessFromNoise(noise: NoiseLevel): Brightness {
   const level: NoiseLevel | null = toNoiseLevel(noise);
-  return 12 + (level ?? 0) * 70;
+  return toBrightness(12 + (level ?? 0) * 70);
 }
 
 export interface SonarView {
@@ -44,7 +47,7 @@ export function createSonarView(subscriber: Subscriber, canvas: HTMLCanvasElemen
   let noise: NoiseLevel | null = INITIAL_NOISE;
   let presence: MissionPresence = ABSENT;
   let pingRows = 0;
-  let pending: Milliseconds = 0;
+  let pending: Milliseconds = ZERO_MS;
 
   subscriber.subscribe("telemetry", (n) => {
     const next: NoiseLevel | null = toNoiseLevel(n.noise);
@@ -81,12 +84,12 @@ export function createSonarView(subscriber: Subscriber, canvas: HTMLCanvasElemen
   function advance(elapsedMs: Milliseconds): void {
     // 任務の時計に合わせる。進行中でなければ行を足さず、経過も持ち越さない（RL-07、AC-102）。
     if (!isInProgress(presence)) {
-      pending = 0;
+      pending = ZERO_MS;
       return;
     }
-    pending += Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
-    const due = Math.floor(pending / ROW_INTERVAL_MS);
-    pending -= due * ROW_INTERVAL_MS;
+    const rest = pending + (Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0);
+    const due = Math.floor(rest / ROW_INTERVAL_MS);
+    pending = toMilliseconds(rest - due * ROW_INTERVAL_MS) ?? ZERO_MS;
     if (ctx === null) return;
     for (let i = 0; i < Math.min(due, MAX_ROWS_PER_ADVANCE); i++) addRow(ctx);
   }
@@ -96,7 +99,7 @@ export function createSonarView(subscriber: Subscriber, canvas: HTMLCanvasElemen
     const now = Date.now();
     const elapsed = now - last;
     last = now;
-    advance(elapsed);
+    advance(toMilliseconds(elapsed) ?? ZERO_MS);
   }, ROW_INTERVAL_MS);
 
   return { advance };

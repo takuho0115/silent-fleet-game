@@ -8,9 +8,9 @@
     <link rel="stylesheet" href="./screens/screens.css" />
   </head>
   <body>
-    <canvas id="bevy-canvas"></canvas>
+    <canvas id="bevy-canvas" tabindex="-1"></canvas>
 
-    <div id="hud" aria-label="発令所">
+    <div id="hud-root" tabindex="-1" role="region" aria-label="発令所">
       <header class="panel compass" aria-label="針路">
         <div class="compass-tape" id="compass-tape"></div>
         <div class="compass-needle" aria-hidden="true"></div>
@@ -54,27 +54,32 @@
         <canvas id="sonar-canvas" width="320" height="160"></canvas>
       </section>
 
-      <form class="panel orders" id="orders" aria-label="下令">
-        <span class="label">下令</span>
-        <label>針路 <input id="in-heading" type="text" inputmode="decimal" maxlength="16" /></label>
-        <label>深度 <input id="in-depth" type="text" inputmode="decimal" maxlength="16" /></label>
-        <label>速力 <input id="in-speed" type="text" inputmode="decimal" maxlength="16" /></label>
-        <div class="buttons">
-          <button type="submit" id="btn-order">下令</button>
-          <button type="button" id="btn-silent" aria-pressed="false">静粛航行<span class="key-hint">C</span></button>
-          <button type="button" id="btn-ping">ピン<span class="key-hint">Space</span></button>
-          <button type="button" id="btn-torpedo">魚雷<span class="key-hint">T</span></button>
-          <button type="button" id="btn-decoy">デコイ<span class="key-hint">V</span></button>
-          <button type="button" id="btn-uqc">UQC 放送<span class="key-hint">U</span></button>
-        </div>
-      </form>
-
       <section class="panel tactical" aria-label="戦術表示">
         <span class="label">戦術表示</span>
         <canvas id="tactical-canvas" width="420" height="420"></canvas>
         <div id="weapon-stock" class="weapon-stock" aria-live="polite"></div>
         <div id="tactical-targets" class="tactical-targets"></div>
       </section>
+
+      <form class="panel orders" id="orders" aria-label="下令">
+        <span class="label">下令</span>
+        <label>針路 <input id="in-heading" type="text" inputmode="decimal" maxlength="16" aria-describedby="range-heading order-error" /></label>
+        <span class="range" id="range-heading"></span>
+        <label>深度 <input id="in-depth" type="text" inputmode="decimal" maxlength="16" aria-describedby="range-depth order-error" /></label>
+        <span class="range" id="range-depth"></span>
+        <label>速力 <input id="in-speed" type="text" inputmode="decimal" maxlength="16" aria-describedby="range-speed order-error" /></label>
+        <span class="range" id="range-speed"></span>
+        <p class="order-error" id="order-error" role="alert"></p>
+        <p class="order-note" id="order-note" role="status"></p>
+        <div class="buttons">
+          <button type="submit" id="btn-order">下令</button>
+          <button type="button" id="btn-silent" aria-keyshortcuts="C" aria-pressed="false">静粛航行<span class="key-hint">C</span></button>
+          <button type="button" id="btn-ping" aria-keyshortcuts="Space">ピン<span class="key-hint">Space</span></button>
+          <button type="button" id="btn-torpedo" aria-keyshortcuts="T">魚雷<span class="key-hint">T</span></button>
+          <button type="button" id="btn-decoy" aria-keyshortcuts="V">デコイ<span class="key-hint">V</span></button>
+          <button type="button" id="btn-uqc" aria-keyshortcuts="U">UQC 放送<span class="key-hint">U</span></button>
+        </div>
+      </form>
 
       <section class="panel crew" aria-label="クルー無線">
         <span class="label">クルー無線</span>

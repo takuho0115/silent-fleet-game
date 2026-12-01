@@ -67,6 +67,9 @@ export function createInstruments(subscriber: Subscriber): Instruments {
   // 読み上げ（プロトタイプを引き継ぐ）。
   log?.setAttribute("role", "log");
   log?.setAttribute("aria-live", "polite");
+  // メーターに名前と値を持たせる（aria-required-attr、aria-meter-name）。
+  noiseMeter?.setAttribute("aria-label", "自艦放射雑音");
+  noiseMeter?.setAttribute("aria-valuenow", "0");
 
   let heading: Heading | null = null;
   let targetHeading: Heading | null = null;
@@ -141,6 +144,8 @@ export function createInstruments(subscriber: Subscriber): Instruments {
     log.replaceChildren(
       ...lines.toArray().map((l) => {
         const li: HTMLLIElement = document.createElement("li");
+        // role=log の中の li は list の子にならないため、役割を外す（axe listitem）。
+        li.setAttribute("role", "none");
         li.append(span("time", formatMissionClock(l.elapsed)), span("role", `[${ROLE_LABELS[l.role]}]`), span("text", l.text));
         return li;
       }),

@@ -205,6 +205,29 @@ describe("無線ログ（NTF-04・NTF-07。AC-031・AC-032）", () => {
     expect([...rows()].map((r) => r.textContent).join("|")).toMatch(/A.*\|.*B/);
   });
 
+  // bridge.md 3.4「調整報告の種類の一覧」: 5 種とも無線ログにも出す（欄の近くへの写しは C-22 の担当）。型に 3 種がまだ無いので JSON で渡す
+  it.each([
+    ["heading_adjusted", "helm", "操舵", "面舵、針路 010 ヨーソロー。範囲外のため折り返しました"],
+    ["depth_adjusted", "helm", "操舵", "範囲外のため、深度 600 に調整して受け付けました"],
+    ["speed_adjusted", "helm", "操舵", "範囲外のため、速力 30 ノットに調整して受け付けました"],
+    ["depth_limited", "helm", "操舵", "深度 500 には達せません。深度 120 に留めます"],
+    ["speed_capped", "xo", "副長", "静粛航行中のため、速力は 5 ノットに制限します"],
+  ])("AC-017 AC-031 調整報告 %s は、時刻・役職「%s」・本文のまま無線ログに追加する", (kind, role, label, body) => {
+    const { h } = setup();
+    h.client.receive(JSON.stringify({ type: "crew", role, kind, text: body, elapsedSeconds: 65 }));
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]?.textContent).toContain("00:01:05");
+    expect(rows()[0]?.textContent).toContain(label);
+    expect(rows()[0]?.textContent).toContain(body);
+  });
+
+  it("AC-017 *_adjusted のあとに depth_limited が続くとき、無線ログにも 2 行が届いた順に並ぶ（置き換えない）", () => {
+    const { h } = setup();
+    h.client.receive(JSON.stringify({ type: "crew", role: "helm", kind: "depth_adjusted", text: "調整一", elapsedSeconds: 1 }));
+    h.client.receive(JSON.stringify({ type: "crew", role: "helm", kind: "depth_limited", text: "留め二", elapsedSeconds: 1 }));
+    expect([...rows()].map((r) => r.textContent)).toEqual([expect.stringContaining("調整一"), expect.stringContaining("留め二")]);
+  });
+
   it("役職が列挙に無いときは追加しない（WH-07）", () => {
     mount();
     const bus = fakeSubscriber();

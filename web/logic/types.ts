@@ -3,7 +3,9 @@
 // 出典: docs/detailed-design/web-audio-music.md 3.1・3.3.2、web-audio-cues.md 2.2・3.1（値の型の表）、
 //       web-shell.md 2.2.1・3.2、web-hud.md 2.3、bridge-protocol（切断の理由・送信の結果は bridgeClient の契約）。
 
-import type { AreaInfo, ReadyNotification } from "./events";
+import type { AreaInfo, Notification, ReadyNotification } from "./events";
+import type { ByteLimit, Count, DeployOrigin, DevLogMessage, HeaderTemplate, HeaderValue, WebOrigin } from "./values";
+import { toByteLimit, toDeployOrigin, toHeaderValue } from "./values";
 
 type Brand<T, B extends string> = T & { readonly __brand: B };
 
@@ -50,11 +52,32 @@ export function toAssetName(raw: string): AssetName | null {
   return /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/.test(raw) ? (raw as AssetName) : null;
 }
 
-/** 取得先のオリジン。HTTPS のオリジン 1 つ（パス・クエリ・認証情報・ポートを含まない）（RL-10、SR-027）。 */
+/**
+ * 取得先のオリジン（web-audio-music 3.1 の AssetOrigin）。HTTPS のオリジン 1 つ（パス・クエリ・認証情報・ポートを含まない）。
+ * ローカルでは `toAssetOriginFor` が、ページと同じ http のオリジンだけを足して通す（RL-10、SR-027）。
+ */
 export type AssetOrigin = Brand<string, "AssetOrigin">;
 
 export function toAssetOrigin(raw: string): AssetOrigin | null {
   return /^https:\/\/[A-Za-z0-9.-]+$/.test(raw) ? (raw as AssetOrigin) : null;
+}
+
+const LOCAL_HOSTNAMES: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * 取得先のオリジンを、ページのオリジンとの関係まで見て検査する。
+ * HTTPS のオリジンは通す。http は、ページと同じオリジンで、ホストがローカル（localhost・127.0.0.1・[::1]）のときだけ通す。
+ */
+export function toAssetOriginFor(raw: string, pageOrigin: WebOrigin): AssetOrigin | null {
+  const https = toAssetOrigin(raw);
+  if (https !== null) return https;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" || u.origin !== raw || raw !== pageOrigin) return null;
+    return LOCAL_HOSTNAMES.has(u.hostname) ? (raw as AssetOrigin) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** 内容の SHA-256。64 文字の小文字 16 進（SR-006）。 */
@@ -99,8 +122,18 @@ export type CueResult = "Started" | "AlreadyRunning" | "Unavailable";
 /** スクリュー音が鳴っているか（音量が 0 かどうかでは決めない）。 */
 export type PropellerState = "Stopped" | "Running";
 
-/** 放送の再生の状態（NTF-11）。 */
-export type BroadcastPlayback = "Idle" | "Playing";
+/** 放送の再生の状態（NTF-11）。Paused は一時停止（NTF-07 の paused）で止めた曲で、再生位置を持つ（web-audio-cues 2.4）。 */
+export type BroadcastPlayback = "Idle" | "Playing" | "Paused";
+
+/** 部品ごとの一時停止の状態（web-audio-cues 2.1.1）。NTF-07 の state から決める。 */
+export type CuePause = "Active" | "Paused";
+
+/** 止めた音の再生位置（秒）。0 以上の有限の数。素材の長さを超えない（web-audio-cues 3.2）。 */
+export type PlaybackOffset = Brand<number, "PlaybackOffset">;
+
+export function toPlaybackOffset(raw: number): PlaybackOffset | null {
+  return Number.isFinite(raw) && raw >= 0 ? (raw as PlaybackOffset) : null;
+}
 
 // ---- 画面・障害（web-shell 2.2.1・3.2、web-hud 2.3）----
 
@@ -133,4 +166,136 @@ export type SendResult =
 export interface Definitions {
   readonly limits: ReadyNotification["limits"];
   readonly areas: readonly AreaInfo[];
+}
+
+// ---- 有無・状態の列挙（真偽のフラグを置き換える。web-hud 3.5、web-shell 2.2、web-audio-music 3.2、web-audio-cues 2.2）----
+
+/** 有る・無い（推定の位置、達成条件の描画、受け口の有無など。使う側が意味の名前を持つ）。 */
+export type Presence = "present" | "absent";
+
+export function presenceOf(has: boolean): Presence {
+  return has ? "present" : "absent";
+}
+
+/** 目標を指定中か（AC-091）。 */
+export type Designation = "designated" | "not_designated";
+
+/** 画面の開閉（導入・確認の画面。web-shell 2.2.1）。 */
+export type OpenState = "open" | "closed";
+
+/** 海域を選べるか（web-shell 2.2）。 */
+export type Selectability = "selectable" | "unavailable";
+
+/** 音の再生を開始したか（web-audio-music 3.2）。 */
+export type AudioStartState = "not_started" | "started";
+
+/** 素材を繰り返すか（web-audio-cues 2.2 の継続 / 単発）。source.loop へ渡すときだけ真偽に戻す。 */
+export type Looping = "loop" | "once";
+
+/** catch した値が winit の制御フローか（web-shell 2.3）。 */
+export type ThrownKind = "control_flow" | "failure";
+
+/** catch・Promise の reject の値。言語の約束で型が決まらないため unknown のまま置く（外部の API）。 */
+export type Thrown = unknown;
+
+/** 検証の前の通知の値（JSON.parse の結果）。C-20 の検証を通るまで型を決めない（web-shell 2.1.2）。 */
+export type RawPayload = unknown;
+
+// ---- 素材の目録（web-audio-music 3.2）----
+
+/** 素材 1 件の内容の指紋とバイト数。 */
+export interface AssetEntry {
+  readonly hash: ContentHash;
+  readonly bytes: ByteLimit;
+}
+
+/** 素材の一覧。キーは AssetName の形式に合うものだけ、値は検査を通ったものだけを載せる。 */
+export type AssetManifest = Readonly<Record<string, AssetEntry>>;
+
+function parseAssetEntry(raw: unknown): AssetEntry | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const hash: unknown = "hash" in raw ? raw.hash : undefined;
+  const bytes: unknown = "bytes" in raw ? raw.bytes : undefined;
+  if (typeof hash !== "string" || typeof bytes !== "number") return null;
+  const h = toContentHash(hash);
+  const b = toByteLimit(bytes);
+  return h === null || b === null ? null : { hash: h, bytes: b };
+}
+
+/** 外から来た素材の目録を読む。読めない項目は載せず、目録そのものが読めないときだけ null。 */
+export function parseAssetManifest(raw: unknown): AssetManifest | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const out: Record<string, AssetEntry> = {};
+  for (const [name, value] of Object.entries(raw)) {
+    const entry = parseAssetEntry(value);
+    if (toAssetName(name) !== null && entry !== null) out[name] = entry;
+  }
+  return out;
+}
+
+/** 開発者向けの記録（web-shell 4.3）。種別の名前と件数だけを持つ。 */
+export type DevEntry =
+  | {
+      readonly check: "subscription_count";
+      readonly type: Notification["type"];
+      readonly expected: Count;
+      readonly actual: Count;
+    }
+  | {
+      readonly stage: DevLogMessage;
+      readonly fault?: FaultKind;
+      readonly missing?: "hud";
+      readonly backend?: RenderBackend;
+    };
+
+// ---- 配信（security-policy 4.5、infra 1 節。deploy/response-headers.ts が使う）----
+
+/** 配信の対象。本体（Pages）と素材（R2 のカスタムドメイン）で、付ける一式の CSP などが違う。 */
+export type DeployTarget = "page" | "asset";
+
+/** ローカルの配信の種類。`dev` は Vite の開発サーバー（`npm run dev`）、`preview` は配信物（`npm run preview`）。 */
+export type LocalMode = "dev" | "preview";
+
+/** 有効・無効（HSTS を付けるかどうか。security-policy 4.5）。Rust の units.rs の Enablement（Enabled・Disabled）と同じ意味。 */
+export type Enablement = "on" | "off";
+
+/** Cross-Origin-Resource-Policy の値。本体と素材が同じオリジンなら same-origin、同じサイトの別オリジンなら same-site（infra 1 節）。 */
+export type CrossOriginResourcePolicy = "same-origin" | "same-site";
+
+/**
+ * 雛形の印に入れる値。`assetOrigin` が null のときは素材を同じオリジンから配る（ローカルの配信）ので、印は空に置き換える。
+ */
+export interface HeaderTemplateValues {
+  readonly assetOrigin: DeployOrigin | null;
+  readonly crossOriginResourcePolicy: CrossOriginResourcePolicy;
+}
+
+/**
+ * 雛形の印を置き換えて、配信する値として検査する。置き換えた後の値が `toHeaderValue` を通らなければ null。
+ * 置き換えは関数の形で渡すので、値に `$` が入っても解釈されない。
+ */
+export function fillHeaderTemplate(template: HeaderTemplate, values: HeaderTemplateValues): HeaderValue | null {
+  const filled = template
+    .replaceAll("{assetOrigin}", () => values.assetOrigin ?? "")
+    .replaceAll("{crossOriginResourcePolicy}", () => values.crossOriginResourcePolicy);
+  return toHeaderValue(filled);
+}
+
+/** 配信元の 2 つのオリジン（deploy/env/<環境>.json の 2 つのキーだけ）。 */
+export interface DeployOrigins {
+  readonly pageOrigin: DeployOrigin;
+  readonly assetOrigin: DeployOrigin;
+}
+
+/** 外から来た配信元の設定（JSON の値）を読む。キーがちょうど 2 つで、両方が DeployOrigin の形のときだけ返す。 */
+export function parseDeployOrigins(raw: unknown): DeployOrigins | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const keys = Object.keys(raw).sort();
+  if (keys.length !== 2 || keys[0] !== "assetOrigin" || keys[1] !== "pageOrigin") return null;
+  const page: unknown = "pageOrigin" in raw ? raw.pageOrigin : undefined;
+  const asset: unknown = "assetOrigin" in raw ? raw.assetOrigin : undefined;
+  if (typeof page !== "string" || typeof asset !== "string") return null;
+  const p = toDeployOrigin(page);
+  const a = toDeployOrigin(asset);
+  return p === null || a === null ? null : { pageOrigin: p, assetOrigin: a };
 }

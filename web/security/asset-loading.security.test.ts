@@ -9,15 +9,20 @@
 import { describe, it, expect, vi } from "vitest";
 import { createAssetLoader, digestSha256 } from "../audio/assets";
 import type { AssetConfig } from "../audio/assets";
-import { toAssetName, toContentHash, toMagicBytes } from "../logic/types";
-import type { AssetKind, AssetName, ContentHash, MagicBytes } from "../logic/types";
-
-const PAGE = "https://game.example";
-const ASSET_ORIGIN = "https://assets.game.example";
+import { toAssetName, toAssetOriginFor, toContentHash, toMagicBytes } from "../logic/types";
+import type { AssetKind, AssetManifest, AssetName, ContentHash } from "../logic/types";
+import { toByteLimit, toTimeoutMs, toWebOrigin } from "../logic/values";
 
 function must<T>(v: T | null): T {
   if (v === null) throw new Error("テストの前提の値を作れなかった");
   return v;
+}
+
+const PAGE = must(toWebOrigin("https://game.example"));
+const ASSET_ORIGIN = must(toAssetOriginFor("https://assets.game.example", PAGE));
+
+function manifestOf(name: AssetName, hash: ContentHash, bytes: number): AssetManifest {
+  return { [name]: { hash, bytes: must(toByteLimit(bytes)) } };
 }
 
 const enc = new TextEncoder();
@@ -50,10 +55,13 @@ function midiWithTracks(declared: number, tracks: readonly Uint8Array[]): Uint8A
   const header = chunk("MThd", new Uint8Array([0, 1, (declared >> 8) & 0xff, declared & 0xff, 0x01, 0xe0]), false);
   return concat(header, ...tracks.map((t) => chunk("MTrk", t, false)));
 }
+/** イベントの合計が count 件のトラック（最後の 1 件はトラック終端 FF 2F 00。3.2「MIDI のイベント数の数え方」）。 */
 function midiTrackWithEvents(count: number): Uint8Array {
   const event = new Uint8Array([0x00, 0xc0, 0x05]);
-  const body = new Uint8Array(event.byteLength * count);
-  for (let i = 0; i < count; i += 1) body.set(event, i * event.byteLength);
+  const end = new Uint8Array([0x00, 0xff, 0x2f, 0x00]);
+  const body = new Uint8Array(event.byteLength * (count - 1) + end.byteLength);
+  for (let i = 0; i < count - 1; i += 1) body.set(event, i * event.byteLength);
+  body.set(end, event.byteLength * (count - 1));
   return body;
 }
 
@@ -79,21 +87,34 @@ async function rig(options: {
   const served = options.served ?? (() => new Response(buf(options.legit)));
   const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => served(String(input), init));
   const loader = createAssetLoader({
-    manifest: { [name]: { hash, bytes: options.declaredBytes ?? options.legit.byteLength } } as Record<AssetName, { hash: ContentHash; bytes: number }>,
+    manifest: manifestOf(name, hash, options.declaredBytes ?? options.legit.byteLength),
     pageOrigin: PAGE,
     config: options.config === undefined ? { assetOrigin: ASSET_ORIGIN } : options.config,
     fetch: fetchMock as unknown as typeof fetch,
     digest: digestSha256,
-    loadTimeoutMs: options.timeoutMs ?? 2000,
+    loadTimeoutMs: must(toTimeoutMs(options.timeoutMs ?? 2000)),
   });
   return {
     fetch: fetchMock,
     name,
-    run: (kind: AssetKind = "sfx", magic = "RIFF") => loader.fetchAsset(kind, name, must(toMagicBytes(magic)) as MagicBytes),
+    run: (kind: AssetKind = "sfx", magic = "RIFF") => loader.fetchAsset(kind, name, must(toMagicBytes(magic))),
   };
 }
 
-const WAV_LIKE: Uint8Array = concat(bytesOf("RIFF"), new Uint8Array(60));
+// 3.2「音声素材（WAV）の形と長さ」を満たす最小の WAV（44100 Hz・モノラル・16 bit、data 16 バイト）。sfx の既定の素材に使う
+const WAV_LIKE: Uint8Array = (() => {
+  const fmtBody = new Uint8Array(16);
+  const view = new DataView(fmtBody.buffer);
+  view.setUint16(0, 1, true);
+  view.setUint16(2, 1, true);
+  view.setUint32(4, 44100, true);
+  view.setUint32(8, 88200, true);
+  view.setUint16(12, 2, true);
+  view.setUint16(14, 16, true);
+  const fmt = chunk("fmt ", fmtBody, true);
+  const data = chunk("data", new Uint8Array(16), true);
+  return concat(bytesOf("RIFF"), u32(4 + fmt.byteLength + data.byteLength, true), bytesOf("WAVE"), fmt, data);
+})();
 
 describe("対照: 正規の素材は読み込める（このテストが空振りでないことの確認）", () => {
   // SR-006: 一覧どおりの中身は usable: true になる
@@ -136,8 +157,10 @@ describe("SR-027: /config.json の取得先を書き換えても、許可した�
     "https://127.0.0.1",
   ];
 
+  // 生成関数が拒む（null）ものは設定を読めなかった扱いにし、生成関数を通るものは読み込み側が取得先の規則で拒む。
   it.each(HOSTILE_ORIGINS)("取得先 %j では取得しない", async (origin) => {
-    const r = await rig({ legit: WAV_LIKE, config: { assetOrigin: origin } });
+    const made = toAssetOriginFor(origin, PAGE);
+    const r = await rig({ legit: WAV_LIKE, config: made === null ? null : { assetOrigin: made } });
     const result = await r.run();
     expect(result.usable).toBe(false);
     expect(r.fetch).not.toHaveBeenCalled();
@@ -200,13 +223,16 @@ describe("SR-025: 素材の名前から、外部の URL・別のパスを作れ�
   it.each(HOSTILE_NAMES)("名前 %j では取得しない（一覧にも形にも合わない）", async (name) => {
     const r = await rig({ legit: WAV_LIKE });
     const loader = createAssetLoader({
-      manifest: { [must(toAssetName("asset.bin"))]: { hash: must(toContentHash("a".repeat(64))), bytes: WAV_LIKE.byteLength } } as Record<AssetName, { hash: ContentHash; bytes: number }>,
+      manifest: manifestOf(must(toAssetName("asset.bin")), must(toContentHash("a".repeat(64))), WAV_LIKE.byteLength),
       pageOrigin: PAGE,
       config: { assetOrigin: ASSET_ORIGIN },
       fetch: r.fetch as unknown as typeof fetch,
       digest: digestSha256,
-      loadTimeoutMs: 500,
+      loadTimeoutMs: must(toTimeoutMs(500)),
     });
+    // 生成関数が通す名前（大文字・`__proto__` など）も、一覧に無いので読み込み側が拒む。生成関数が拒む名前は、型を迂回した入力として渡す。
+    const made = toAssetName(name);
+    expect(made === null || made === name).toBe(true);
     const result = await loader.fetchAsset("sfx", name as unknown as AssetName, must(toMagicBytes("RIFF")));
     expect(result.usable).toBe(false);
     expect(r.fetch).not.toHaveBeenCalled();
@@ -216,12 +242,12 @@ describe("SR-025: 素材の名前から、外部の URL・別のパスを作れ�
   it.each([null, undefined, 1, {}, ["asset.bin"], true])("名前が %j（文字列でない）", async (name) => {
     const r = await rig({ legit: WAV_LIKE });
     const loader = createAssetLoader({
-      manifest: {} as Record<AssetName, { hash: ContentHash; bytes: number }>,
+      manifest: {},
       pageOrigin: PAGE,
       config: { assetOrigin: ASSET_ORIGIN },
       fetch: r.fetch as unknown as typeof fetch,
       digest: digestSha256,
-      loadTimeoutMs: 500,
+      loadTimeoutMs: must(toTimeoutMs(500)),
     });
     const result = await loader.fetchAsset("sfx", name as unknown as AssetName, must(toMagicBytes("RIFF")));
     expect(result.usable).toBe(false);
@@ -340,6 +366,20 @@ describe("SR-026: 大きい素材・細工した素材でメモリや時間を�
     const big = bytesOf(`["${"a".repeat(70 * 1024)}"]`);
     const r = await rig({ legit: big, declaredBytes: 10 * 1024 * 1024 });
     expect((await r.run("playlist", "[")).usable).toBe(false);
+  });
+
+  // SR-026: broadcast の大きさの上限は 64 MiB。一覧が超えて宣言していても、読みは 64 MiB を超えたところで打ち切る
+  it("broadcast: 一覧が 128 MiB と宣言していても、64 MiB を超える本文は最後まで読まない", async () => {
+    let pulled = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(1024 * 1024));
+      },
+    });
+    const r = await rig({ legit: WAV_LIKE, declaredBytes: 128 * 1024 * 1024, served: () => new Response(stream) });
+    expect((await r.run("broadcast")).usable).toBe(false);
+    expect(pulled).toBeLessThanOrEqual(70);
   });
 
   // SR-026: SoundFont のサンプル数が上限（4096）を超えるものは、合成器へ渡さない

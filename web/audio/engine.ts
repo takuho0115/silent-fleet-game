@@ -1,7 +1,7 @@
 // C-26 音の基盤（docs/detailed-design/web-audio-music.md 3.2）。
 // プレイヤーの操作の中で start() が呼ばれるまで AudioContext を作らない（AC-004）。依存は引数で受け取る。
 
-import type { AssetKind, AssetName, AssetResult, AudioFailure, AudioOutcome, BgmKind, MagicBytes } from "../logic/types";
+import type { AssetKind, AssetName, AssetResult, AudioFailure, AudioOutcome, AudioStartState, BgmKind, MagicBytes } from "../logic/types";
 
 export interface BgmStarter {
   start(output: AudioNode, context: AudioContext): Promise<BgmKind>;
@@ -18,8 +18,7 @@ export interface AudioEngine {
   start(): Promise<AudioOutcome>;
   readonly output: AudioNode | null;
   readonly context: AudioContext | null;
-  // primitive-ok: 型定義に 開始済みか（設計 3.2 の「真偽」）の型が無い
-  readonly started: boolean;
+  readonly started: AudioStartState;
   fetchAsset(kind: AssetKind, name: AssetName, magic: MagicBytes): Promise<AssetResult>;
   onFailure(listener: (failure: AudioFailure) => void): () => void;
 }
@@ -85,8 +84,8 @@ export function createAudioEngine(deps: AudioEngineDeps): AudioEngine {
     get context(): AudioContext | null {
       return context;
     },
-    get started() {
-      return context !== null;
+    get started(): AudioStartState {
+      return context === null ? "not_started" : "started";
     },
     async fetchAsset(kind, name, magic): Promise<AssetResult> {
       try {

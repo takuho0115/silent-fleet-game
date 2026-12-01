@@ -42,14 +42,21 @@
 /* 成否は色だけで伝えず、文言でも伝える。 */
 .screen-card .outcome.success { color: var(--teal); }
 .screen-card .outcome.failure { color: var(--alert); }
-.shortcut-list { list-style: none; margin: 0; padding: 0; text-align: left; display: inline-block; }
-.shortcut-list li { line-height: 1.7; }
-.shortcut-list kbd { color: var(--amber); border: 1px solid var(--amber-dim); padding: 0 6px; font-family: var(--mono); }
-.shortcut-list .dim { color: var(--teal-dim); }
+/* 操作の説明の表（列は操作・キー・ボタン）。 */
+.shortcut-table { margin: 0 auto; border-collapse: collapse; text-align: left; }
+.shortcut-table th,
+.shortcut-table td { padding: 2px 12px; line-height: 1.7; color: var(--teal); }
+.shortcut-table th { color: var(--teal-dim); font-weight: normal; border-bottom: 1px solid var(--amber-dim); }
+.shortcut-table kbd { color: var(--amber); border: 1px solid var(--amber-dim); padding: 0 6px; font-family: var(--mono); }
 
+/* 帯の幅は web-hud の --band-w に合わせる（無線ログと重ならない幅）。2 つのボタンが収まらないときは flex-wrap で次の行へ送る。 */
 .mission-bar {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
+  width: var(--band-w);
+  max-width: 100%;
   pointer-events: auto;
 }
 

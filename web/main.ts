@@ -1,7 +1,7 @@
 // C-31 起動シェルの実体。ブラウザの部品（DOM・WebGPU・Web Audio・コアの読み込み）を、起動の手順（main.bootstrap.ts）へ渡す。
 
 import { createAssetLoader, digestSha256 } from "./audio/assets";
-import type { AssetConfig, AssetLoader, AssetLoaderDeps } from "./audio/assets";
+import type { AssetConfig, AssetLoader } from "./audio/assets";
 import { createBroadcastPlayer, createCrewVoice, createSoundEffects, createWebAudioPlayer } from "./audio/cues";
 import type { BroadcastPlayer, SoundEffects } from "./audio/cues";
 import { createAudioEngine } from "./audio/engine";
@@ -16,8 +16,10 @@ import { createSonarView } from "./hud/sonarView";
 import { createTacticalView } from "./hud/tacticalView";
 import { createBridgeClient } from "./logic/events";
 import type { BridgeClient } from "./logic/events";
-import { toAssetName, toContentHash } from "./logic/types";
-import type { AssetKind, AssetName, AssetResult, ContentHash, MagicBytes, RenderBackend } from "./logic/types";
+import { parseAssetManifest, presenceOf, toAssetOriginFor } from "./logic/types";
+import type { AssetKind, AssetManifest, AssetName, AssetResult, MagicBytes, RawPayload, RenderBackend } from "./logic/types";
+import { toTimeoutMs, toWebOrigin } from "./logic/values";
+import type { TimeoutMs, WebOrigin } from "./logic/values";
 import { startShell } from "./main.bootstrap";
 import type { CoreHandle, GpuLike, ShellDeps } from "./main.bootstrap";
 import { createMissionScreen } from "./screens/missionScreen";
@@ -43,8 +45,13 @@ interface Parts {
 }
 
 /** 暫定値。素材の読み込みの待ち時間は、実測してから決める。 */
-const ASSET_LOAD_TIMEOUT_MS = 10_000;
-const ADAPTER_TIMEOUT_MS = 2000;
+const ASSET_LOAD_TIMEOUT_MS: TimeoutMs = must(toTimeoutMs(10_000));
+const ADAPTER_TIMEOUT_MS: TimeoutMs = must(toTimeoutMs(2000));
+
+function must<T>(value: T | null): T {
+  if (value === null) throw new Error("定数の値が範囲外");
+  return value;
+}
 
 const client: BridgeClient = createBridgeClient();
 let parts: Parts | null = null;
@@ -58,36 +65,28 @@ function byId<T extends HTMLElement>(id: Parameters<Document["getElementById"]>[
   return document.getElementById(id) as T | null;
 }
 
-async function readConfig(): Promise<AssetConfig | null> {
+/** 取得先は検査を通したものだけを使う（SR-027）。ページのオリジンが読めなければ null。 */
+async function readConfig(page: WebOrigin): Promise<AssetConfig | null> {
   try {
     const res: Response = await fetch("/config.json");
     if (!res.ok) return null;
-    const body = (await res.json()) as Partial<AssetConfig> | null;
-    return typeof body?.assetOrigin === "string" ? { assetOrigin: body.assetOrigin } : null;
+    const body: RawPayload = await res.json();
+    const raw = typeof body === "object" && body !== null && "assetOrigin" in body ? body.assetOrigin : undefined;
+    if (typeof raw !== "string") return null;
+    const origin = toAssetOriginFor(raw, page);
+    return origin === null ? null : { assetOrigin: origin };
   } catch {
     return null;
   }
 }
 
-type Manifest = AssetLoaderDeps["manifest"];
-type RawManifest = Readonly<Record<string, { hash?: string; bytes?: number }>>;
-
-/** ビルドが作る素材の一覧。読めない・形が不正な項目は載せない（素材をすべて使えない扱いになる）。 */
-async function readManifest(): Promise<Manifest | null> {
+/** ビルドが作る素材の一覧。読めない・形が不正な項目は載せない（検査は parseAssetManifest が行う）。 */
+async function readManifest(): Promise<AssetManifest | null> {
   try {
     const res: Response = await fetch("/asset-manifest.json");
     if (!res.ok) return null;
-    const raw = (await res.json()) as RawManifest | null;
-    if (raw === null || typeof raw !== "object") return null;
-    const out: Record<AssetName, { hash: ContentHash; bytes: number }> = {};
-    for (const [key, entry] of Object.entries(raw)) {
-      const name = toAssetName(key);
-      const hash = toContentHash(entry?.hash ?? "");
-      const bytes = entry?.bytes;
-      if (name === null || hash === null || typeof bytes !== "number" || !Number.isInteger(bytes) || bytes <= 0) continue;
-      out[name] = { hash, bytes };
-    }
-    return out;
+    const raw: RawPayload = await res.json();
+    return parseAssetManifest(raw);
   } catch {
     return null;
   }
@@ -100,11 +99,15 @@ function createComponents(bridge: BridgeClient): void {
   // 素材の取得先は /config.json で決まる。読めない（SE-13）ときは、素材を使えないものとして代替の BGM にする
   let loader: Promise<AssetLoader> | null = null;
   const getLoader = (): Promise<AssetLoader> => {
-    loader ??= Promise.all([readConfig(), readManifest()]).then(([config, manifest]) => {
+    const page = toWebOrigin(location.origin);
+    // 2 つの小さなファイルは互いに依存しないので、直列にして起動を 1 往復ぶん遅らせない
+    loader ??= Promise.all([readManifest(), page === null ? Promise.resolve(null) : readConfig(page)]).then(([manifest, config]): AssetLoader => {
       if (config === null || manifest === null) instruments.showFault("bgm_fallback");
+      // ページのオリジンが読めなければ、どの素材も使えないものとして扱う（取得先を作らない）
+      if (page === null) return { fetchAsset: async (kind) => ({ usable: false, kind }) };
       return createAssetLoader({
         manifest: manifest ?? {},
-        pageOrigin: location.origin,
+        pageOrigin: page,
         config,
         fetch: globalThis.fetch.bind(globalThis),
         digest: digestSha256,
@@ -132,13 +135,8 @@ function createComponents(bridge: BridgeClient): void {
     client: bridge,
     root: byId("screens") ?? document.body,
     reload: () => location.reload(),
-    shortcuts: () =>
-      orderInput.shortcutList().map((r) => ({
-        code: r.code,
-        label: r.label,
-        // 内部名（kind）ではなく、日本語の操作名とボタンの有無を出す（AC-083）。
-        kind: r.buttonId === null ? r.name : `${r.name}（ボタンあり）`,
-      })),
+    // 操作の名前・キー・ボタンの表示名だけを渡す。内部の識別子（kind）は画面に出さない（2.2.4）
+    shortcuts: () => orderInput.shortcutList(),
   });
 
   const sonarCanvas = byId<HTMLCanvasElement>("sonar-canvas");
@@ -170,9 +168,17 @@ async function loadCore(backend: RenderBackend): Promise<CoreHandle> {
 
 const navigatorWithGpu = navigator as Navigator & { gpu?: GpuLike }; // DOM の型に WebGPU が無い環境がある
 
+const bevyCanvas: HTMLCanvasElement | null = byId<HTMLCanvasElement>("bevy-canvas");
+// エンジンが canvas に tabindex=0 を付け直すので、Tab の順から外し続ける（下令欄と画面のボタンに Tab を届けるため）
+if (bevyCanvas !== null) {
+  new MutationObserver(() => {
+    if (bevyCanvas.getAttribute("tabindex") !== "-1") bevyCanvas.setAttribute("tabindex", "-1");
+  }).observe(bevyCanvas, { attributes: true, attributeFilter: ["tabindex"] });
+}
+
 const deps: ShellDeps = {
-  canvas: byId<HTMLCanvasElement>("bevy-canvas"),
-  hasHudContainers: () => byId("hud") !== null && byId("screens") !== null && byId("status") !== null,
+  canvas: bevyCanvas,
+  hasHudContainers: () => presenceOf(byId("hud-root") !== null && byId("screens") !== null && byId("status") !== null),
   createProbeCanvas: () => document.createElement("canvas"),
   gpu: navigatorWithGpu.gpu,
   adapterTimeoutMs: ADAPTER_TIMEOUT_MS,

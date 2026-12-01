@@ -8,6 +8,7 @@ export function start(): void {
   throw new Error("wasm 未ビルド");
 }
 
+// primitive-ok: 外部の API の型（wasm-bindgen が生成する send_command の引数は JSON 文字列）
 export function send_command(_json: string): void {
   throw new Error("wasm 未ビルド");
 }
