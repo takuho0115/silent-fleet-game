@@ -13,6 +13,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["web/**/*.ts", "vite.config.ts"],
+  "include": ["web/**/*.ts", "deploy/**/*.ts", "vite.config.ts"],
   "exclude": ["web/pkg"]
 }

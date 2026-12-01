@@ -1,0 +1,65 @@
+{
+  "_comment": "応答ヘッダーの一式の唯一の定義（docs/infra.md 1 節、docs/security-policy.md 4.5）。ドメインは書かず、{assetOrigin} などの印を deploy/env/<環境>.json の値で置き換える。Cross-Origin-Resource-Policy は生成時に決める（同じオリジンなら same-origin、同じサイトの別オリジンなら same-site）。",
+  "page": {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' {assetOrigin}; media-src 'self' {assetOrigin}; img-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "{crossOriginResourcePolicy}"
+  },
+  "asset": {
+    "Content-Security-Policy": "default-src 'none'; sandbox; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Resource-Policy": "{crossOriginResourcePolicy}"
+  },
+  "strictTransportSecurity": "max-age=31536000",
+  "permissionsPolicy": {
+    "stop": [
+      "camera",
+      "microphone",
+      "geolocation",
+      "display-capture",
+      "fullscreen",
+      "gamepad",
+      "midi",
+      "usb",
+      "serial",
+      "hid",
+      "bluetooth",
+      "payment",
+      "publickey-credentials-get",
+      "publickey-credentials-create",
+      "accelerometer",
+      "gyroscope",
+      "magnetometer",
+      "ambient-light-sensor",
+      "xr-spatial-tracking",
+      "picture-in-picture",
+      "screen-wake-lock",
+      "idle-detection",
+      "clipboard-read",
+      "clipboard-write",
+      "encrypted-media",
+      "local-fonts",
+      "window-management",
+      "browsing-topics",
+      "interest-cohort"
+    ],
+    "allow": {
+      "autoplay": "(self)"
+    }
+  },
+  "contentTypes": {
+    "html": "text/html; charset=utf-8",
+    "js": "text/javascript; charset=utf-8",
+    "css": "text/css; charset=utf-8",
+    "wasm": "application/wasm",
+    "json": "application/json; charset=utf-8",
+    "wav": "audio/wav"
+  },
+  "development": {
+    "_comment": "開発用の差は 2 つだけ（infra 1 節「ローカル（Vite）」）。HSTS は localhost（HTTP）では付けない。dev の CSP だけ HMR の WebSocket 用に connect-src を足す。",
+    "omitHsts": true,
+    "connectSrcExtra": "ws://localhost:5173"
+  }
+}
