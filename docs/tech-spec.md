@@ -68,7 +68,7 @@ docs/
 | 型検査（TS） | `npm run typecheck` |
 | 型検査・静的解析（Rust） | `cargo check --all-targets`、`cargo clippy --all-targets -- -D warnings` |
 | 整形（Rust） | `cargo fmt --check` |
-| テスト | `cargo test` と `npm test` |
+| テスト | `cargo test` と `cargo test --features webgpu --test assembly` と `cargo test --features webgl2 --test assembly` と `npm test` |
 
 ### アーキテクチャ制約
 
@@ -136,8 +136,8 @@ wasm ビルドを待たずに確かめられる範囲に絞る。
 
 | 項目 | 内容 |
 |---|---|
-| 型定義ディレクトリ | `src/units.rs` `web/logic/` |
-| コマンド | `python3 ~/.claude/skills/typing-policy/scripts/primitive_check.py --allow src/units.rs --allow web/logic/ --changed-since HEAD src web` |
+| 型定義ディレクトリ | `src/units.rs` `web/logic/`（TypeScript の値の型は `values.ts`、列挙・構造の型は `types.ts`。元のモジュールは再公開・再エクスポートで名前を保つ） |
+| コマンド | `python3 ~/.claude/skills/typing-policy/scripts/primitive_check.py --allow src/units.rs --allow web/logic/ --changed-since HEAD src web deploy` |
 
 ESLint は入っていないため既定の検査スクリプトを使う。TypeScript 側の型定義（ブランド型・valibot のスキーマ）は `web/logic/` に置くため、検査の対象外にする（web-shell.md U-WS-09）。
 
